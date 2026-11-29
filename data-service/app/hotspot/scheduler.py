@@ -224,8 +224,18 @@ def request_run(trigger: str = "manual") -> dict:
     return {"accepted": True, "note": "已提交后台执行，进度见 /hotspots/status"}
 
 
+def _is_scheduled_weekday(now: datetime) -> bool:
+    """热点只在 mon-fri 调度（与两条 CronTrigger 的 `day_of_week` 同口径）。"""
+    return now.weekday() < 5
+
+
 def _reached_schedule_today(now: datetime) -> bool:
-    return (now.hour, now.minute) >= (PRE_MARKET_HOUR, PRE_MARKET_MINUTE)
+    # 11-29：此前只比钟点，周末启动补跑因此绕过 cron 的 mon-fri 门（11-21／11-22
+    # 已实测，11-29 周日 15:13 再次复现）。星期门放在这里，调用方不必各自记得。
+    return _is_scheduled_weekday(now) and (
+        now.hour,
+        now.minute,
+    ) >= (PRE_MARKET_HOUR, PRE_MARKET_MINUTE)
 
 
 def _catch_up_if_needed() -> None:
@@ -246,6 +256,12 @@ def _catch_up_if_needed() -> None:
 
 def _catch_up_decide() -> None:
     now = datetime.now(TZ)
+    if not _is_scheduled_weekday(now):
+        # 周末不补跑：cron 本来就是 mon-fri，补跑若只看钟点就会替 cron 跑一轮。
+        # 单独写原因，避免和「未到 08:30」混成同一句误导读数。
+        _set_skip(f"weekend（{now:%A}）：hotspot 调度仅 mon-fri，启动补跑不代跑")
+        log.info("catch-up skipped: weekend")
+        return
     if not _reached_schedule_today(now):
         _set_skip(
             f"before pre-market schedule（now={now:%H:%M} < "

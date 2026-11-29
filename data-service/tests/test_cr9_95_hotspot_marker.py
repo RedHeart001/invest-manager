@@ -305,6 +305,25 @@ def test_before_schedule_branch() -> None:
           f"{reason[:160]} pipeline={rec.calls} web={web.calls}")
 
 
+def test_weekend_startup_does_not_run_catchup() -> None:
+    """⑱🔁 周末启动补跑必须和 cron 一样看星期：11-29 周日 15:13 的真实复现是这条的由头。"""
+    _reset()
+    rec, web = _Recorder(), _WebQuery(count=0)
+    _run_decide(at=datetime(2026, 11, 29, 15, 0, tzinfo=hs.TZ), web=web, rec=rec)
+    reason = str(hs._state.get("catchUpSkipReason"))
+    check("CR9-95⑱🔁：周日 15:00 启动 ⇒ 零 pipeline、零 web 查询，原因写明只排 mon-fri",
+          rec.calls == 0 and web.calls == 0 and "weekend" in reason and "mon-fri" in reason,
+          f"{reason[:200]} pipeline={rec.calls} web={web.calls}")
+
+    _reset()
+    rec2, web2 = _Recorder(), _WebQuery(count=0)
+    _run_decide(at=datetime(2026, 11, 30, 15, 0, tzinfo=hs.TZ), web=web2, rec=rec2)
+    check("CR9-95⑲🔁：周一同一时刻照常问 web 并补跑（星期门不是恒真桩）",
+          web2.calls == 1 and rec2.calls == 1,
+          f"web={web2.calls} pipeline={rec2.calls}")
+    _reset()
+
+
 def test_resolved_still_set_when_marker_blocks() -> None:
     """⑪ 新分支早退之后 `catchUpResolved` 仍要置今天——否则同步侧回到 CR9-4 之前的死等。"""
     _reset()
@@ -415,6 +434,7 @@ def main() -> int:
     test_yesterday_marker_does_not_block()
     test_digest_exists_and_web_failure_branches()
     test_before_schedule_branch()
+    test_weekend_startup_does_not_run_catchup()
     test_resolved_still_set_when_marker_blocks()
     test_status_exposes_attempt_and_keeps_old_contracts()
     test_corrupt_state_file_is_still_tolerated()
