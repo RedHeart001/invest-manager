@@ -161,6 +161,8 @@
 > **落地**：`sync_scheduler.py` 写 `runtime/sync-refresh-state.json`（随 `SYNC_STATE_FILE` 隔离），按 `runId` 分槽（自然轮 `daily-<date>`、补试轮 `retry-<date>`），保留 `REFRESH_STATE_KEEP=4` 轮、同 `runId` 重写＝替换。`_recover_last_refresh()` 先读摘要、读不到才回落 Web 持久化进度（兼容路径，来源未删）；新增 `lastRefreshSource=disk|web-progress|null`，`lastRefreshFromWebProgress` 含义一字不动。写盘失败**只告警、不改本腿 `outcome`**——落盘是观测设施，不是业务判据。
 >
 > **验收要求**：`test_cr10_52_refresh_state_persist.py` 22/22：多轮分槽、跨日与补试轮不冒充自然轮、摘要损坏静默回落、写失败不改结论；候选容器内 `status()` 零网络（`webCalls=[]`）。
+>
+> **装载状态（2026-11-29）**：本条代码已随 `819f9ac` 入库，但**正式实例仍是 `cr1051-1128-accept`，尚未装载**；候选 `cr1052-1128-cand` 不含 `819f9ac`，须按届时 HEAD 重建。⇒ 正式环境当前走的仍是 `web-progress` 兼容路径，`lastRefreshSource=disk` 属装载后待验目标，不是现值。
 
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成
