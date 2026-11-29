@@ -94,8 +94,6 @@ CR10-29～32 的实现、定向验证与隔离边界见 [隔离修复验收](his
 
 | 项 | 当前登记与触发条件 |
 |---|---|
-| **CR10-3 三枚错误注释** | `main.py:102`、`tencent_provider.py:35`、`akshare_provider.py:221` 仍待修正。三者都在 `DS_RESPONSE_FILES`，只改注释也点亮闸2 L3；须与下一次 `window_contract.py --live --write` 同窗，等“跑”字。 |
-| **gitignored runtime 可复用仪器** | 文档引用的可复用仪器仍住 `runtime/`，清目录或换机会丢失。当前只登记、不挪，等“挪”字；可复用件与回执分目录尚未定档。 |
 | **OPT-2 阈值与刀4** | fusion 本体和 `newsStats` 已落地。阈值是否调整仍归主人；缩短超时、失败跳过、重排顺序、微调桶参数四路未选择，须依据真实 pipeline 读数，不能读码猜测。 |
 | **根 README p6 口径** | **A2 已闭**：根 `README.md` 已更正 `test_p6_mcp.py` 非离线口径；未运行该实网套件。 |
 | **凌晨调度是否改期（11-27 复核，待定）** | 只读复核读数与结论见 [当前状态复核与调度时刻可调性评估](history/2026-11-27-当前状态复核与调度时刻可调性评估.md)。四条事实：① **凌晨只有同步 02:00 与备份 03:30 两条腿，且都每天跑**（`CronTrigger` 未传 `day_of_week`；热点 `mon-fri` 不含凌晨）；② `docker-compose.yml` 的 DS 环境段**未透传** `SYNC_HOUR`／`SYNC_MINUTE`／`BACKUP_HOUR`／`BACKUP_MINUTE`（容器内实测 `<unset>`）⇒ 改根 `.env` 不生效，要改时刻须改 compose 并重建容器；③ 没有「跳某一天」的开关——`SYNC_CATCHUP=off` 只关启动补跑、`SCHEDULERS_ENABLED=0` 是三类一起关；错过一天就如实记 `missed-today`／`stale-1d`，**不人工补跑**；备份因 26 小时门限＋每小时复查有自愈，**跳一天比同步安全**；④ 若要做「每周固定几天」，必须同批改 cron、启动补跑星期门、`legStaleness`（同步侧现未传 `weekdays_only`，会出假报警）与 W3 补试边界四处，不能只改 cron 字符串。**建议：验收本就是事后只读，不必为它改生产码；备份保持每天，不跟同步星期走。** 未改任何代码，等字。 |
@@ -127,6 +125,8 @@ CR10-29～32 的实现、定向验证与隔离边界见 [隔离修复验收](his
 | CR10-27～28 | 日 K 尾部复查和受限更新已闭；腾讯原始异常已归一为 `ProviderError`，不宽抓 `Exception`。 | [CR10-27](history/2026-11-13-cr10-27-尾部复查实现.md)、[CR10-28](history/2026-11-13-cr10-28-腾讯异常归一.md) |
 | CR10-30 | 新鲜 state + 零快照的 missing-snapshot 检测已闭；测试与真实 backups 隔离。 | [隔离修复验收](history/2026-11-14-cr10-29-32-隔离修复验收.md) |
 | 11-12 partial 对账 | 外部源态 + 计划外关机造成的 partial 已由 11-13 自然轮回答，不再列当前阻塞；fund 跑完，us 已取全干净读数到手。hk 情况另留观察。 | [自然轮对账](history/2026-11-12-自然轮对账与收尾验收.md)、[11-13 自然轮](history/2026-11-13-0200自然轮读数.md) |
+| CR10-3 注释面 | 三枚错误注释已于 10-22 随 `30d4e44` 换准：`main.py` 改引 `emit_ingest` 与 `headers["x-ingest-token"]`，`tencent_provider.py` 改引「交叉验证：quote.price == 当日 kline.close（同交易日）」，`akshare_provider.py` 那枚改为看门狗预算口径，后随 11-12 的 950 页硬上限更新为现值。同轮闸2 已用 `window_contract.py --live --write` 重采十条端点（含 `/products`），此后 CR10-42 于 11-22 再采为现值；无需为结案再改生产码或重采。 | [追加99归档](history/2026-10-22-code-review-追加99归档.md)、[已闭追加节归档](history/2026-11-03-code-review-已闭追加节归档-1103.md)、当前源码 |
+| runtime 仪器迁移 | 10-22 已定档：4 枚只读仪器迁入 `test-script/`（`p79-probe4.py`、`_live_stamp.fixed.py`、`uslist50-1018.py`、`run-offline-ds-1018.py`），3 枚起停进程／改系统状态的工具不入册；运行态状态文件与一次性回执继续留在 gitignored `runtime/`。当前活跃 docs 无新增待入册的只读仪器。 | [test-script/README.md](../test-script/README.md)、[10-22 明细归档](history/2026-10-22-fix-ledger-当日轮明细1022上半场归档.md) |
 
 ## 验证门槛（权威现值）
 
