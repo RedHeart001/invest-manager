@@ -283,7 +283,7 @@ print(json.dumps({"recovered": recovered, "fallback": fallback, "expectedRunId":
   check("CR10-52 无摘要时回落到 Web 次选路径（Web 不可达 ⇒ null，不是报错）",
     cr1052.status === 0 && cr1052Out.fallback === null);
 
-
+  const after = treeStamp(strictPaths);
   check("开发 DB/runtime/backups 前后指纹不变", JSON.stringify(before) === JSON.stringify(after));
   const volatileAfter = readdirSync(volatilePath).sort();
   const added = volatileAfter.filter((n) => !volatileBefore.includes(n));
