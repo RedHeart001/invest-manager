@@ -549,6 +549,57 @@ def read_json_in_container(container: str, path: str) -> dict:
         return {"_error": "状态文件不是 JSON"}
 
 
+def judge_switch_scope(dry_run_output: str, ds_image: str, web_image: str,
+                        live_ds_image: str, live_web_image: str) -> dict:
+    """切换动作本身的护栏：命令会重建谁、以及重建出来的身份对不对。
+
+    **为什么需要它**（2026-11-30 实测，两个缺陷都会直接踩坏 §6 第 2 条）：
+
+    1. `data-service` 声明 `depends_on: web: condition: service_healthy`，
+       `--force-recreate` 作用于整个依赖链 ⇒ 不加 `--no-deps` 会连 Web 一起重建。
+       这一步一旦执行，`StartedAt` 当场就变了，事后只能回滚。所以只能在
+       `--dry-run` 阶段拦，不能靠事后比对（那时已经晚了）。
+    2. `.env` 的 `DS_IMAGE`／`WEB_IMAGE` 落后于实际在跑的镜像（11-30 当时是
+       `cr1049-accept` vs `cr1051-1128-accept`）。不显式给 `WEB_IMAGE`，Web 会被
+       重建（或被 `--no-deps` 挡下但身份不符）成旧标签。所以要求显式给的值
+       **等于当前在跑的那个标签**，而不是"看起来合理"的某个标签。
+
+    只判"要不要动手"，不代替 §6 事后比对；两者都要有。
+    """
+    problems: list[str] = []
+
+    recreated = []
+    for line in (dry_run_output or "").splitlines():
+        # docker compose --dry-run 的行形如 " Container invest-manager-web-1 Recreate"
+        text = line.strip()
+        if " Recreate" in text or text.endswith("Recreated"):
+            name = text.split()[1] if len(text.split()) > 1 else ""
+            if name and name not in recreated:
+                recreated.append(name)
+    web_touched = [n for n in recreated if n.endswith("-web-1")]
+    ds_touched = [n for n in recreated if n.endswith("-data-service-1")]
+    if web_touched:
+        problems.append("dry-run 显示 Web 也被重建（%s）⇒ 必须加 --no-deps"
+                        % ", ".join(web_touched))
+    if not ds_touched:
+        problems.append("dry-run 未显示 DS 会被重建：命令没指向 data-service")
+
+    if not web_image:
+        problems.append("未显式指定 WEB_IMAGE：.env 的旧标签会让 Web 身份漂移")
+    elif live_web_image and web_image != live_web_image:
+        problems.append("WEB_IMAGE=%s ≠ 当前在跑 %s" % (web_image, live_web_image))
+
+    if not ds_image:
+        problems.append("未指定 DS_IMAGE")
+    elif ds_image == live_ds_image:
+        problems.append("DS_IMAGE 与当前在跑相同（%s）：这不是切换" % ds_image)
+
+    return {"ok": not problems, "problems": problems,
+            "recreated": recreated, "webTouched": web_touched, "dsTouched": ds_touched,
+            "images": {"ds": ds_image, "web": web_image,
+                       "liveDs": live_ds_image, "liveWeb": live_web_image}}
+
+
 DB_PROBE = """
 import hashlib, json, sqlite3
 c = sqlite3.connect("file:__DB__?mode=ro", uri=True)
@@ -978,6 +1029,14 @@ def main(argv: list | None = None) -> int:
     p_cmp.add_argument("--after", type=Path, required=True)
     p_cmp.add_argument("--date")
 
+    p_sw = sub.add_parser("switch", help="切换前验命令范围与镜像身份（只跑 --dry-run，不动容器）")
+    p_sw.add_argument("--ds-image", required=True)
+    p_sw.add_argument("--web-image", default="",
+                      help="必须等于当前在跑的 Web 标签；不给就判不通过")
+    p_sw.add_argument("--project", default="invest-manager")
+    p_sw.add_argument("--file", default="docker-compose.yml")
+    p_sw.add_argument("--env-file", default=".env")
+
     args = parser.parse_args(argv)
 
     if args.selftest:
@@ -1023,6 +1082,32 @@ def main(argv: list | None = None) -> int:
         result = compare_baselines(before, after, args.date)
         show_compare(result)
         return 0 if not result["failed"] else 1
+
+    if args.cmd == "switch":
+        live_ds = (docker_inspect(DS_CONTAINER) or {}).get("image") or ""
+        live_web = (docker_inspect(WEB_CONTAINER) or {}).get("image") or ""
+        cmd = ["docker", "compose", "-p", args.project, "--env-file", args.env_file,
+               "-f", args.file, "--dry-run", "up", "-d", "--no-build",
+               "--no-deps", "--force-recreate", "data-service"]
+        env = dict(os.environ)
+        env["DS_IMAGE"] = args.ds_image
+        if args.web_image:
+            env["WEB_IMAGE"] = args.web_image
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=180, cwd=str(ROOT), env=env)
+            dry = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        except Exception as exc:  # noqa: BLE001
+            dry = "<%s: %s>" % (type(exc).__name__, exc)
+        verdict = judge_switch_scope(dry, args.ds_image, args.web_image, live_ds, live_web)
+        print("\n== 切换范围与镜像身份 ==")
+        print("  当前在跑：DS=%s｜Web=%s" % (live_ds, live_web))
+        print("  本次指定：DS=%s｜Web=%s" % (args.ds_image, args.web_image or "<未给>"))
+        print("  dry-run 重建：%s" % (", ".join(verdict["recreated"]) or "<无>"))
+        for problem in verdict["problems"]:
+            print("  [STOP] %s" % problem)
+        print("\n  判定：%s" % ("pass" if verdict["ok"] else "stop"))
+        return 0 if verdict["ok"] else 1
 
     parser.print_help()
     return 4

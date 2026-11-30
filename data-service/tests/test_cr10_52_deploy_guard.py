@@ -188,6 +188,47 @@ def test_preflight_window_is_d_minus_one():
     check("显式 business_day 覆盖快照字段", explicit["verdict"] == "pass")
 
 
+def test_switch_scope_blocks_web_recreate():
+    """切换命令的范围与镜像身份：两条实测缺陷各钉正反两例。
+
+    这两条都不是"事后能发现"的问题：`--force-recreate` 一旦连带重建 Web，
+    `StartedAt` 当场就变，§6 第 2 条已经不可能满足。所以只能靠 dry-run 先拦。
+    """
+    ds_new = "invest-manager-data-service:cr1052-1130-cand"
+    web_live = "invest-manager-web:w1w4-1127-accept"
+    ds_live = "invest-manager-data-service:cr1051-1128-accept"
+
+    ok_dry = "\n Container invest-manager-data-service-1 Recreate \n"
+    bad_dry = ("\n Container invest-manager-web-1 Recreate \n"
+               " Container invest-manager-data-service-1 Recreate \n")
+
+    good = guard.judge_switch_scope(ok_dry, ds_new, web_live, ds_live, web_live)
+    check("只重建 DS + Web 锁到在跑标签 ⇒ pass", good["ok"])
+    check("判定里点名重建了谁", good["dsTouched"] and not good["webTouched"])
+
+    # 反例①：不加 --no-deps 时的真实输出形状。
+    web_scope = guard.judge_switch_scope(bad_dry, ds_new, web_live, ds_live, web_live)
+    check("连带重建 Web ⇒ stop", not web_scope["ok"])
+    check("拒绝理由指名 --no-deps", any("--no-deps" in p for p in web_scope["problems"]))
+
+    # 反例②：不给 WEB_IMAGE（.env 旧标签会漂移）。
+    no_web = guard.judge_switch_scope(ok_dry, ds_new, "", ds_live, web_live)
+    check("未显式给 WEB_IMAGE ⇒ stop", not no_web["ok"])
+
+    # 反例③：给了 WEB_IMAGE 但不是在跑的那个（.env 里的 cr1049 情形）。
+    stale_web = guard.judge_switch_scope(
+        ok_dry, ds_new, "invest-manager-web:cr1049-accept", ds_live, web_live)
+    check("WEB_IMAGE 与在跑不符（旧标签）⇒ stop", not stale_web["ok"])
+
+    # 反例④：DS_IMAGE 就是当前在跑的那个 —— 这不是切换。
+    same_ds = guard.judge_switch_scope(ok_dry, ds_live, web_live, ds_live, web_live)
+    check("DS_IMAGE 等于在跑镜像 ⇒ stop（没切换）", not same_ds["ok"])
+
+    # 反例⑤：dry-run 里没有 DS —— 命令没指向 data-service。
+    none_ds = guard.judge_switch_scope("nothing to do\n", ds_new, web_live, ds_live, web_live)
+    check("dry-run 未重建 DS ⇒ stop", not none_ds["ok"])
+
+
 def _baseline():
     return {
         "db": {"integrity": "ok", "migrations": 12, "stockCodesSha256": "aaa",
@@ -423,6 +464,7 @@ def main() -> int:
     test_compare_catches_real_regressions_only()
     test_preflight_never_passes_on_missing_readings()
     test_preflight_window_is_d_minus_one()
+    test_switch_scope_blocks_web_recreate()
     test_rehearsal_receipt_refused_as_baseline()
     test_selftest_of_guard_passes()
     passed = sum(1 for _, ok in results if ok)
