@@ -107,11 +107,11 @@
 - `SearchClickLog`：搜索点击日志（query, code, ts）——点击率进入搜索排序分
 - `KlineDaily`：日 K 增量缓存（code, date, ohlcv, source）——由 Next.js BFF 维护（miss 时回源 data-service 再 upsert），历史日 K 不变只拉增量，详情页秒开；分钟级实时数据仍走内存缓存，不落库。data-service 不写业务库（**不是完全不落盘**：限速计数、热点状态、同步 marker、美股采集检查点与刷新摘要都在它自己的 `runtime/`／`/data/runtime/` 下，随 `.gitignore` 或卷隔离；见「总体架构」与 CONSTRAINTS §D）
 
-## 运行态持久化清单（data-service 侧，2026-11-28 代码布局；CR10-52 尚未装载）
+## 运行态持久化清单（data-service 侧，2026-11-28 代码布局；CR10-52 已于 11-30 装载）
 
 以下都不是业务数据，写入方只有 DS 自己；命名卷 `prisma-data` 挂 `/data`，容器内路径以 `docker-compose.yml` 为准：
 
-> **现值边界（2026-11-29）**：下表是**代码已实现的目标布局**。`sync-refresh-state.json` 属 CR10-52，**正式 DS 仍是 `cr1051-1128-accept`，未装载该文件**；在装载并产生自然轮之前，不得据此期待正式容器已有摘要或新的重启恢复行为。
+> **现值边界（2026-11-30 17:45 现查）**：下表是**代码布局**。`sync-refresh-state.json` 属 CR10-52，**已随 `cr1052-1130-cand` 于 11-30 16:34 正式装载**。但摘要要由自然轮收尾写出，当前正式容器内该文件**尚不存在**，`/sync/status` 仍读 `lastRefreshSource=web-progress`——这是装载后、首轮自然轮前的预期兼容读数，不是未装载。12-01 02:00 自然轮应写出 `daily-2026-12-01`；盘后重启验 `disk`。
 
 | 文件／目录 | 作用 | 宿主开发态路径 |
 |---|---|---|
@@ -138,7 +138,7 @@ DS 对业务库只有一处读：备份作业以只读 URI 打开 `web/prisma/de
 - **G2 落地（2026-09-19）**：产品主数据每日自动同步——data-service `app/sync_scheduler.py`（APScheduler，默认 02:00 Asia/Shanghai，`SYNC_HOUR`/`SYNC_MINUTE` 可覆盖）+ 启动补跑，回调 web `POST /api/sync`；状态端点 `/sync/status`、手动触发 `/sync/run`。此前仅手动触发。
 
 - **目标同步与恢复设计（2026-11-26～11-28 定，CR10-49／W3／CR10-51／CR10-52；细节证据在 history，稳定契约如下）**：
-  > **装载状态分账（2026-11-29）**：本节是**已写码的目标契约**，不等于正式运行现值。CR10-49／W3／CR10-51 已随正式镜像装载；**CR10-52 的摘要落盘与 `lastRefreshSource=disk` 恢复仍未装载**，正式实例在重启后仍走 `web-progress` 兼容路径。
+  > **装载状态分账（2026-11-30 更新）**：CR10-49／W3／CR10-51／CR10-52 均已随正式镜像装载；CR10-52 于 11-30 16:34 切到 `cr1052-1130-cand`（`d804016feed4`）。**代码已装载不等于两层自然验证已过**：当前 `lastRefreshSource=web-progress`、摘要文件尚不存在；12-01 02:00 自然轮应写 `daily-2026-12-01`，盘后第二次 `restart` 验 `disk`。
   1. **普通轮只同步五类**（`fund/stock/bond/crypto/hk`），**美股走独立持久化任务**（`app/us_list_job.py`）；普通轮的行情刷新也排除 `us`，us 由发布成功后单独刷新。五类收尾而 us 未完成时，整轮状态记 `collecting`——**它不是终态成功也不是失败**。
   2. **美股按页持久化续跑**：按 `snapshotId` 建 generation，每页先落带 SHA-256 的页文件再更新 manifest；重启按页内容重建可信集合，已完成页不重复购买；1500s 降为**单轮突发采集上限**（到期进 `waiting`，下一轮继续），不再是整条腿的失败线。
   3. **完整候选经 Web 幂等发布**：DS POST `/api/sync/us-snapshot`，发布账本 `Product_snapshot_publication` 与正式 `Product` 替换在**同一 SQLite 事务**内；同一 `snapshotId` 重试只回执不重写；结果未知进 `publish_unknown`，明确拒绝进 `blocked`。采集阶段只写 runtime 检查点，不写业务库。
