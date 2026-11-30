@@ -21,8 +21,11 @@ const BACKUPS = join(WORK, "backups");
 mkdirSync(BACKUPS, { recursive: true });
 const ENV_FILE = join(WORK, "synthetic.env");
 const AUDIT = join(WORK, "audit.jsonl");
-const WEB_IMAGE = "invest-manager-web:verify-local";
-const DS_IMAGE = "invest-manager-data-service:verify-local";
+const WEB_IMAGE = process.env.ISOLATED_WEB_IMAGE ?? "invest-manager-web:verify-local";
+// CR10-52：默认值保持原样（旧回执身份不变），但装载窗口必须能显式指向**本次新候选**。
+// 不覆盖旧标签的原因：`verify-local` 目前指向 11-28 的 `115e11e08cc1`，直接跑会拿旧码
+// 冒充新候选的隔离结果；而改写旧标签又会把 11-28 那批隔离证据的身份搅乱。
+const DS_IMAGE = process.env.ISOLATED_DS_IMAGE ?? "invest-manager-data-service:verify-local";
 const ingestToken = randomBytes(24).toString("hex");
 const writeToken = randomBytes(24).toString("hex");
 const port = 33000 + (process.pid % 1000);
@@ -145,6 +148,15 @@ if (RUN) {
     const inspected = execute("docker", ["image", "inspect", image]);
     check(`本地镜像已存在（不自动 pull）：${image}`, inspected.status === 0);
   }
+  // 回执必须自带镜像身份：装载窗口传入的是本次新候选时，事后读回执的人
+  // 要先能确认"这次隔离验的到底是哪一版"，而不是靠命令行历史去猜。
+  const imageIds = {};
+  for (const image of [WEB_IMAGE, DS_IMAGE]) {
+    const raw = execute("docker", ["image", "inspect", image, "--format", "{{.Id}}"]).stdout.trim();
+    imageIds[image] = raw;
+    console.log(`[image] ${image} = ${raw}`);
+  }
+  check("DS 与 Web 不是同一个镜像（隔离不是自证）", imageIds[DS_IMAGE] !== imageIds[WEB_IMAGE]);
   const protectedPaths = [
     join(ROOT, "web", "prisma", "dev.db"), join(ROOT, "web", "prisma", "dev.db-wal"), join(ROOT, "web", "prisma", "dev.db-shm"),
     join(ROOT, "web", "runtime"), join(ROOT, "data-service", "runtime"), join(ROOT, "backups"),
@@ -230,7 +242,48 @@ print(','.join(map(str,sorted(set(found)))))`;
   const restoreText = must(verifyRestore, "临时恢复卷只读核验");
   check("临时卷恢复含合成回调且完整性正常", restoreText.includes("不是真实研报") && restoreText.includes("ok"));
 
-  const after = treeStamp(strictPaths);
+  // CR10-52：隔离容器内的**行为**验证，不只查符号在场。
+  // 判据：DS 自己落盘的摘要优先于 Web 进度，且该恢复路径**零 Web 调用**。
+  // 做法：把 SYNC_STATE_FILE 指到容器内临时目录，预置一条今天的自然轮 marker 与摘要，
+  // 再把 WEB_API_BASE 指到一个必然连不上的地址——若代码仍去问 Web，这条会红。
+  const cr1052Script = `import json, os, tempfile, pathlib, datetime
+tmp = pathlib.Path(tempfile.mkdtemp())
+os.environ["SYNC_STATE_FILE"] = str(tmp / "sync-state.json")
+os.environ["WEB_BASE_URL"] = "http://127.0.0.1:1"
+os.environ["WEB_API_BASE"] = "http://127.0.0.1:1"
+from app import sync_scheduler as ss
+today = ss.beijing_today()
+run_id = "daily-" + today
+(tmp / "sync-state.json").write_text(json.dumps({
+    "lastAttemptDate": today, "lastAttemptTrigger": "daily",
+    "lastAttemptOutcome": "completed", "at": "T0",
+    "lastResult": {"outcome": "completed", "results": []},
+}), encoding="utf-8")
+ss._write_refresh_state({
+    "runId": run_id, "outcome": "partial_failed", "weakTypes": ["fund", "hk"],
+    "ok": False, "finishedAt": "2026-12-01T02:26:21+08:00",
+    "results": [{"type": "fund", "failedBatches": 2}, {"type": "hk", "failedBatches": 10}],
+})
+recovered = ss._recover_last_refresh() or {}
+# 反例：拿掉摘要后必须回落到 Web（此处 Web 不可达 ⇒ None），证明次选来源没被删掉。
+(tmp / "sync-refresh-state.json").unlink()
+fallback = ss._recover_last_refresh()
+print(json.dumps({"recovered": recovered, "fallback": fallback, "expectedRunId": run_id}, ensure_ascii=False))`;
+  const cr1052 = compose(["exec", "-T", "data-service", "python", "-c", cr1052Script]);
+  let cr1052Out = {};
+  try { cr1052Out = JSON.parse(cr1052.stdout.trim().split(/\r?\n/).pop() ?? "{}"); } catch { /* 下面按红处理 */ }
+  const recovered = cr1052Out.recovered ?? {};
+  check("CR10-52 摘要落盘优先：lastRefreshSource 判定依据 recoveredFromDisk=true",
+    cr1052.status === 0 && recovered.recoveredFromDisk === true, cr1052.stderr.slice(-400));
+  check("CR10-52 摘要按精确 runId 命中自然轮",
+    recovered.runId === cr1052Out.expectedRunId && /^daily-\d{4}-\d{2}-\d{2}$/.test(recovered.runId ?? ""));
+  check("CR10-52 恢复不改写自然轮的 fund/hk 缺口",
+    Array.isArray(recovered.weakTypes) && recovered.weakTypes.join(",") === "fund,hk",
+    JSON.stringify(recovered.weakTypes));
+  check("CR10-52 无摘要时回落到 Web 次选路径（Web 不可达 ⇒ null，不是报错）",
+    cr1052.status === 0 && cr1052Out.fallback === null);
+
+
   check("开发 DB/runtime/backups 前后指纹不变", JSON.stringify(before) === JSON.stringify(after));
   const volatileAfter = readdirSync(volatilePath).sort();
   const added = volatileAfter.filter((n) => !volatileBefore.includes(n));

@@ -133,6 +133,61 @@ def test_next_run_parsing():
     check("T 分隔也能读", guard.normalize_next_run("2026-12-01T02:00:00", TARGET)["ok"] is True)
 
 
+def test_preflight_window_is_d_minus_one():
+    """装载窗口就在 `D-1` 盘后：业务日与目标日必然差一天。
+
+    真实形态：11-30 盘后装载、目标自然日 12-01。第 4／5／6 条要 11-30 已终态，
+    第 9 条要下一次同步／备份指向 12-01。两者用同一天判 ⇒ 第 4／5／6 条永远 STOP，
+    把可执行的装载挡成"等明天"。这里钉住正向路径，同时钉住"不许放宽成任意日期"。
+    """
+    window = {
+        "businessDate": "2026-11-30",
+        "git": {"trackedDirty": 0, "ahead": 0, "behind": 0, "untrackedPaths": 1086, "sha": "abc"},
+        "containers": {DS: {"health": "healthy"}, WEB: {"health": "healthy"}},
+        "sync": {"running": False, "retry": None},
+        "markers": {"sync": {"lastAttemptDate": "2026-11-30", "lastAttemptOutcome": "completed"},
+                    "hotspot": {"lastAttemptDate": "2026-11-30", "lastAttemptOutcome": "completed"}},
+        "usListJob": {"state": "completed", "completedDate": "2026-11-30", "snapshotId": "snap-1130"},
+        "backup": {"state": {"lastRun": datetime.now(guard.BEIJING).isoformat(timespec="seconds"),
+                             "trigger": "daily", "ok": True}},
+        "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
+        "env": guard.mask_env({"HTTP_PROXY": "", "HTTPS_PROXY": "", "SCHEDULERS_ENABLED": "1"}),
+    }
+    result = guard.preflight(window, TARGET)
+    check("D-1 盘后窗口：业务日 11-30 终态 + 下一次指向 12-01 ⇒ pass",
+          result["verdict"] == "pass")
+    check("回执同时记下业务日与目标日",
+          result["businessDate"] == "2026-11-30" and result["targetDate"] == TARGET)
+
+    # 反向：同一份读数若业务日仍停在 D-1 的前一天（即 11-29），说明当天根本没跑完。
+    stale = json.loads(json.dumps(window))
+    stale["markers"]["sync"]["lastAttemptDate"] = "2026-11-29"
+    check("业务日终态是前一天（当天没跑完）⇒ stop",
+          guard.preflight(stale, TARGET)["verdict"] == "stop")
+
+    # 反向：业务日不能靠"目标日已终态"顶替——那正是放宽后的形状。
+    future = json.loads(json.dumps(window))
+    future["markers"]["sync"]["lastAttemptDate"] = TARGET
+    check("拿目标日的终态冒充窗口业务日 ⇒ stop",
+          guard.preflight(future, TARGET)["verdict"] == "stop")
+
+    # 反向：collecting 在窗口业务日里仍然不是终态（11-28 的病根不许从这条缝里回来）。
+    collecting = json.loads(json.dumps(window))
+    collecting["markers"]["sync"]["lastAttemptOutcome"] = "collecting"
+    check("窗口业务日 collecting ⇒ stop",
+          guard.preflight(collecting, TARGET)["verdict"] == "stop")
+
+    # 反向：下一次调度没指向目标日 ⇒ stop（第 9 条仍用 target_day）。
+    wrong_next = json.loads(json.dumps(window))
+    wrong_next["jobs"]["sync"] = "2026-11-30 02:00"
+    check("下一次同步未指向目标日 ⇒ stop",
+          guard.preflight(wrong_next, TARGET)["verdict"] == "stop")
+
+    # 显式 business_day 优先于快照字段：允许调用方指定（回放旧回执时用）。
+    explicit = guard.preflight(dict(window, businessDate="2026-11-29"), TARGET, "2026-11-30")
+    check("显式 business_day 覆盖快照字段", explicit["verdict"] == "pass")
+
+
 def _baseline():
     return {
         "db": {"integrity": "ok", "migrations": 12, "stockCodesSha256": "aaa",
@@ -367,6 +422,7 @@ def main() -> int:
     test_next_run_parsing()
     test_compare_catches_real_regressions_only()
     test_preflight_never_passes_on_missing_readings()
+    test_preflight_window_is_d_minus_one()
     test_rehearsal_receipt_refused_as_baseline()
     test_selftest_of_guard_passes()
     passed = sum(1 for _, ok in results if ok)

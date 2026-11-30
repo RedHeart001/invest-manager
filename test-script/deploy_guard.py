@@ -388,14 +388,27 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None) 
             "failed": [c for c in checks if not c["ok"]]}
 
 
-def preflight(snapshot: dict, target_day: str) -> dict:
-    """按装载任务书 §3 十条逐条判，缺读数一律算不通过（不猜、不跳过）。"""
+def preflight(snapshot: dict, target_day: str, business_day: str | None = None) -> dict:
+    """按装载任务书 §3 十条逐条判，缺读数一律算不通过（不猜、不跳过）。
+
+    **两个日期不是同一件事**（2026-11-30 实测发现）：
+
+    - `business_day`＝窗口当天，第 4／5／6 条要它「已经跑完并到终态」；
+    - `target_day`＝目标自然日，第 9 条要下一次同步／备份指向它。
+
+    装载窗口本身就在 `D-1` 盘后，所以这两个值必然差一天。原先只用同一个
+    `target_day` 判，形状是"要求 12-01 的同步今晚已经完成"——真实窗口里
+    第 4／5／6 条会**永远 STOP**，而那会把一次可执行的装载挡成"等明天再说"。
+    反过来绝不能放宽成"随便哪天的终态都算"：`business_day` 缺省取
+    `snapshot["businessDate"]`，再缺省回落 `target_day`（离线夹具的旧口径）。
+    """
     checks: list[dict] = []
 
     def ck(idx: int, title: str, ok: bool, detail: str = "") -> None:
         checks.append({"id": idx, "title": title, "ok": bool(ok), "detail": detail})
 
     read_errors = list((snapshot or {}).get("readErrors") or [])
+    business = business_day or (snapshot or {}).get("businessDate") or target_day
 
     git = snapshot.get("git") or {}
     # §3 第 1 条三段：HEAD＝origin/dev、已跟踪工作区干净、无待推提交。
@@ -418,21 +431,22 @@ def preflight(snapshot: dict, target_day: str) -> dict:
 
     terminal = judge_sync_terminal({"lastAttempt": (snapshot.get("markers") or {}).get("sync"),
                                     "retry": sync.get("retry"), "running": sync.get("running")},
-                                   target_day)
+                                   business)
     ck(4, "当日 marker 已终态（非 collecting）", terminal["ok"],
-       "; ".join(terminal["problems"]) or "%s/%s" % (terminal["date"], terminal["outcome"]))
+       "%s（业务日 %s）" % ("; ".join(terminal["problems"]) or "%s/%s" % (terminal["date"], terminal["outcome"]),
+                          business))
 
-    us = judge_us_completed({"usListJob": snapshot.get("usListJob")}, target_day)
+    us = judge_us_completed({"usListJob": snapshot.get("usListJob")}, business)
     ck(5, "美股当日 completed", us["ok"],
-       "; ".join(us["problems"]) or "snapshot=%s" % us["snapshotId"])
+       "%s（业务日 %s）" % ("; ".join(us["problems"]) or "snapshot=%s" % us["snapshotId"], business))
 
     try:
-        weekday = date.fromisoformat(target_day).weekday()
+        weekday = date.fromisoformat(business).weekday()
     except ValueError:
         weekday = 0
-    hot = judge_hotspot({"lastAttempt": (snapshot.get("markers") or {}).get("hotspot")}, target_day, weekday)
+    hot = judge_hotspot({"lastAttempt": (snapshot.get("markers") or {}).get("hotspot")}, business, weekday)
     ck(6, "热点终态（周末只要求不在跑）", hot["ok"],
-       "; ".join(hot["problems"]) or "mode=%s" % hot["mode"])
+       "%s（业务日 %s）" % ("; ".join(hot["problems"]) or "mode=%s" % hot["mode"], business))
 
     retry_state = terminal["retryState"]
     ck(7, "retry 无 pending/running", retry_state not in ("pending", "running"),
@@ -459,6 +473,7 @@ def preflight(snapshot: dict, target_day: str) -> dict:
 
     return {
         "targetDate": target_day,
+        "businessDate": business,
         "collectedAt": (snapshot or {}).get("collectedAt"),
         "checks": checks,
         "readErrors": read_errors,
@@ -671,6 +686,9 @@ def collect(phase: str, target_day: str | None = None,
     snapshot = {
         "phase": phase,
         "targetDate": target_day,
+        # 采集当时的北京日＝「当前业务日」。装载窗口在 D-1 盘后，这一天与 target_day
+        # 必然不同；把它冻进回执，后来的人不必猜"这份读数当时算哪一天"。
+        "businessDate": datetime.now(BEIJING).date().isoformat(),
         "collectedAt": datetime.now(BEIJING).isoformat(timespec="seconds"),
         "readErrors": read_errors,
         "git": git_stamp(),
@@ -706,7 +724,8 @@ def collect(phase: str, target_day: str | None = None,
 
 
 def show_preflight(result: dict) -> None:
-    print("\n== 前置十条（目标自然日 %s）==" % result["targetDate"])
+    print("\n== 前置十条（目标自然日 %s；业务日 %s）=="
+          % (result["targetDate"], result.get("businessDate") or result["targetDate"]))
     for c in result["checks"]:
         print("  [%s] %2d. %s｜%s" % ("PASS" if c["ok"] else "STOP", c["id"], c["title"], c["detail"]))
     if result["readErrors"]:
