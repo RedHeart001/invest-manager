@@ -26,7 +26,7 @@
 | 独立验收尾款 | CR10-29 的 B2 正式真实 Chrome 补验**已过（11-29）**；仍欠真实热点运行中自然取消／竞态与自然 SSE `digest` 跨日事件 | B2 只结清普通链路与可控生命周期；**11-30 08:30 自然热点产出 5 条 digest，但无浏览器附着、未跨日**；不阻塞确定性修复，自然部分不得写成已验 |
 | 对外开放前置 | 完整用户鉴权、高成本接口限流 | 本机回环使用不因此视为功能未完成 |
 
-**最新离线读数（2026-11-29 21:45）**：B2 验收提交 `977cd84` 之树重跑 `node scripts/gate.mjs --offline`，六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1694/1694、docs `NEW=0`／`KNOWN=0/0`／断链 0／selftest PASS 46 判据），回执 `data-service/runtime/gate1-127-1129-2145.out`。**证据身份**：抬头 `dev 977cd84 dirty=1007`，已跟踪 diff＝0，`dirty` 全为未跟踪测试产物与旧现场 ⇒ 可读作"该提交代码内容的门禁读数"。上一笔 `292f0fe` 的回执 `gate1-125-1129-2044.out` 保留不改写。以上只证代码可运行，不计自然轮，也不证明 CR10-52 已装载。**11-30 09:33 文档回填后复跑 `gate1-132-1130-0933.out`，六步全绿（docs `NEW=0`／断链 0）；抬头 `dev 2f8cce0 dirty=1086`，属工作区读数。**
+**最新离线读数（2026-11-29 21:45）**：B2 验收提交 `977cd84` 之树重跑 `node scripts/gate.mjs --offline`，六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1694/1694、docs `NEW=0`／`KNOWN=0/0`／断链 0／selftest PASS 46 判据），回执 `data-service/runtime/gate1-127-1129-2145.out`。**证据身份**：抬头 `dev 977cd84 dirty=1007`，已跟踪 diff＝0，`dirty` 全为未跟踪测试产物与旧现场 ⇒ 可读作"该提交代码内容的门禁读数"。上一笔 `292f0fe` 的回执 `gate1-125-1129-2044.out` 保留不改写。以上只证代码可运行，不计自然轮，也不证明 CR10-52 已装载。**11-30 09:33 文档回填后复跑 `gate1-132-1130-0933.out`，六步全绿（docs `NEW=0`／断链 0）；抬头 `dev 2f8cce0 dirty=1086`，属工作区读数。** **11-30 17:02 提交后复跑**：干净树 `dev 9e8aa29 dirty=1113`（`dirty` 全为未跟踪测试产物），六步全绿（DS 44 套 1725/1725、docs `NEW=0`／`KNOWN=0/0`／断链 0），回执 `data-service/runtime/gate1-142-1130-1702.out`；本轮装载回执与文档已作为 `9e8aa29` 入库并推送，`HEAD=origin/dev=9e8aa29`。
 
 **B2 正式浏览器验收（2026-11-29 21:1x–21:3x）**：正式实例（DS `cr1051-1128-accept`、Web `w1w4-1127-accept`，`StartedAt` 未变）真实 Chrome 158 通过 44＋7＋3 断言、0 失败；唯一业务写入为一枚自选标的的加入/移除并已恢复为空；`deploy_guard.py compare` 17/17 通过（六类行数逐类一致、无新备份、热点与同步 marker 未变、代理仍为空、调度未变）。见 [B2 验收](history/2026-11-29-B2正式环境真实浏览器验收.md)。**不结清**真实热点运行中取消／竞态与自然 `digest`。
 
@@ -35,6 +35,8 @@
 **CR10-52 装载（11-30 16:34–16:37）**：前置十条全过；§6 十一条全过，DS `healthy` 且实际 image ID 与候选 `d804016feed4` 全等、Web `imageSame/startedAtSame` 均 true、`runs=0`、无新备份／新 us generation、`retry=null`、调度仍指 12-01；**第 11 条读到的是预期兼容路径**（`lastRefreshSource=web-progress`、`outcome=partial_failed`、`weakTypes=[fund,hk]`、摘要文件 `absent`），未预置摘要去凑 `disk`。次日两层验证待取：第一层 02:00 轮新码自行落盘 `daily-2026-12-01`，第二层盘后第二次 `restart` 读到 `disk`。**装载 ≠ 已验证。**
 
 **装载时修掉的一个仪器缺陷**：`docker compose up` 把 `Container … Recreate` 写到 **stderr**，在脚本顶层 `$ErrorActionPreference="Stop"` 下被 PowerShell 5.1 当终止性错误抛出，脚本 `exit=1` 而 compose 实际已成功——照提示"回退"会回滚一次正确的装载。已改为局部 `Continue` ＋ 自取 exit code ＋ `docker inspect {{.Image}}` 复核实际 ID，三者并有。
+
+**12-01 收尾清单（明天唯一一轮，只取读数）**：08:50 读 02:00 自然轮是否由新码写出 `daily-2026-12-01` 摘要（此时 `lastRefreshSource` 应为 `null`，内存直读）；16:15 起盘后只读观察器；16:30 盘后热点自然轮；终态后冻结读数，于 17:30 前后 `docker compose … restart data-service`（**只 restart，不 up、不重建**），验 `lastRefreshSource=disk`／`recoveredFromDisk=true`／`runId` 与 `weakTypes` 不变；18:30 旁证收工后归档、门禁、提交。**这一轮只结清 CR10-52 的两层；CR10-29、W2／W3／W4、W1 不因它自动结清。** 判据与失败处理见 [11-30 报告 §12.1–12.2](history/2026-11-30-自然窗口与CR10-51收尾验收.md)。
 
 **临时现场（未清理，需单独授权）**：本轮验收用的 Chrome 独立实例（`--headless=new`、CDP `127.0.0.1:39415`、profile 在 gitignored `.tmp/b2-formal-1129/chrome-profile`）在 21:43 现查仍存活（pid 28576、Chrome 158）。它只是验收工具，不在 Compose 内、不写业务库；清理时连同 `.tmp/b2-formal-1129/` 一并单独确认，不与容器／卷清理混做。
 
