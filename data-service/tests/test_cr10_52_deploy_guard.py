@@ -247,8 +247,10 @@ def _baseline():
         "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
-            DS: {"image": "img-old", "startedAt": "T0", "health": "healthy"},
-            WEB: {"image": "web-img", "startedAt": "W0", "health": "healthy"},
+            DS: {"image": "img-old", "startedAt": "T0", "health": "healthy",
+                 "imageId": "sha256:old"},
+            WEB: {"image": "web-img", "startedAt": "W0", "health": "healthy",
+                  "imageId": "sha256:web"},
         },
         "env": {"SCHEDULERS_ENABLED": {"value": "1"},
                 "HTTP_PROXY": {"present": True, "empty": True}},
@@ -258,15 +260,17 @@ def _baseline():
 def test_compare_catches_real_regressions_only():
     before = _baseline()
     after = json.loads(json.dumps(before))
-    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy"}
-    clean = guard.compare_baselines(before, after)
+    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy",
+                               "imageId": "sha256:cand"}
+    clean = guard.compare_baselines(before, after, expected_image_id="sha256:cand")
     check("干净装载无失败项", not clean["failed"])
     check("DS 换镜像记为预期差异",
           any("DS 镜像已切换" in item for item in clean["expectedDifferences"]))
 
     # 只为回归：采集侧把容器读数放在 `containers` 下，比对侧曾按顶层键读，
     # 导致**真实回执自比对都会报"Web 已变"**。这条断言专门钉住那个形状。
-    self_cmp = guard.compare_baselines(before, json.loads(json.dumps(before)))
+    self_cmp = guard.compare_baselines(before, json.loads(json.dumps(before)),
+                                       expected_image_id="sha256:old")
     check("同一份快照自比对应无失败项（防容器键口径漂移）", not self_cmp["failed"])
     check("扁平旧形状也能读（兼容回落）",
           guard.container_snapshot({WEB: {"image": "x"}}, WEB).get("image") == "x")
@@ -345,6 +349,56 @@ def test_compare_catches_real_regressions_only():
     check("装载时关调度判失败",
           any("调度开关未变" in c["name"]
               for c in guard.compare_baselines(before, sched_off)["failed"]))
+
+
+def test_compare_asserts_image_identity_and_no_new_round():
+    """§6 第 1 条与第 4 条：装载**做成了什么**，而不只是"没被扰动"。
+
+    第 1 条此前只被记进 `expectedDifferences`——那是"点名的差异"，不是判据。
+    于是"切到了错镜像"和"标签对但内容没换"这两种都会全绿。判据必须是
+    **实际 image ID 等于候选 ID**，且候选 ID 缺失时按缺读数判失败。
+    """
+    before = _baseline()
+    after = json.loads(json.dumps(before))
+    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy",
+                               "imageId": "sha256:cand"}
+
+    ok = guard.compare_baselines(before, after, expected_image_id="sha256:cand")
+    check("第 1 条：实际 ID＝候选 ⇒ 通过",
+          not any("第 1 条" in c["name"] for c in ok["failed"]))
+
+    stale = json.loads(json.dumps(after))
+    stale["containers"][DS]["imageId"] = "sha256:old"
+    check("第 1 条：标签换了但实际 ID 仍是旧的 ⇒ 判失败",
+          any("第 1 条" in c["name"]
+              for c in guard.compare_baselines(before, stale,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    no_id = guard.compare_baselines(before, after)
+    detail = [c for c in no_id["failed"] if "第 1 条" in c["name"]]
+    check("第 1 条：未给候选 ID ⇒ 缺读数判失败（不许靠标签冒充）", bool(detail))
+    check("第 1 条：缺读数时明细写明是缺读数",
+          bool(detail) and "缺读数" in detail[0]["detail"])
+
+    unhealthy = json.loads(json.dumps(after))
+    unhealthy["containers"][DS]["health"] = "starting"
+    check("第 1 条：DS 未 healthy ⇒ 判失败",
+          any("第 1 条" in c["name"]
+              for c in guard.compare_baselines(before, unhealthy,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    ran = json.loads(json.dumps(after))
+    ran["sync"]["runs"] = 1
+    check("第 4 条：装载后又跑一轮同步 ⇒ 判失败",
+          any("第 4 条" in c["name"]
+              for c in guard.compare_baselines(before, ran,
+                                               expected_image_id="sha256:cand")["failed"]))
+    still_running = json.loads(json.dumps(after))
+    still_running["sync"]["running"] = True
+    check("第 4 条：装载后同步仍在跑 ⇒ 判失败",
+          any("第 4 条" in c["name"]
+              for c in guard.compare_baselines(before, still_running,
+                                               expected_image_id="sha256:cand")["failed"]))
 
 
 def test_compare_asserts_expected_legacy_recovery():
@@ -515,6 +569,7 @@ def main() -> int:
     test_hotspot_weekend_semantics()
     test_next_run_parsing()
     test_compare_catches_real_regressions_only()
+    test_compare_asserts_image_identity_and_no_new_round()
     test_compare_asserts_expected_legacy_recovery()
     test_preflight_never_passes_on_missing_readings()
     test_preflight_window_is_d_minus_one()

@@ -325,7 +325,8 @@ def judge_expected_refresh_recovery(after: dict) -> dict:
     }
 
 
-def compare_baselines(before: dict, after: dict, target_day: str | None = None) -> dict:
+def compare_baselines(before: dict, after: dict, target_day: str | None = None,
+                      expected_image_id: str | None = None) -> dict:
     """装载后比对：抓"整类替换／新 generation／多跑一轮"这三类。
 
     这里**不把"任何数值变化"一律当失败**，但也不放弃行数判据：装载窗口的前置要求
@@ -412,6 +413,33 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None) 
     web = judge_container_unchanged(before, after, WEB_CONTAINER)
     ck("Web 镜像与启动时刻未变", web["imageSame"] and web["startedAtSame"],
        "imageSame=%s startedAtSame=%s" % (web["imageSame"], web["startedAtSame"]))
+
+    # §6 第 1 条：DS `healthy`、**实际 image ID＝候选**。
+    # 只比标签是不够的：同名标签可以被重指，而 `up -d` 也可能因缓存没换到候选内容。
+    # 没给候选 ID 就是**缺读数**——按本文件的老规矩不许当通过（否则"标签相同"会被
+    # 读成"就是那个候选"，而候选内容根本没被核过）。自比对之所以失败也是这个道理：
+    # 装载没发生、DS 还停在旧 ID，第 1 条就该红。
+    ds = container_snapshot(after, DS_CONTAINER)
+    ds_healthy = ds.get("health") == "healthy"
+    ds_id = ds.get("imageId")
+    if expected_image_id:
+        ds_id_ok = ds_id == expected_image_id
+        ds_id_detail = "实际=%s 候选=%s" % (ds_id, expected_image_id)
+    else:
+        ds_id_ok = False
+        ds_id_detail = "未给候选 image ID（缺读数，不能当通过）；实际=%s" % ds_id
+    ck("DS 第 1 条：healthy 且实际镜像＝候选", ds_healthy and ds_id_ok,
+       "health=%s｜%s" % (ds.get("health"), ds_id_detail))
+
+    # §6 第 4 条：`runs=0`、无新 `lastAttempt`。
+    # 注意 `runs` 是**本进程内**的计数：重启后天然从 0 起，所以它只能证明"新进程没跑过
+    # 一轮"。真正防的是"装载顺带跑了一轮同步"，那会体现在 marker 与新进程 runs 上。
+    as_ = (after or {}).get("sync") or {}
+    runs_ok = as_.get("runs") in (0, None) or as_.get("runs") == (
+        (before or {}).get("sync") or {}).get("runs")
+    ck("第 4 条：装载后未跑新一轮同步", bool(runs_ok) and not as_.get("running"),
+       "runs=%s（before=%s） running=%s"
+       % (as_.get("runs"), ((before or {}).get("sync") or {}).get("runs"), as_.get("running")))
 
     benv = (before or {}).get("env") or {}
     aenv = (after or {}).get("env") or {}
@@ -553,13 +581,17 @@ def run(cmd: list, timeout: float = 60.0) -> tuple:
 
 def docker_inspect(container: str) -> dict:
     rc, out = run(["docker", "inspect", container, "--format",
-                   "{{.Config.Image}}|{{.State.Health.Status}}|{{.State.StartedAt}}"])
+                   "{{.Config.Image}}|{{.State.Health.Status}}|{{.State.StartedAt}}|{{.Image}}"])
     if rc != 0:
-        return {"error": out[:300], "image": None, "health": None, "startedAt": None}
+        return {"error": out[:300], "image": None, "health": None, "startedAt": None,
+                "imageId": None}
     parts = out.split("|")
     return {"image": parts[0] if len(parts) > 0 else None,
             "health": parts[1] if len(parts) > 1 else None,
-            "startedAt": parts[2] if len(parts) > 2 else None}
+            "startedAt": parts[2] if len(parts) > 2 else None,
+            # §6 第 1 条要的是"实际 image ID＝候选"，只比标签不够：标签可被重指，
+            # 同名标签下的内容可能已经换了。`{{.Image}}` 是容器真正在跑的那个 ID。
+            "imageId": parts[3] if len(parts) > 3 else None}
 
 
 def container_env(container: str, keys: tuple) -> dict:
@@ -973,21 +1005,40 @@ def selftest() -> int:
         "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
-            DS_CONTAINER: {"image": "img-old", "startedAt": "T0", "health": "healthy"},
-            WEB_CONTAINER: {"image": "web-img", "startedAt": "W0", "health": "healthy"},
+            DS_CONTAINER: {"image": "img-old", "startedAt": "T0", "health": "healthy",
+                           "imageId": "sha256:old"},
+            WEB_CONTAINER: {"image": "web-img", "startedAt": "W0", "health": "healthy",
+                            "imageId": "sha256:web"},
         },
         "env": {"SCHEDULERS_ENABLED": {"value": "1"},
                 "HTTP_PROXY": {"present": True, "empty": True}},
     }
     after_ok = json.loads(json.dumps(before))
-    after_ok["containers"][DS_CONTAINER] = {"image": "img-new", "startedAt": "T9", "health": "healthy"}
+    after_ok["containers"][DS_CONTAINER] = {"image": "img-new", "startedAt": "T9",
+                                            "health": "healthy", "imageId": "sha256:cand"}
 
-    clean = compare_baselines(before, after_ok)
+    clean = compare_baselines(before, after_ok, expected_image_id="sha256:cand")
     ck("干净装载：无失败项", not clean["failed"])
     ck("DS 换镜像被记为预期差异",
        any("DS 镜像已切换" in e for e in clean["expectedDifferences"]))
     ck("同一份快照自比对应无失败项（防容器键口径漂移）",
-       not compare_baselines(before, json.loads(json.dumps(before)))["failed"])
+       not compare_baselines(before, json.loads(json.dumps(before)),
+                             expected_image_id="sha256:old")["failed"])
+    # 不给候选 ID ⇒ 第 1 条缺读数。这是"标签相同就当成候选"那一形的反面样本：
+    # 标签相同但内容没核过，不能算通过。
+    ck("未给候选 image ID ⇒ 第 1 条判失败（缺读数不当通过）",
+       any("第 1 条" in c["name"]
+           for c in compare_baselines(before, json.loads(json.dumps(before)))["failed"]))
+    wrong_id = json.loads(json.dumps(after_ok))
+    wrong_id["containers"][DS_CONTAINER]["imageId"] = "sha256:stale"
+    ck("实际 ID 与候选不符 ⇒ 第 1 条判失败",
+       any("第 1 条" in c["name"]
+           for c in compare_baselines(before, wrong_id, expected_image_id="sha256:cand")["failed"]))
+    ran_round = json.loads(json.dumps(after_ok))
+    ran_round["sync"]["runs"] = 1
+    ck("装载后又跑一轮同步 ⇒ 第 4 条判失败",
+       any("第 4 条" in c["name"]
+           for c in compare_baselines(before, ran_round, expected_image_id="sha256:cand")["failed"]))
     ck("扁平旧形状可读（兼容回落）",
        container_snapshot({WEB_CONTAINER: {"image": "x"}}, WEB_CONTAINER).get("image") == "x")
 
@@ -1120,6 +1171,10 @@ def main(argv: list | None = None) -> int:
     p_cmp.add_argument("--baseline", type=Path, required=True)
     p_cmp.add_argument("--after", type=Path, required=True)
     p_cmp.add_argument("--date")
+    # §6 第 1 条要"实际 image ID＝候选"。候选 ID 由 `docker image inspect` 读，
+    # 不在这里猜；不给则退化成"标签已切换"，明细里会写明是弱化判据。
+    p_cmp.add_argument("--expect-image-id", default=None,
+                       help="候选镜像的 sha256:... ID（§6 第 1 条的强判据）")
 
     p_sw = sub.add_parser("switch", help="切换前验命令范围与镜像身份（只跑 --dry-run，不动容器）")
     p_sw.add_argument("--ds-image", required=True)
@@ -1171,7 +1226,8 @@ def main(argv: list | None = None) -> int:
             if (snap or {}).get("phase") == "rehearsal":
                 print("拒绝比对：%s 是 phase=rehearsal 的演练回执，不是装载窗口基线" % label)
                 return 4
-        result = compare_baselines(before, after, args.date)
+        result = compare_baselines(before, after, args.date,
+                                   expected_image_id=args.expect_image_id)
         show_compare(result)
         return 0 if not result["failed"] else 1
 
