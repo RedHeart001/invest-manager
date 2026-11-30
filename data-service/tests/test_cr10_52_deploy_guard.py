@@ -242,7 +242,9 @@ def _baseline():
         "backupFiles": ["dev-20261130-033000.db"],
         "backup": {"health": {"lastRun": "2026-11-30T03:30:00+08:00"},
                    "state": {"lastRun": "2026-11-30T03:30:00+08:00", "trigger": "daily"}},
-        "sync": {"retry": None},
+        "sync": {"retry": None, "lastRefreshSource": "web-progress",
+                 "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
+        "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
             DS: {"image": "img-old", "startedAt": "T0", "health": "healthy"},
@@ -343,6 +345,57 @@ def test_compare_catches_real_regressions_only():
     check("装载时关调度判失败",
           any("调度开关未变" in c["name"]
               for c in guard.compare_baselines(before, sched_off)["failed"]))
+
+
+def test_compare_asserts_expected_legacy_recovery():
+    """§6 第 11 条的判据方向与其余各条相反：不是"什么都没变"，是"兼容路径还活着"。
+
+    三条反例各自对应一种"为了让回执好看而动过状态"的做法：
+      - 预置摘要文件 → `lastRefreshSource` 变成 `disk`；
+      - 拿 Web 侧 `outcome=completed` 覆盖 → `weakTypes` 被清空；
+      - 摘要文件存在性读不出 → 缺读数却仍想算通过。
+    任一成立都必须红，否则装载夜会把一次伪造记成全绿。
+    """
+    before = _baseline()
+    after = json.loads(json.dumps(before))
+    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy"}
+    clean = guard.compare_baselines(before, after)
+    check("第 11 条：原样兼容读数不产生失败项",
+          not any("第 11 条" in c["name"] for c in clean["failed"]))
+
+    fake_disk = json.loads(json.dumps(after))
+    fake_disk["refreshState"] = {"exists": True, "bytes": 412}
+    fake_disk["sync"]["lastRefreshSource"] = "disk"
+    check("第 11 条：预置摘要伪造 disk 判失败",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before, fake_disk)["failed"]))
+
+    wiped = json.loads(json.dumps(after))
+    wiped["sync"]["weakTypes"] = []
+    wiped["sync"]["lastRefreshOutcome"] = "completed"
+    detail = [c for c in guard.compare_baselines(before, wiped)["failed"]
+              if "第 11 条" in c["name"]]
+    check("第 11 条：抹平 fund/hk 缺口判失败", bool(detail))
+    check("第 11 条：抹平后明细同时点出 weakTypes 与 outcome",
+          bool(detail) and "weakTypes" in detail[0]["detail"] and "partial_failed" in detail[0]["detail"])
+
+    unreadable = json.loads(json.dumps(after))
+    unreadable["readErrors"] = ["refreshState"]
+    check("第 11 条：摘要文件存在性读不出判失败",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before, unreadable)["failed"]))
+
+    missing = json.loads(json.dumps(after))
+    missing.pop("refreshState")
+    check("第 11 条：refreshState 整个缺失判失败（不当 absent 放行）",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before, missing)["failed"]))
+
+    null_exists = json.loads(json.dumps(after))
+    null_exists["refreshState"] = {"exists": None, "error": "探针失败"}
+    check("第 11 条：exists=null 判失败（没读到 ≠ 不存在）",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before, null_exists)["failed"]))
 
 
 def test_preflight_never_passes_on_missing_readings():
@@ -462,6 +515,7 @@ def main() -> int:
     test_hotspot_weekend_semantics()
     test_next_run_parsing()
     test_compare_catches_real_regressions_only()
+    test_compare_asserts_expected_legacy_recovery()
     test_preflight_never_passes_on_missing_readings()
     test_preflight_window_is_d_minus_one()
     test_switch_scope_blocks_web_recreate()

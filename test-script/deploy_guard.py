@@ -278,6 +278,53 @@ def judge_container_unchanged(before: dict, after: dict, container: str) -> dict
     }
 
 
+def judge_expected_refresh_recovery(after: dict) -> dict:
+    """§6 第 11 条：装载**之后**该读到什么，方向与其余判据相反。
+
+    任务书写的是"预期未就绪读数"，所以断言不是"没变化"，而是三个具体形状：
+
+    1. **摘要文件仍不存在**。第 11 条的前提是"旧轮没有摘要"——11-30 的 02:00 那轮跑在
+       装载前的旧代码上，从未写过 `sync-refresh-state.json`。装载后若这个文件突然出现，
+       只可能是有人为了让 `lastRefreshSource` 变成 `disk` 而预置/补造，任务书明令禁止。
+    2. **`lastRefreshSource == "web-progress"`**。这是旧版本兼容路径仍在生效的证据；
+       读到 `disk` 与第 1 点互为印证（同一个伪造痕迹的两面）。
+    3. **`weakTypes` 与 `lastRefreshOutcome` 没被抹平**。11-30 那轮 `fund`／`hk` 有
+       部分失败，Web 侧 `done[]` 的 `failedBatches` 分别是 3 与 10，恢复路径据此导出
+       `partial_failed`。如果装载后读成 `completed` 或 `weakTypes` 空了，说明有人拿
+       "Web 说 completed" 覆盖了真实的分类缺口——那是把业务失败伪装成成功。
+
+    `readErrors` 里若含 `refreshState`，说明这个文件的存在性根本没读到；缺读数一律不通过。
+    """
+    problems = []
+    if "refreshState" in ((after or {}).get("readErrors") or []):
+        problems.append("摘要文件存在性读不出")
+    rs = (after or {}).get("refreshState")
+    # `exists is None` 两种情况都算没读到：探针报错（已进 readErrors），或整个键缺失
+    # （旧回执／离线夹具）。两者都不能当「不存在」放行。
+    if not isinstance(rs, dict) or rs.get("exists") is None:
+        if "摘要文件存在性读不出" not in problems:
+            problems.append("refreshState 缺失或 exists=null（没读到，不能当 absent）")
+    elif rs.get("exists"):
+        problems.append("sync-refresh-state.json 已存在（bytes=%s）⇒ 疑似预置摘要"
+                        % rs.get("bytes"))
+    sync = (after or {}).get("sync") or {}
+    source = sync.get("lastRefreshSource")
+    if source != "web-progress":
+        problems.append("lastRefreshSource=%s（应为 web-progress）" % source)
+    weak = sync.get("weakTypes")
+    if list(weak or []) != ["fund", "hk"]:
+        problems.append("weakTypes=%s（应为 [fund, hk]，不得抹平）" % (weak,))
+    outcome = sync.get("lastRefreshOutcome")
+    if outcome != "partial_failed":
+        problems.append("lastRefreshOutcome=%s（应为 partial_failed；completed 即覆盖了缺口）"
+                        % outcome)
+    return {
+        "ok": not problems,
+        "note": "；".join(problems) or ("source=%s outcome=%s weakTypes=%s 摘要文件=absent"
+                                        % (source, outcome, weak)),
+    }
+
+
 def compare_baselines(before: dict, after: dict, target_day: str | None = None) -> dict:
     """装载后比对：抓"整类替换／新 generation／多跑一轮"这三类。
 
@@ -374,6 +421,16 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None) 
        benv.get("SCHEDULERS_ENABLED", {}).get("value") == aenv.get("SCHEDULERS_ENABLED", {}).get("value"),
        "before=%s after=%s" % (benv.get("SCHEDULERS_ENABLED", {}).get("value"),
                                aenv.get("SCHEDULERS_ENABLED", {}).get("value")))
+
+    # §6 第 11 条：装载后的**预期"未就绪"读数**。判据方向与其余各条相反——
+    # 这里要证明的是「兼容路径还在生效」，而不是「什么都没变」：
+    #   - 摘要文件必须仍不存在（旧轮没写过）；一旦出现 ⇒ 有人预置/补造摘要去凑 `disk`；
+    #   - `lastRefreshSource` 必须是 `web-progress`（旧版没有摘要，只能回头问 Web）；
+    #     读到 `disk` 与上面那条互为印证，同样是预置的痕迹；
+    #   - `weakTypes` 必须仍是 `[fund, hk]`、`outcome` 仍是 `partial_failed`：
+    #     11-30 那轮的缺口是**业务事实**，恢复路径不许把它读成 `completed` 抹平。
+    rr = judge_expected_refresh_recovery(after)
+    ck("第 11 条：无预置摘要且旧轮走兼容路径", rr["ok"], rr["note"])
 
     # 预期差异：不是失败，但必须被点名，否则回执会显得"什么都没发生"。
     expected = []
@@ -734,6 +791,13 @@ def collect(phase: str, target_day: str | None = None,
     if "_error" in backup_state:
         read_errors.append("backupState")
 
+    refresh_state = refresh_state_probe(ds_container)
+    # §6 第 11 条要断言「摘要文件不存在」。`refresh_state_probe` 读失败时返回
+    # `exists=None`——那是**没读到**，不是「不存在」。不把它记进 readErrors，第 11 条
+    # 就会拿一个未知当 absent 放行，正是"缺读数默认满足"的老毛病。
+    if "error" in refresh_state:
+        read_errors.append("refreshState")
+
     snapshot = {
         "phase": phase,
         "targetDate": target_day,
@@ -763,7 +827,7 @@ def collect(phase: str, target_day: str | None = None,
                  "backup": (backup_health or {}).get("nextRun"),
                  "backupStaleCheck": (backup_health or {}).get("staleCheckNextRun")},
         "env": mask_env(env_raw),
-        "refreshState": refresh_state_probe(ds_container),
+        "refreshState": refresh_state,
     }
     if "_error" in snapshot["db"]:
         read_errors.append("db")
@@ -904,7 +968,9 @@ def selftest() -> int:
         "backupFiles": ["dev-20261130-033000.db"],
         "backup": {"health": {"lastRun": "2026-11-30T03:30:00+08:00"},
                    "state": {"lastRun": "2026-11-30T03:30:00+08:00", "trigger": "daily"}},
-        "sync": {"retry": None},
+        "sync": {"retry": None, "lastRefreshSource": "web-progress",
+                 "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
+        "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
             DS_CONTAINER: {"image": "img-old", "startedAt": "T0", "health": "healthy"},
@@ -979,6 +1045,32 @@ def selftest() -> int:
     ck("一类减一类增（总数不变）⇒ 仍判失败",
        any("六类行数逐类一致" in c["name"]
            for c in compare_baselines(before, after_swap)["failed"]))
+
+    # ⑦-2 第 11 条：预期的"未就绪"读数。方向相反 ⇒ 正例要留下读数，反例三条都要抓。
+    ck("第 11 条：兼容路径的原样读数判通过",
+       not any("第 11 条" in c["name"] for c in compare_baselines(before, after_ok)["failed"]))
+
+    after_fake = json.loads(json.dumps(after_ok))
+    after_fake["refreshState"] = {"exists": True, "bytes": 412}
+    after_fake["sync"]["lastRefreshSource"] = "disk"
+    ck("第 11 条：预置摘要伪造 disk ⇒ 判失败",
+       any("第 11 条" in c["name"] for c in compare_baselines(before, after_fake)["failed"]))
+
+    after_wiped = json.loads(json.dumps(after_ok))
+    after_wiped["sync"]["weakTypes"] = []
+    after_wiped["sync"]["lastRefreshOutcome"] = "completed"
+    ck("第 11 条：把 fund/hk 缺口抹成 completed ⇒ 判失败",
+       any("第 11 条" in c["name"] for c in compare_baselines(before, after_wiped)["failed"]))
+
+    after_noread = json.loads(json.dumps(after_ok))
+    after_noread["readErrors"] = ["refreshState"]
+    ck("第 11 条：摘要文件存在性读不出 ⇒ 判失败",
+       any("第 11 条" in c["name"] for c in compare_baselines(before, after_noread)["failed"]))
+
+    after_missing = json.loads(json.dumps(after_ok))
+    after_missing.pop("refreshState")
+    ck("第 11 条：refreshState 缺失 ⇒ 判失败（不当 absent 放行）",
+       any("第 11 条" in c["name"] for c in compare_baselines(before, after_missing)["failed"]))
 
     # ⑧ 前置：读数缺失时不许判通过
     empty_result = preflight({"git": {"trackedDirty": 0}}, "2026-12-01")
