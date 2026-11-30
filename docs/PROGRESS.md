@@ -21,7 +21,7 @@
 |---|---|---|
 | 主功能 | P0–P7 建设完成；round4 七套、真实 LLM／研报、E-调度 11-25 与 11-30 四项已过 | 见上表与 [FIX-LEDGER.md](FIX-LEDGER.md)；旧读数不冒充现值 |
 | 正式运行 | DS `cr1052-1130-cand`（`d804016feed4`），Web `w1w4-1127-accept`（`8a8e397ef8a0`） | **11-30 16:34 装载**：DS 由 `cr1051-1128-accept` 切至候选，`docker inspect` 现查 `healthy`、image ID 与候选全等；Web 未重建，image ID 与 `StartedAt=2026-11-29T07:13:51Z` 均未变。第一回退点＝`cr1051-1128-accept`（`41651e9cd259`） |
-| 已装载待自然验证 | W2／W3／W4 对应失败分支；W1 正式代理未配；CR10-29 自然取消／竞态与跨日 SSE；**CR10-52 的两层验证** | **CR10-51 已于 11-30 自然收尾**（02:26，`finalizedFrom=collecting`）；11-30 名单腿 `completed` ⇒ W3 按设计未补试；W2／W4 未出现。**CR10-52 装载只证新码可运行**：自然轮落盘（12-01 02:00）与真实重启恢复（12-01 盘后）两层均未取 |
+| 已装载待自然验证 | W4 对应失败分支；W1 正式代理未配；CR10-29 自然取消／竞态与跨日 SSE；**CR10-52 第二层（重启恢复）** | **12-01 第一层已过**（新码自行写出 `daily-2026-12-01`，与接口逐键全等；补试另槽未覆盖自然轮）；**W2／W3 已由 12-01 02:00 轮自然命中并取证**，W4 未出现；CR10-51 已于 11-30 自然收尾。**CR10-52 第二层仍待 16:30 之后单次 `restart` 读 `disk`** |
 | 已装载 | CR10-52 与 11-29 周末启动补跑修复 `819f9ac` | 候选由当时的 `origin/dev` 重建（`5053415` 之树），镜像内 `app/*.py` 与工作区 33/33 逐字节一致 ⇒ 星期门已在镜像内；旧候选 `cr1052-1128-cand`（`115e11e08cc1`）未使用 |
 | 独立验收尾款 | CR10-29 的 B2 正式真实 Chrome 补验**已过（11-29）**；仍欠真实热点运行中自然取消／竞态与自然 SSE `digest` 跨日事件 | B2 只结清普通链路与可控生命周期；**11-30 08:30 自然热点产出 5 条 digest，但无浏览器附着、未跨日**；不阻塞确定性修复，自然部分不得写成已验 |
 | 对外开放前置 | 完整用户鉴权、高成本接口限流 | **11-30 已定只给自己用**：经 Tailscale／Cloudflare Access 访问，应用账号体系不做；公网反代、上云或多人使用才触发鉴权与限流。本机回环使用不因此视为功能未完成 |
@@ -41,6 +41,12 @@
 **12-01 01:32 现查基线**：DS／Web 均 `healthy`、`restarts=0`；`/sync/status` `runs=0`、`skippedReason=catchup: already attempted today`、`lastRefreshSource=null`、`/data/runtime/sync-refresh-state.json` **仍 `ABSENT`**（第一层尚未到期）；`/hotspots/status` `runs=0`、两条 `nextRun` 未变；`/backup/state.json` 仍 `lastRun=2026-11-30T03:30:08`、`kept=7`；库 `integrity=ok`、43,997、`HotspotDigest=83`、迁移 12；`SCHEDULERS_ENABLED=1`、代理仍空；E 盘 279 GB。**`lastRefresh=null` 属设计**：`_recover_last_refresh()` 先过 `marker.lastAttemptDate == beijing_today()`（`sync_scheduler.py:820-830`），跨日即返回 `None`，11-30 §6 第 11 条那组 `web-progress` 读数只在同一自然日内成立。
 
 **12-01 收尾清单（明天唯一一轮，只取读数）**：08:50 读 02:00 自然轮是否由新码写出 `daily-2026-12-01` 摘要（此时 `lastRefreshSource` 应为 `null`，内存直读）；16:15 起盘后只读观察器；16:30 盘后热点自然轮；终态后冻结读数，于 17:30 前后 `docker compose … restart data-service`（**只 restart，不 up、不重建**），验 `lastRefreshSource=disk`／`recoveredFromDisk=true`／`runId` 与 `weakTypes` 不变；18:30 旁证收工后归档、门禁、提交。**12-01 的正式回执改由接续 watcher `formal-e-natural-watch-20261201-resume.json` 出具**（原轮已因 23:57 引擎重启按设计 exit 3 并保留原记录）；判据本身一字未改。**这一轮只结清 CR10-52 的两层；CR10-29、W2／W3／W4、W1 不因它自动结清。** 判据与失败处理见 [11-30 报告 §12.1–12.2](history/2026-11-30-自然窗口与CR10-51收尾验收.md)。
+
+**12-01 02:00 轮（第一层已过，02:44 取齐）**：`daily` 02:00 触发，02:02:45 名单腿 `partial_failed`（`failedTypes=['stock']`），02:20:58 刷新腿收尾，**新码自行写出 `/data/runtime/sync-refresh-state.json`**（3,644 B，槽位 `daily-2026-12-01` ＋ `retry-2026-12-01`），与 `/sync/status` 的 `runId`／`outcome`／`finishedAt`／`weakTypes`／`ok`／`callbackTimeoutS`／`tookMsTotal` 及五类逐类行**逐键全等** ⇒ **CR10-52 第一层通过**；02:32:45 的 W3 补试另写一槽、**未覆盖自然轮**，`retry.state=exhausted`。
+
+**顺带首次取得 W2／W3 两个失败分支的自然证据（非制造）**：W2 东财失败后新浪仅作诊断、`acquisitionComplete=false`、Web 拒写、stock 两枚摘要与 5,931 计数前后不变；W3 30 分钟后准点补试、`maxAttempts=1` 用尽后明写今日不再重试。刷新腿 `partial_failed`（`weakTypes=['stock','fund','hk']`，stock/hk 因东财限流＋腾讯 SSL EOF、fund 6 个批次 20s 超时）。美股 generation `20261201-021624-7af5cc` 923/923 页 `completed`。
+
+**03:30 备份与独立恢复亦已过**：`dev-20261201-033000.db` 78,909,440 B、SHA-256 `d4b50925…`、恢复卷 `invest-e-restore-1201`、`Product=43,844`／`integrity=ok`／迁移 12 源恢复全等。库内 43,844 较 11-30 少 153，全部来自 hk 4,754 → 4,601（港交所表裁剪），A 股摘要未变。**第二层仍待 16:30 之后单次 `restart`。** 详见 [12-01 报告](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)。
 
 **三项边界已拍板（11-30，未实施）**：①**凌晨调度不改**——同步 02:00、备份 03:30 维持每天；②**OPT-2 冻结**——阈值 0.5／0.8 不动、刀4 四路不启用，先做零出网样本复盘；③**远程部署只给自己用**——先 A（家里机器＋Tailscale，备选 Cloudflare Tunnel），出现触发条件后再 B（VPS＋同一套 Compose），**Vercel 不适配当前架构**，仅保留未来托管前端的可能。三项均不改变 12-01 取证计划；A 的准备工作排在 12-01 18:30 旁证收工之后。详见 [三项边界决策](history/2026-11-30-三项决策-调度-OPT2-远程部署.md)。
 
