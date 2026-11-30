@@ -432,14 +432,18 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None,
        "health=%s｜%s" % (ds.get("health"), ds_id_detail))
 
     # §6 第 4 条：`runs=0`、无新 `lastAttempt`。
-    # 注意 `runs` 是**本进程内**的计数：重启后天然从 0 起，所以它只能证明"新进程没跑过
-    # 一轮"。真正防的是"装载顺带跑了一轮同步"，那会体现在 marker 与新进程 runs 上。
+    # `runs` 是**本进程内**的计数：容器被重建后新进程必然从 0 起。所以"`runs` 与 before 相同"
+    # 是错的判据——before 那份是旧进程跑的 2 轮，装载后新进程照样可能已经跑过 1 轮。
+    # 这里按任务书原文要求 `==0`：任何非零都说明装载后这个新进程起过同步。
+    # `skippedReason` 只写进明细不判红：它在启动线程 `sleep(8)` 之后才落，
+    # `after` 基线可能早于那一刻读到 null——那是采集时点问题，不是装载失败。
     as_ = (after or {}).get("sync") or {}
-    runs_ok = as_.get("runs") in (0, None) or as_.get("runs") == (
-        (before or {}).get("sync") or {}).get("runs")
-    ck("第 4 条：装载后未跑新一轮同步", bool(runs_ok) and not as_.get("running"),
-       "runs=%s（before=%s） running=%s"
-       % (as_.get("runs"), ((before or {}).get("sync") or {}).get("runs"), as_.get("running")))
+    runs_ok = as_.get("runs") == 0
+    ck("第 4 条：装载后未跑新一轮同步", runs_ok and not as_.get("running"),
+       "runs=%s（before=%s） running=%s skippedReason=%s"
+       % (as_.get("runs"), ((before or {}).get("sync") or {}).get("runs"), as_.get("running"),
+          as_.get("skippedReason") if as_.get("skippedReason") is not None
+          else "null（启动线程未落定或未采集到）"))
 
     benv = (before or {}).get("env") or {}
     aenv = (after or {}).get("env") or {}
@@ -1000,7 +1004,7 @@ def selftest() -> int:
         "backupFiles": ["dev-20261130-033000.db"],
         "backup": {"health": {"lastRun": "2026-11-30T03:30:00+08:00"},
                    "state": {"lastRun": "2026-11-30T03:30:00+08:00", "trigger": "daily"}},
-        "sync": {"retry": None, "lastRefreshSource": "web-progress",
+        "sync": {"retry": None, "runs": 0, "lastRefreshSource": "web-progress",
                  "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
         "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},

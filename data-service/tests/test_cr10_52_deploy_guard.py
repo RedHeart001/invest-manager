@@ -242,7 +242,7 @@ def _baseline():
         "backupFiles": ["dev-20261130-033000.db"],
         "backup": {"health": {"lastRun": "2026-11-30T03:30:00+08:00"},
                    "state": {"lastRun": "2026-11-30T03:30:00+08:00", "trigger": "daily"}},
-        "sync": {"retry": None, "lastRefreshSource": "web-progress",
+        "sync": {"retry": None, "runs": 0, "lastRefreshSource": "web-progress",
                  "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
         "refreshState": {"exists": False, "bytes": 0},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
@@ -392,6 +392,18 @@ def test_compare_asserts_image_identity_and_no_new_round():
     check("第 4 条：装载后又跑一轮同步 ⇒ 判失败",
           any("第 4 条" in c["name"]
               for c in guard.compare_baselines(before, ran,
+                                               expected_image_id="sha256:cand")["failed"]))
+    # 反例：before 的 runs 恰好非零（旧进程跑过 2 轮）。装载后新进程 runs=0 才是对的；
+    # 若照抄"runs 与 before 相同"，这一形会被放过。
+    before_busy = _baseline()
+    before_busy["sync"]["runs"] = 2
+    check("第 4 条：before.runs=2 时仍要求装载后为 0（不按'未变'放过）",
+          not any("第 4 条" in c["name"]
+                  for c in guard.compare_baselines(before_busy, after,
+                                                   expected_image_id="sha256:cand")["failed"]))
+    check("第 4 条：before.runs=2 且装载后又跑 2 轮 ⇒ 判失败",
+          any("第 4 条" in c["name"]
+              for c in guard.compare_baselines(before_busy, before_busy,
                                                expected_image_id="sha256:cand")["failed"]))
     still_running = json.loads(json.dumps(after))
     still_running["sync"]["running"] = True
