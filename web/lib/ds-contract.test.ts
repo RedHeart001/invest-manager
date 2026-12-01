@@ -243,8 +243,16 @@ describe("闸2 L2 键名：清单要的键，快照与 ds 源码都得承认", (
       const c = DS_CONTRACT.find((x) => x.path === p)!;
       expect(unverifiedRowFields(c, snap.endpoints[p] ?? null)).not.toEqual([]);
     }
-    // 真牙齿＝把登记表清空，同一把尺当场点名那一枚
-    expect(unnamedUnverifiedRows(snap, {})).toEqual(["/bond/yieldcurve 的行面 curve 没采到、也没登记"]);
+    // 真牙齿＝把登记表清空，同一把尺当场点名那一枚；12-01 重采拿到成功态后真实快照不再有这一形，
+    // 牙齿改挂合成样本（同 `/products` 那枚的做法：不许跟着被补上的东西一起消失）
+    const bondStripped: SnapshotFile = {
+      ...snap,
+      endpoints: {
+        ...snap.endpoints,
+        "/bond/yieldcurve": { ...snap.endpoints["/bond/yieldcurve"], rows: null },
+      },
+    };
+    expect(unnamedUnverifiedRows(bondStripped, {})).toEqual(["/bond/yieldcurve 的行面 curve 没采到、也没登记"]);
     expect(obsoleteUnverifiedRows(snap)).toEqual([]);
   });
 
@@ -270,7 +278,7 @@ describe("闸2 L2 键名：清单要的键，快照与 ds 源码都得承认", (
     };
     const yc = DS_CONTRACT.find((c) => c.path === "/bond/yieldcurve")!;
     expect(unverifiedRowFields(yc, filled.endpoints["/bond/yieldcurve"])).toEqual([]);
-    expect(obsoleteUnverifiedRows(filled)).toEqual(["/bond/yieldcurve"]);
+    expect(obsoleteUnverifiedRows(filled, { "/bond/yieldcurve": "fixture-known" })).toEqual(["/bond/yieldcurve"]);
     expect(unnamedUnverifiedRows(filled)).toEqual([]);
     expect(obsoleteUnverifiedRows(filled, {})).toEqual([]);
   });

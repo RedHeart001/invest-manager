@@ -219,22 +219,8 @@ export function builderMsFor(committedMs: number, isDirty: boolean, nowMs: numbe
  *  登记表为空＝L3 两条牙齿都在跑：清单外的过期当场红，清单里的不再过期也红（逼着摘）。
  *  每条的 `why` 有 ≥20 字符的下限（`ds-contract.test.ts` 里那两条 `why.trim().length` 断言），且要写清"谁把构造面改新的＋哪一轮重采"。 */
 export const KNOWN_STALE_SNAPSHOTS: Record<string, string> = {
-  // CR10-44（11-23）：L2-A 只把 `_list_funds` 的 `ak.fund_name_em` 从 `_em_ak_request`
-  // 改到 `_ak_request`（限流族归属），不改任何响应键面；但 `akshare_provider.py` 是
-  // `DS_RESPONSE_FILES` 之一 ⇒ 构造面被判新，11-22 快照整块过期。按本表设计登记，
-  // **不为一行限流归属改动购买上游请求**；待下次授权契约窗口
-  // `window_contract.py --live --write` 重采后整块摘除（重采后 `obsoleteKnownStale`
-  // 会红逼摘＝设计，不是故障）。
-  "/bond/yieldcurve": "CR10-44 改 fund 名单限流族，/bond/yieldcurve 键面未变；待授权契约窗口重采后摘除",
-  "/fund/holdings": "CR10-44 改 fund 名单限流族，/fund/holdings 键面未变；待授权契约窗口重采后摘除",
-  "/fund/report": "CR10-44 改 fund 名单限流族，/fund/report 键面未变；待授权契约窗口重采后摘除",
-  "/hotspots/status": "CR10-44 改 fund 名单限流族，/hotspots/status 键面未变；待授权契约窗口重采后摘除",
-  "/kline": "CR10-44 改 fund 名单限流族，/kline 键面未变；待授权契约窗口重采后摘除",
-  "/news": "CR10-44 改 fund 名单限流族，/news 键面未变；待授权契约窗口重采后摘除",
-  "/products": "CR10-44 改 fund 名单限流族，/products 键面未变；待授权契约窗口重采后复核行面并摘除",
-  "/quote": "CR10-44 改 fund 名单限流族，/quote 键面未变；待授权契约窗口重采后摘除",
-  "/quote/realtime": "CR10-44 改 fund 名单限流族，/quote/realtime 键面未变；待授权契约窗口重采后摘除",
-  "/quotes": "CR10-44 改 fund 名单限流族，/quotes 键面未变；待授权契约窗口重采后摘除",
+  // 12-01 09:09～09:14 授权契约窗口重采后整块销账：CR10-44 登记的 10 条全部删除，
+  // `capturedAt` 落到 2026-12-01（默认 9 条＋单独 `/products`；非 200＝0、消失键＝0）。
   // CR10-43（11-22）只改 us 行级名称类型判据，不改响应键面；同日快照按日期口径不判陈旧，
   // 不登记已知陈旧或重复购买上游请求。下次契约重采时复核 `/products` 行面语义。
   // 11-15 18:28～18:30 独立副本 `window_contract.py --live --write` 重采后销账：
@@ -255,8 +241,8 @@ export const KNOWN_STALE_SNAPSHOTS: Record<string, string> = {
   // 10-19 00:2x 重采后销账＝原 9 枚（`/bond/yieldcurve`／`/fund/holdings`／`/fund/report`／`/hotspots/status`／
   // `/kline`／`/news`／`/quote`／`/quote/realtime`／`/quotes`）整块删除，`capturedAt` 全部落到 2026-10-19、
   // 键面一处没变（`非200=[]`、消失键 `{}`）。这一格从此为空＝两条牙齿都在跑：清单外的过期当场红，
-  // 清单里的不再过期也红。`/bond/yieldcurve` 的 `rows` 重采后仍是 null（`curve` 是 `[date, values]` 那种
-  // 数组套数组，`key_surface()` 只认数组里的 dict）⇒ 它挂在 `UNVERIFIED_ROWS` 那一格，不在这里。
+  // 清单里的不再过期也红。`/bond/yieldcurve` 10-19 的 `rows` 曾是 null（`curve` 是 `[date, values]` 那种
+  // 数组套数组，`key_surface()` 只认数组里的 dict）；12-01 重采拿到成功态行面，`UNVERIFIED_ROWS` 随之清空。
 };
 
 /** L3 的"新增"那一半：不在已知清单里的过期才该红 */
@@ -322,8 +308,7 @@ export function unverifiedRowFields(c: EndpointContract, snap: SnapshotEntry | n
  * （`obsoleteUnverifiedRows` 会当场红逼摘）。
  */
 export const UNVERIFIED_ROWS: Record<string, string> = {
-  "/bond/yieldcurve":
-    "快照 `rows:null`＝10-16 现场腿采到的是降级态（`note=yield curve no valid rows`）⇒ `requiredRows.curve` 的 `[date,values]` 从未被行面验证；重采拿到成功态后随整块摘掉（要「跑」字）",
+  // 12-01 09:09 现场腿重采 `/bond/yieldcurve` 拿到成功态（`rows.curve=[date,values]`）⇒ 最后一条登记摘除。
 };
 
 /** 没登记的未验证行面＝静默盲区 ⇒ 必须点名 */
