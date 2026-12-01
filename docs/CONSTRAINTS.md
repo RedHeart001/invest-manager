@@ -162,7 +162,7 @@
 >
 > **验收要求**：`test_cr10_52_refresh_state_persist.py` 22/22：多轮分槽、跨日与补试轮不冒充自然轮、摘要损坏静默回落、写失败不改结论；候选容器内 `status()` 零网络（`webCalls=[]`）。
 >
-> **装载状态（2026-11-30 17:45 现查）**：本条代码已随 `819f9ac` 入库，并已包含在正式镜像 `cr1052-1130-cand`（`d804016feed4`）中，**11-30 16:34 装载完成**；旧候选 `cr1052-1128-cand` 缺 `819f9ac`，未使用。当前 `/sync/status` 仍为 `lastRefreshSource=web-progress`、摘要文件尚不存在（首轮自然轮前预期）；12-01 02:00 后应转 `disk`，**重启恢复的 `recoveredFromDisk=true` 仍待盘后第二次 restart 验证**，不能写成已验证。
+> **装载状态（2026-12-01 19:05 现查）**：本条代码已随 `819f9ac` 入库，并已包含在正式镜像 `cr1052-1130-cand`（`d804016feed4`）中，**11-30 16:34 装载完成**；旧候选 `cr1052-1128-cand` 缺 `819f9ac`，未使用。**两层自然验证已于 12-01 全部通过**：第一层 02:44 新码自行写出 `/data/runtime/sync-refresh-state.json`（3,644 B，`daily-2026-12-01` 槽）且与 `/sync/status` 逐键全等；第二层 17:21 单次 DS-only `restart` 后 `lastRefreshSource=disk`、`lastRefresh.recoveredFromDisk=true`、`runId`／`weakTypes` 不变、无新 attempt。15:01 宿主重启另提供 `null → disk` 首次恢复证据。读数见 [12-01 报告 §6.3](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)。
 
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成
