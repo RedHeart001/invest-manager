@@ -30,7 +30,7 @@
 
 **12-01 门禁两把（18:44／18:47）**：`node scripts/gate.mjs --offline` 六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1725/1725、docs `NEW=0`／`KNOWN=0/0`／断链 0／selftest PASS 46 判据），回执 `gate1-143-1201-1844.out` 与 `gate1-144-1201-1847.out`。**证据身份**：两把抬头均为 `dev bd4fe09 dirty=1116`（`dirty` 全为未跟踪测试产物与旧现场，已跟踪 diff＝0）；随后提交的 `5239e93` 只改三份 `docs/`，代码树未变 ⇒ 该读数适用于当前代码内容，不是对干净 `5239e93` 树的回执。第一把跑在 OPT-2 归因修正之前，故修正后重跑第二把，两者读数一致，**第一把保留不改写**。
 
-**12-01 本轮 docs 回填后的门禁（最新两把）**：`node scripts/gate.mjs --offline` 六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1725/1725、docs `NEW=0`／`KNOWN=0/0`／断链 0、selftest PASS 46 判据），回执 `data-service/runtime/gate1-145-1201-1902.out`（92s，抬头 `dev 5239e93 dirty=1123`）与 `gate1-146-1201-1908.out`（91s，抬头 `dev 5239e93 dirty=1124`，比前一把多一枚本轮新写的临时脚本）。**两把都是对 `5239e93` 代码内容的读数**：`dirty` 全为未跟踪测试产物与 `.tmp/`、`runtime/` 现场，已跟踪 diff＝0（本轮只改 `docs/`）。
+**12-01 本轮 docs 回填后的门禁（最新两把）**：`node scripts/gate.mjs --offline` 六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1725/1725、docs `NEW=0`／`KNOWN=0/0`／断链 0、selftest PASS 46 判据），回执 `data-service/runtime/gate1-145-1201-1902.out`（92s，抬头 `dev 5239e93 dirty=1123`）与 `gate1-146-1201-1908.out`（91s，抬头 `dev 5239e93 dirty=1124`，比前一把多一枚本轮新写的临时脚本）。**两把都是对 `5239e93` 代码内容的读数**：`dirty` 全为未跟踪测试产物与 `.tmp/`、`runtime/` 现场，已跟踪 diff＝0（本轮只改 `docs/`）。对账文档已作为 `dd9278e` 入库并推送（`HEAD == origin/dev`），该提交同样只改 `docs/`，代码树未变。
 
 **B2 正式浏览器验收（2026-11-29 21:1x–21:3x）**：当时正式实例（DS `cr1051-1128-accept`、Web `w1w4-1127-accept`，`StartedAt` 未变）真实 Chrome 158 通过 44＋7＋3 断言、0 失败；唯一业务写入为一枚自选标的的加入/移除并已恢复为空；`deploy_guard.py compare` 17/17 通过（六类行数逐类一致、无新备份、热点与同步 marker 未变、代理仍为空、调度未变）。见 [B2 验收](history/2026-11-29-B2正式环境真实浏览器验收.md)。**不结清**真实热点运行中取消／竞态与自然 `digest`。
 
