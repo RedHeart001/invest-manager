@@ -33,7 +33,7 @@
 **12-01 本轮 docs 回填后的门禁（三把）**：`node scripts/gate.mjs --offline` 六步全绿（tsc 0、Vitest 747/747（71 文件）、DS 44 套 1725/1725、docs `NEW=0`／`KNOWN=0/0`／断链 0、selftest PASS 46 判据），回执 `data-service/runtime/gate1-145-1201-1902.out`（92s，抬头 `dev 5239e93 dirty=1123`）与 `gate1-146-1201-1908.out`（91s，抬头 `dev 5239e93 dirty=1124`，比前一把多一枚本轮新写的临时脚本）。
 **同轮第三把（提交后干净树）**：六步同样全绿，89s，回执 `data-service/runtime/gate1-147-1201-1912.out`；抬头 `dev c5951e0 dirty=1113`（`dirty` 全为未跟踪测试产物与 `.tmp/`／`runtime/` 现场，已跟踪 diff＝0）⇒ **这是对提交后 `docs/` 树的实际回执**，不是工作区估算。前两把的 `dirty` 差异亦由未跟踪文件增减解释。
 
-**同轮第四把（观察项转被动观察的文档轮，19:41）**：六步全绿、90s，回执 `data-service/runtime/gate1-148-1201-1941.out`，抬头 `dev e63bdd0 dirty=1118`（同样只有未跟踪现场）。本轮只改 5 个 `docs/` 文件（`FIX-LEDGER`／`PROGRESS`／`README`／`history/README`／`剩余欠账推进计划`），代码树零改动。
+**同轮第四把（观察项转被动观察的文档轮，19:41）**：六步全绿、90s，回执 `data-service/runtime/gate1-148-1201-1941.out`，抬头 `dev e63bdd0 dirty=1118`（同样只有未跟踪现场）。本轮只改 5 个 `docs/` 文件（`FIX-LEDGER`／`PROGRESS`／`README`／`history/README`／`剩余欠账推进计划`），代码树零改动。**提交后第五把（19:43，干净树）**：六步全绿、88s，回执 `data-service/runtime/gate1-149-1201-1943.out`，抬头 `dev 3c6209a dirty=1113` ⇒ 这是上述 5 个文档文件入库后的实际回执。其后可能还有只改 `docs/` 的收尾提交，代码树不变，故这三把读数继续成立；`HEAD` 一律现查。
 
 **B2 正式浏览器验收（2026-11-29 21:1x–21:3x）**：当时正式实例（DS `cr1051-1128-accept`、Web `w1w4-1127-accept`，`StartedAt` 未变）真实 Chrome 158 通过 44＋7＋3 断言、0 失败；唯一业务写入为一枚自选标的的加入/移除并已恢复为空；`deploy_guard.py compare` 17/17 通过（六类行数逐类一致、无新备份、热点与同步 marker 未变、代理仍为空、调度未变）。见 [B2 验收](history/2026-11-29-B2正式环境真实浏览器验收.md)。**不结清**真实热点运行中取消／竞态与自然 `digest`。
 
