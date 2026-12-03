@@ -142,6 +142,7 @@ def _run_case(fake: _FakeHotspot, on_poll=None, forbid_web_query: bool = False,
     orig_run_now = ss.run_now
     orig_time = _time.sleep
     orig_dt = ss.datetime
+    orig_dns_ready = ss._dns_ready
     builtins_import = __import__("builtins").__import__
 
     class _PinnedDatetime:
@@ -157,6 +158,9 @@ def _run_case(fake: _FakeHotspot, on_poll=None, forbid_web_query: bool = False,
     ss.run_now = lambda trigger="manual": (ran.__setitem__("n", ran["n"] + 1),  # type: ignore[assignment]
                                            ran.__setitem__("trigger", trigger),
                                            {"accepted": True})[2]
+    # CR10-53：启动补跑现在会先做 DNS 就绪探测。离线套件不许真的出网/等待，
+    # 默认钉成"立刻就绪"；要验证等待行为的用例直接单测 `_wait_for_catchup_dns`。
+    ss._dns_ready = lambda: True  # type: ignore[assignment]
     if forbid_web_query:
         import builtins
 
@@ -175,6 +179,7 @@ def _run_case(fake: _FakeHotspot, on_poll=None, forbid_web_query: bool = False,
         _time.sleep = orig_sleep  # type: ignore[assignment]
         ss.run_now = orig_run_now  # type: ignore[assignment]
         ss.datetime = orig_dt  # type: ignore[misc]
+        ss._dns_ready = orig_dns_ready  # type: ignore[assignment]
         if forbid_web_query:
             import builtins
 

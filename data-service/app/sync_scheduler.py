@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import threading
 import time
 from datetime import datetime, timedelta
@@ -59,6 +60,18 @@ DEFAULT_SYNC_MINUTE = 0
 # C1/CR9-4：启动补跑让位热点的轮询参数（上限 10min，与热点侧 300s 预算 + 单飞相称）
 CATCHUP_POLL_INTERVAL_S = 10.0
 CATCHUP_YIELD_MAX_WAIT_S = 600.0
+
+# CR10-53（2026-12-03）：开机瞬间容器 DNS 可能尚未就绪（11-24、12-03 两次实测
+# 全类 NameResolutionError，4 秒内失败并吃掉当天 marker）。在真正发起补跑前做一次
+# 有界 DNS 就绪等待；只影响启动补跑，02:00 cron 与手动轮不经过这里。等不到也照跑，
+# 保持原有失败可见性，不把"网络没起来"伪装成"今天不用同步"。
+CATCHUP_DNS_WAIT_MAX_S = 120.0
+CATCHUP_DNS_POLL_INTERVAL_S = 5.0
+CATCHUP_DNS_PROBE_HOSTS = (
+    "fund.eastmoney.com",
+    "push2delay.eastmoney.com",
+    "api.coingecko.com",
+)
 
 # CR9-33（2026-09-27）：回调 web 的读超时**按触发形态分别取数**。
 # 一轮同步的耗时实测差一个数量级，单一预算必然要么误记失败要么放任挂死：
@@ -150,6 +163,10 @@ _state: dict = {
     # `:242` 那条纪律：有没有读过与读到没读到是两件事，别用省略冒充。
     "markerReadError": None,
     "markerWriteFailed": False,
+    # CR10-53：启动补跑前那次有界 DNS 就绪等待的读数。`None`＝本轮没走到那一步
+    # （未到点／当日已同步／当日已试过／让位热点超时），不是"等过且为 0"。
+    "catchupDnsWaitS": None,
+    "catchupDnsReady": None,
     # W3：补试计划的内存镜像（盘上那份是真相，见 `_retry_state()`）。
     # `None`＝今天没有待执行的补试；有值时形如 `{"date","state","attempt",...}`。
     "retry": None,
@@ -1355,6 +1372,49 @@ def _set_skip(reason: str) -> None:
     log.info("sync skipped: %s", reason)
 
 
+def _dns_ready() -> bool:
+    """任一探测域名可解析 ⇒ 认为容器 DNS 已就绪（CR10-53）。
+
+    只用于启动补跑前的就绪判断，不参与任何业务判定。探测域名取同步链路真实会用到的
+    上游；任一可解析即可，因为要区分的是"DNS 服务器还没起来"与"某个域名临时不可用"。
+    """
+    for host in CATCHUP_DNS_PROBE_HOSTS:
+        try:
+            socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            continue
+        return True
+    return False
+
+
+def _wait_for_catchup_dns() -> tuple[float, bool]:
+    """启动补跑前的有界 DNS 就绪等待，返回 `(等待秒数, 是否就绪)`（CR10-53）。
+
+    背景：11-24、12-03 两次开机，容器先起来、宿主 DNS 尚未就绪，启动补跑在数秒内
+    以全类 `NameResolutionError` 收场，并把当天 marker 写成"已尝试" ⇒ 当天只能等
+    下一个 02:00。这里只在真正 `run_now` 前等一小段，不改 02:00 cron、不改 W3 补试、
+    不重跑整轮；等不到也照常起跑（fail-open），让失败保持原样可见，不把"网络没起来"
+    伪装成"今天不用同步"。
+    """
+    started = time.monotonic()
+    deadline = started + CATCHUP_DNS_WAIT_MAX_S
+    while True:
+        if _dns_ready():
+            waited = time.monotonic() - started
+            if waited >= 1.0:
+                log.info("sync catch-up: DNS ready after %.1fs", waited)
+            return waited, True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            log.warning(
+                "sync catch-up: DNS still not ready after %.0fs, syncing anyway "
+                "(the failure will be recorded as usual)",
+                CATCHUP_DNS_WAIT_MAX_S,
+            )
+            return time.monotonic() - started, False
+        time.sleep(min(CATCHUP_DNS_POLL_INTERVAL_S, remaining))
+
+
 def _catch_up_if_needed() -> None:
     """重启后若已过当日调度时刻且当日未同步 → 补跑一次。
 
@@ -1450,6 +1510,12 @@ def _catch_up_if_needed() -> None:
 
     # 无法确知"当日是否已同步"（同步状态在 web 侧，未持久化）→ 保守补跑一次：
     # 单飞 + 空载荷保护（C1）已能兜住重复同步的安全性。
+    # CR10-53：开机瞬间 DNS 可能还没就绪。等一小段再认领 marker，避免"4 秒全类
+    # NameResolutionError 却把当天写成已尝试"；等不到也照跑，失败仍按原样记录。
+    dns_wait_s, dns_ready = _wait_for_catchup_dns()
+    with _lock:
+        _state["catchupDnsWaitS"] = round(dns_wait_s, 1)
+        _state["catchupDnsReady"] = dns_ready
     log.info("sync catch-up: running daily sync now")
     run_now(trigger=CATCHUP_TRIGGER)
 
@@ -1604,6 +1670,9 @@ def status() -> dict:
         # fail-open 的两枚仪器位：读不出／写不进都要看得见，不许用省略冒充
         "markerReadError": _state.get("markerReadError"),
         "markerWriteFailed": bool(_state.get("markerWriteFailed")),
+        # CR10-53：启动补跑前的 DNS 就绪等待读数（`None`＝本轮没走到那一步）。
+        "catchupDnsWaitS": _state.get("catchupDnsWaitS"),
+        "catchupDnsReady": _state.get("catchupDnsReady"),
         # CR10-1：这条腿「今天该不该已经有它」由读的一方算——`skippedReason` 住内存，
         # 而擦掉它的那次重启正是丢腿的原因（10-19／10-20／10-21 三夜同一形）。
         "legStaleness": leg_staleness(
