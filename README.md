@@ -13,7 +13,7 @@
 | [docs/FIX-LEDGER.md](docs/FIX-LEDGER.md) | 每项修了没、怎么验的；未闭环看板置顶 |
 | [docs/history/](docs/history/) | 归档：逐项做法、改动文件清单、一次性操作记录 |
 
-> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35～C36 是 CR10 的两条跨层发现（传输层上限必须高于业务预算、外部名单业务键唯一性是假设）；C37～C41 是 11-27／11-28 的同步与出网系列（按源族出网、名单唯一可发布源 fail-closed、补试有界、`collecting` 非终态与失败上屏、运行态持久化与恢复优先级）⇒ 现读 **C1–C41**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`pnpm dev`／`next build` 自动加载，**不需要**改启动命令。
+> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35～C36 是 CR10 的两条跨层发现（传输层上限必须高于业务预算、外部名单业务键唯一性是假设）；C37～C41 是 11-27／11-28 的同步与出网系列（按源族出网、名单唯一可发布源 fail-closed、补试有界、`collecting` 非终态与失败上屏、运行态持久化与恢复优先级）⇒ 现读 **C1–C41**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
 
 ## 结构
 
