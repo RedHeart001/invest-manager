@@ -35,21 +35,42 @@ ANALYST_ROLES = ("技术分析师", "基本面分析师", "新闻情绪分析师
 
 
 class _Budget:
-    """LLM 调用预算与任务截止时间（熔断）。"""
+    """LLM 调用预算与任务截止时间（熔断）。
+
+    `reject_reason` 只记录**首次**被预算拒绝的真实原因：`max_calls`（调用次数耗尽）
+    或 `timeout`（总时限耗尽）。此前成功路径用 `calls >= MAX_LLM_CALLS` 反推"触发熔断"，
+    会把"恰好用完最后一次允许调用且结果有效"误报成熔断。
+    """
 
     def __init__(self) -> None:
         self.calls = 0
         self.deadline = time.monotonic() + TASK_TIMEOUT_S
+        self.reject_reason: str | None = None
 
     def allow(self) -> bool:
-        return self.calls < MAX_LLM_CALLS and time.monotonic() < self.deadline
+        if self.calls >= MAX_LLM_CALLS:
+            if self.reject_reason is None:
+                self.reject_reason = "max_calls"
+            return False
+        if time.monotonic() >= self.deadline:
+            if self.reject_reason is None:
+                self.reject_reason = "timeout"
+            return False
+        return True
 
     def timed_out(self) -> bool:
         return time.monotonic() > self.deadline
 
+    def reject_label(self) -> str:
+        if self.reject_reason == "max_calls":
+            return f"LLM 调用次数达到上限（{MAX_LLM_CALLS}）"
+        if self.reject_reason == "timeout":
+            return f"任务超过总时限（{TASK_TIMEOUT_S}s）"
+        return "LLM 未产出有效结果"
+
 
 def _ask(budget: _Budget, system: str, user: str, timeout: int = 120):
-    """带熔断的 LLM JSON 调用；超限/失败返回 None。"""
+    """带熔断的 LLM JSON 调用；超限/超时/失败返回 None。"""
     if not budget.allow():
         return None
     budget.calls += 1
@@ -218,8 +239,19 @@ def run_research(type_: str, code: str, name: str, on_progress=None) -> dict:
         json.dumps(debate_input, ensure_ascii=False),
     )
     debate = r4 if isinstance(r4, dict) and (r4.get("bull") or r4.get("bear")) else None
-    if debate is None and no_data:
-        debate = {"bull": [], "bear": [], "note": f"有数据支撑的角色不足，辩论未产出（{('、'.join(no_data))} 缺数据）"}
+    debate_failed = debate is None
+    if debate_failed:
+        # 辩论缺失是可降级的局部失败；研究经理仍可基于分析师观点产出。
+        # 但必须显式进入 degraded/note，不得让"辩论未产出"伪装成完整研报。
+        debate = {
+            "bull": [],
+            "bear": [],
+            "note": (
+                f"有数据支撑的角色不足，辩论未产出（{('、'.join(no_data))} 缺数据）"
+                if no_data
+                else "辩论未能产出（LLM 未返回有效论点）"
+            ),
+        }
 
     # ---- 角色 5：研究经理 ----
     progress("研究经理汇总评级")
@@ -234,19 +266,38 @@ def run_research(type_: str, code: str, name: str, on_progress=None) -> dict:
         "summary 结尾必须包含：仅供参考，不构成投资建议。",
         json.dumps({"analysts": analysts, "debate": debate}, ensure_ascii=False),
     )
-    rating, summary, risks = "中性", "", []
-    if isinstance(r5, dict):
-        rating = r5.get("rating") if r5.get("rating") in ("乐观", "中性", "谨慎", "悲观") else "中性"
-        summary = str(r5.get("summary", ""))[:400]
-        risks = [str(x) for x in (r5.get("risk") or [])][:4]
-    else:
-        summary = "研究经理汇总未能产出（LLM 熔断），以下为各角色原始观点。"
+    # 经理调用本身可能越过截止时间：先判超时，再判是否产出有效评级。
+    if budget.timed_out():
+        return {
+            "ok": False,
+            "error": f"研究经理汇总未能按时完成（任务超过总时限 {TASK_TIMEOUT_S}s）",
+            "llmCalls": budget.calls,
+        }
+    # 研究经理是最终评级与摘要的必要角色：未产出有效评级时整篇研报失败，
+    # 不得回落"中性"把失败渲染成成功（R16）。
+    if not (isinstance(r5, dict) and r5.get("rating") in RATING_ENUM):
+        return {
+            "ok": False,
+            "error": f"研究经理汇总未能产出（{budget.reject_label()}）",
+            "llmCalls": budget.calls,
+        }
 
-    degraded = bool(gaps) or bool(missing_roles) or any(not a.get("points") for a in analysts)
+    rating = r5["rating"]
+    summary = str(r5.get("summary", ""))[:400]
+    risks = [str(x) for x in (r5.get("risk") or [])][:4]
+
+    degraded = (
+        bool(gaps)
+        or bool(missing_roles)
+        or any(not a.get("points") for a in analysts)
+        or debate_failed
+    )
     note_bits = [f"数据缺口：{g}" for g in gaps]
     if missing_roles:
         note_bits.append(f"分析师缺席：{'、'.join(missing_roles)}")
-    if budget.calls >= MAX_LLM_CALLS:
+    if debate_failed:
+        note_bits.append("辩论未产出")
+    if budget.reject_reason == "max_calls":
         note_bits.append("触发 LLM 调用上限熔断")
 
     # P0 稳健性：LLM 偶尔把 points 返回为字符串而非数组 → 统一为数组（前端 .map 安全）
