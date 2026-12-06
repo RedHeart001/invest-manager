@@ -113,6 +113,9 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
   // C32：历史请求用序号＋AbortController 守卫，迟到的旧响应不得覆盖新会话。
   const historySeqRef = useRef(0);
   const historyAbortRef = useRef<AbortController | null>(null);
+  // CR10-54：聊天流同样用序号＋AbortController 守卫；切换／新建／删除当前会话时作废旧流。
+  const streamSeqRef = useRef(0);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -134,9 +137,13 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
     void loadSessions();
   }, [loadSessions]);
 
-  // 组件卸载时取消在途历史请求（避免卸载后仍写状态）
+  // 组件卸载时取消在途历史请求与聊天流（避免卸载后仍写状态）
   useEffect(() => {
-    return () => historyAbortRef.current?.abort();
+    return () => {
+      historyAbortRef.current?.abort();
+      streamAbortRef.current?.abort();
+      streamSeqRef.current += 1;
+    };
   }, []);
 
   // 研报完成推送（P5：SSE 广播 → 会话内提示，PLAN"任务完成后在同一会话推送"）
@@ -187,7 +194,19 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [items, statusText]);
 
+  // CR10-54：作废当前聊天流。切换／新建／删除当前会话必须先调用，
+  // 否则旧流的 meta／delta／status 会写进新会话界面。
+  const stopStream = useCallback(() => {
+    streamSeqRef.current += 1;
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setStreaming(false);
+    setStatusText(null);
+  }, []);
+
   const openSession = useCallback(async (id: string) => {
+    // CR10-54：先作废旧聊天流，再加载目标会话历史。
+    stopStream();
     // 作废旧请求：A→B 快速切换时，A 的迟到响应不得覆盖 B。
     historyAbortRef.current?.abort();
     const controller = new AbortController();
@@ -226,9 +245,11 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
     } finally {
       if (seq === historySeqRef.current) setHistoryLoading(false);
     }
-  }, []);
+  }, [stopStream]);
 
   const newSession = useCallback(() => {
+    // CR10-54：新建会话时作废在途聊天流，避免旧流写入空会话。
+    stopStream();
     historyAbortRef.current?.abort();
     historySeqRef.current += 1;
     setHistoryLoading(false);
@@ -237,7 +258,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
     setItems([]);
     setStatusText(null);
     setError(null);
-  }, []);
+  }, [stopStream]);
 
   const removeSession = useCallback(
     async (id: string) => {
@@ -272,12 +293,21 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
       setItems((prev) => [...prev, mkMsg("user", content)]);
       setInput("");
 
+      // CR10-54：本轮流的序号与取消句柄；旧流的迟到事件一律按 live() 丢弃。
+      const seq = ++streamSeqRef.current;
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+      const live = () => seq === streamSeqRef.current && !controller.signal.aborted;
+
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sessionId: sessionId ?? undefined, message: content }),
+          signal: controller.signal,
         });
+        if (!live()) return;
         if (!res.ok || !res.body) {
           throw new Error(`请求失败（${res.status}）`);
         }
@@ -291,6 +321,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         let sawErrorEvent = false; // CR9-2：服务端 error 已给出原因，收尾时不得覆盖
 
         const handleEvent = (event: string, dataRaw: string) => {
+          if (!live()) return;
           let data: Record<string, unknown> = {};
           try {
             data = JSON.parse(dataRaw) as Record<string, unknown>;
@@ -384,7 +415,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         // CR9-27：deadline 常量与提示文案同源，改窗口不会留下说谎的秒数。
         const deadlineMs = 180_000;
         const deadline = Date.now() + deadlineMs;
-        while (Date.now() < deadline && !gotDone) {
+        while (Date.now() < deadline && !gotDone && live()) {
           const rr = await readChunk();
           if (rr) {
             const { value, done } = rr;
@@ -405,6 +436,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             handleEvent(ev, dataRaw);
           }
         }
+        if (!live()) return;
         const exitKind = classifyStreamExit({
           gotDone,
           expired: Date.now() >= deadline,
@@ -424,10 +456,14 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         }
         // exitKind === "errored" 时故意不动：服务端 error 事件已写入真因（CR9-2）
       } catch (e) {
+        if (!live()) return;
         setError(e instanceof Error ? e.message : "发送失败");
       } finally {
-        setStreaming(false);
-        setStatusText(null);
+        if (seq === streamSeqRef.current) {
+          streamAbortRef.current = null;
+          setStreaming(false);
+          setStatusText(null);
+        }
       }
     },
     [sessionId, streaming, historyLoading, loadSessions],

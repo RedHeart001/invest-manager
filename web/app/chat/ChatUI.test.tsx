@@ -25,6 +25,81 @@ function response(body: unknown, ok = true, status = ok ? 200 : 500): Response {
   return { ok, status, statusText: ok ? "OK" : "Error", json: async () => body } as Response;
 }
 
+type StreamControl = {
+  response: Response;
+  push: (chunk: string) => void;
+  close: () => void;
+  signal: AbortSignal | undefined;
+};
+
+// CR10-54：可控 SSE reader。push 按块喂入，abort 时让 pending read 以 AbortError 拒绝。
+function controlledStream(init?: RequestInit): StreamControl {
+  const encoder = new TextEncoder();
+  let closed = false;
+  let pending: {
+    resolve: (r: ReadableStreamReadResult<Uint8Array>) => void;
+    reject: (e: unknown) => void;
+  } | null = null;
+  const queue: Uint8Array[] = [];
+  const signal = init?.signal ?? undefined;
+
+  const settleClose = () => {
+    if (pending) {
+      const p = pending;
+      pending = null;
+      p.resolve({ value: undefined, done: true });
+    }
+  };
+  const onAbort = () => {
+    if (pending) {
+      const p = pending;
+      pending = null;
+      p.reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+    }
+  };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  const reader = {
+    read: () => {
+      if (queue.length) {
+        return Promise.resolve({ value: queue.shift()!, done: false });
+      }
+      if (closed) {
+        return Promise.resolve({ value: undefined, done: true });
+      }
+      return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+        pending = { resolve, reject };
+      });
+    },
+    cancel: () => {
+      closed = true;
+      settleClose();
+    },
+  };
+
+  return {
+    response: { ok: true, status: 200, body: { getReader: () => reader } } as unknown as Response,
+    push: (chunk: string) => {
+      const value = encoder.encode(chunk);
+      if (pending) {
+        const p = pending;
+        pending = null;
+        p.resolve({ value, done: false });
+      } else {
+        queue.push(value);
+      }
+    },
+    close: () => {
+      closed = true;
+      settleClose();
+    },
+    signal,
+  };
+}
+
 const sessions = [
   { id: "s1", title: "会话一", messageCount: 2 },
   { id: "s2", title: "会话二", messageCount: 1 },
@@ -238,5 +313,109 @@ describe("ChatUI 加载与失败反馈（WP4）", () => {
 
     view.unmount();
     expect(historySignal?.aborted).toBe(true);
+  });
+
+  it("A 流式返回中切到 B：旧流被取消，迟到事件不得写入 B", async () => {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+      if (url === "/api/chat/sessions/s1") {
+        return Promise.resolve(response({ messages: [{ role: "assistant", content: "A 的历史" }] }));
+      }
+      if (url === "/api/chat/sessions/s2") {
+        return Promise.resolve(response({ messages: [{ role: "assistant", content: "B 的回答" }] }));
+      }
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("A 的历史")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "A 的问题" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => {
+      stream!.push('event: meta\ndata: {"sessionId":"s1"}\n\n');
+      stream!.push('event: delta\ndata: {"content":"A 的回答片段"}\n\n');
+    });
+    expect(screen.getByText("A 的回答片段")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("会话二"));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("B 的回答")).toBeTruthy();
+    expect(screen.queryByText("A 的回答片段")).toBeNull();
+    expect(stream?.signal?.aborted).toBe(true);
+
+    // 服务端可能仍发出迟到事件；流序号守卫必须丢弃，不能污染 B。
+    await act(async () => {
+      stream!.push('event: delta\ndata: {"content":"迟到的 A 片段"}\n\n');
+      stream!.push('event: status\ndata: {"name":"get_quote"}\n\n');
+      stream!.push('event: done\ndata: {}\n\n');
+    });
+
+    expect(screen.queryByText("迟到的 A 片段")).toBeNull();
+    expect(screen.queryByText(/正在调用/)).toBeNull();
+    expect(screen.getByText("B 的回答")).toBeTruthy();
+    expect(
+      (screen.getByPlaceholderText("输入问题…（Enter 发送）") as HTMLInputElement).disabled,
+    ).toBe(false);
+  });
+
+  it("删除流式中的当前会话：清空界面并取消旧流，迟到事件不再出现", async () => {
+    let stream: StreamControl | undefined;
+    let sessionFetches = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") {
+        sessionFetches += 1;
+        return Promise.resolve(response({ sessions: sessionFetches === 1 ? sessions : [] }));
+      }
+      if (url === "/api/chat/sessions/s1") {
+        return Promise.resolve(response({ messages: [{ role: "assistant", content: "旧历史" }] }));
+      }
+      if (init?.method === "DELETE") return Promise.resolve(response({ ok: true }));
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("旧历史")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "流式中的问题" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => {
+      stream!.push('event: meta\ndata: {"sessionId":"s1"}\n\n');
+      stream!.push('event: delta\ndata: {"content":"流式中的回答"}\n\n');
+    });
+    expect(screen.getByText("流式中的回答")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByTitle("删除会话")[0]);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("暂无历史会话")).toBeTruthy();
+    expect(screen.queryByText("流式中的回答")).toBeNull();
+    expect(screen.getByText("试试问我：")).toBeTruthy();
+    expect(stream?.signal?.aborted).toBe(true);
+    expect(
+      (screen.getByPlaceholderText("输入问题…（Enter 发送）") as HTMLInputElement).disabled,
+    ).toBe(false);
+
+    await act(async () => {
+      stream!.push('event: delta\ndata: {"content":"迟到的流式片段"}\n\n');
+    });
+    expect(screen.queryByText("迟到的流式片段")).toBeNull();
   });
 });
