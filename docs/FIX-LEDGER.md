@@ -10,7 +10,7 @@
 | 轮次 | **CR10**；CR10-40～51 已入账，**CR10-52 已于 11-30 16:34 装载**（[任务书](history/2026-11-28-CR10-52装载与前窗口切换任务书.md)，`D=2026-12-01`）。**HEAD 以 `git rev-parse HEAD` 现查**。正式 DS＝`cr1053-1203-cand`（`87f6e07eda57`，12-05 结清），Web＝`w1w4-1127-accept`（`8a8e397ef8a0`，未重建）；第一回退＝`cr1052-1130-cand`（`d804016feed4`）。11-22～11-27 原始失败不改写；11-28 自然轮未全过。**11-30 四窗口全过（结清 CR10-51）；12-01 同步 `partial_failed`（stock 被 W2 fail-closed），备份、恢复与两条热点通过；同日结清 CR10-52 两层**，见 [12-01 报告](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)。 |
 | 已有证据 | round4 七套 ALL DONE、真实 LLM 与完整研报已通过、正式库迁移 12／完整性 `ok`／冒烟 8/8；网络加固 11-24 落地。**11-25、11-30 自然窗口各四项全过**，CR10-51 已结清。明细见 §[已有证据明细](#已有证据明细) |
 | 执行依据 | A–D 以 [全新空卷初始化与分级验收方案](history/2026-11-15-全新空卷初始化与分级验收方案.md) 为准；**E 的验收口径自 2026-11-24 起由 [CR10-46 双轨验收方案](history/2026-11-24-CR10-46-双轨验收与带缺口推进方案.md) 承接**（E 拆内部/外部双轨、带缺口推进、时间盒），11-15 原文保留不删。操作前先读全局护栏，每步独立留证。 |
-| 下一动作 | **CR10-53 已于 12-05 08:43 取得真实开机强验证并结清：`catchupDnsWaitS=29.0`、`catchupDnsReady=true`、`trigger=startup-catchup`；五类仅 stock 因东财 `RemoteDisconnected` 失败（非 DNS），刷新腿 `weakTypes=[stock,fund,hk]`。CR10-29 已于 12-03 08:30 结清；取消竞态 `anyCanceled=false`，属运气项。清理与远程 A 待授权。** **CR10-52 两层已于 12-01 通过**（详见其行）。**P1 随自然轮回写；P2 离线项已完成（§12）；P3/P4 待自然分支或单独确认。**装载主线≠全部欠账；独立尾款见「验收欠账」与开放表。**不放宽闸门、不改写原始记录。**护栏 `deploy_guard.py`（自检 67 条／单测 107 条）与门禁回执已入库，属装载前置而非装载证据（§4.3）。** |
+| 下一动作 | **CR10-53 已于 12-05 08:43 取得真实开机强验证并结清：`catchupDnsWaitS=29.0`、`catchupDnsReady=true`、`trigger=startup-catchup`；五类仅 stock 因东财 `RemoteDisconnected` 失败（非 DNS），刷新腿 `weakTypes=[stock,fund,hk]`。CR10-29 已于 12-03 08:30 结清；取消竞态 `anyCanceled=false`，属运气项。清理与远程 A 待授权。** **CR10-52 两层已于 12-01 通过**（详见其行）。**P1 随自然轮回写；P2 离线项已完成（§12）；P3/P4 待自然分支或单独确认。**装载主线≠全部欠账；独立尾款见「验收欠账」与开放表。**不放宽闸门、不改写原始记录。**护栏 `deploy_guard.py`（自检 67 条／单测 107 条）与门禁回执已入库，属装载前置而非装载证据（§4.3）。** **12-06 修复见下方小节（未装载）。** |
 | 目标形态 | 个人本机使用；本机 Docker Compose 为最终日常运行形态，仅回环访问，不对公网开放。开发与 Docker 不得同时写同一数据库。空库初始化后在单独授权的白天窗口做首次全量同步/行情刷新，不必等 02:00；完整七套写独立验收副本，不直接写日常正式卷。 |
 | 后续顺序 | A 已通过 → B 部分失败/stock 补验 → C 普通与 Origin 已验 → D round4 七套 ALL DONE → 11-20～11-24 自然同步连续失败（外部上游/DNS）。**11-25 自然窗口四项全过，E-调度闭环；11-30 四个窗口再次全过、结清 CR10-51 并装载 CR10-52**；E-数据按 CR10-46 转来源健康账，历史缺口逐类登记。E3、实时 UI、收益率曲线、CR10-41 跨日混行已解绑推进；11-26 可选观察不阻塞。 备源边界与 70% 闸不变；旧现场清理等授权。 |
 | 验收欠账 | **E-调度 11-25、11-30 两次全过。** 11-22～11-27 原始失败不改写。CR10-47／41／48／round5／实时边界已闭。**11-28 未全过；11-30 四窗口全过，CR10-51 自然收尾。** 刷新腿 11-30 `partial_failed`（fund/hk）；12-01／12-05 含 stock（12-05 `[stock,fund,hk]`），按健康账登记。**CR10-52 两层已于 12-01 通过；W2／W3 由 12-01 02:00 轮自然命中，W4 未出现，W1 代理仍为空；CR10-29 跨日已于 12-03 08:30 取得（`digestChangedDate=true`、5 行）⇒ 结清；取消竞态四次观察均 `anyCanceled=false`，按运气项照记、不制造条件。** 明细见 [12-01 报告](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md) 与 [12-02 记录](history/2026-12-02-未开机与启动补跑及盘后观察.md)。 |
@@ -21,6 +21,17 @@
 ### 2026-12-06 自然同步
 
 2026-12-06 02:00 `daily` `partial_failed`：stock 被 W2 fail-closed（东财 `RemoteDisconnected`、旧数据保留），W3 于 02:31 后 `exhausted`；us 名单 925/925 页完成并发布 3,343；行情刷新 02:17 `partial_failed`（fund 2 个失败批次、`weakTypes=[fund]`）；周日热点按星期门正确跳过。该轮属来源健康账，不是新代码缺陷。
+
+### 2026-12-06 研报终态与会话反馈修复（代码已修复，未正式装载）
+
+| 项 | 修复前 | 代码修复 | 测试证据 |
+|---|---|---|---|
+| **WP1 研报失败真实性** | 研究经理未产出时仍回落“中性”并 `ok=True`，任务层写 `done`；辩论失败不降级；note 以 `calls >= MAX_LLM_CALLS` 反推熔断 | `engine.py`：`_Budget` 记首次真实拒绝原因；经理无有效评级 ⇒ `ok=False`，不生成默认评级；经理调用后复查总时限；辩论未产出 ⇒ `ok=True + degraded + note`；恰用完预算且结果有效不误报熔断。`tasks.py`／`research.ts` 既有 `report.ok` 分流未改 | 新增 `test_research_terminal_truth.py` **27/27**（旧实现会红）；既有 `test_cr7_research.py` **32/32**、`test_cr10_25_research_rejections.py` **5/5** |
+| **WP2 研报会话归属** | 模型 function calling 调 `deep_research` 时未带会话 ID，`watchResearch()` 不登记，完成／失败推不回原会话 | `tools.ts` 新增服务端 `ToolContext`，仅 `deep_research` 消费；`gateway.ts` 内置工具透传、MCP 不接收；`chat/route.ts` function calling 分支传 `{ sessionId: sid }`。schema 与 LLM 可见参数不变 | 新增 `tools-context.test.ts`、`gateway-context.test.ts` 并扩展 `route.test.ts`；WP2 定向 **28/28**（含 schema 不含 sessionId、MCP 不接收） |
+| **WP3 阶段工具事件归因** | `get_phase_analysis` 描述承诺“可能相关事件”，实现只返回 `detectPhases()` 的阶段划分 | `web/lib/tools.ts` 复用 `pickEventDates()`／`fetchEvents()`／`narrowByDates()`：按阶段结束日与大波动日选日，事件收窄后封顶 30 条；返回 `eventsDegraded`／`eventsNote`，事件源失败时阶段仍可用；保留转债 `fromStock`／`mapStatus`。不新增端点、不改 Provider／限速、不新增 LLM 调用 | 新增 `web/lib/tools-phase-analysis.test.ts` 6 例（日期收窄、有阶段无事件、事件源失败、基金事件源缺口、转债来路、K 线不足不请求事件源）；WP3 定向 **34/34** |
+| **WP4 首页与聊天加载反馈** | 根首页强制动态且无 `loading.tsx`；会话列表失败被静默吞掉呈空；历史切换无 pending 且旧响应可覆盖新会话；删除无 pending／失败反馈 | 新增 `web/app/loading.tsx`（复用 `Skeleton`）；`web/app/chat/ChatUI.tsx` 增加 `sessionsLoading`／`sessionsError`（失败可重试）、`historyLoading`／`historyError`、`deletingSessionId`／`deleteError`；历史请求用序号＋`AbortController`，新会话、发送与卸载使在途请求失效 | 新增 `web/app/loading.test.tsx` 与 `web/app/chat/ChatUI.test.tsx`，共 **11/11**（可控 Promise 验证列表加载／失败重试／空态、历史 pending、A→B 迟到响应不覆盖、新会话作废旧请求、删除 pending 与失败、卸载取消） |
+
+**全量与边界**：四包完成后 `node scripts/gate.mjs --offline` 全绿——tsc 0、Vitest **770/770**（76 文件）、DS **46 套 1771/1771**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0，回执 `data-service/runtime/gate1-159-1206-1908.out`。**以上均为离线证据；正式 DS（`cr1053-1203-cand`）／Web（`w1w4-1127-accept`）镜像与容器、凌晨调度、正式代理、OPT-2 阈值和限流闸门未改；未调用真实 LLM／研报，未触发同步／热点／备份。** 提交：`4a282cd`（方案）、`d3f5104`（WP1）、`8bf517d`（WP2）、`7ea5cfe`（WP3）、`48f05c7`（WP4）。后续装载须另行授权；不为验证 WP1 制造真实经理失败。
 
 ## 开放、半闭与验收尾款
 
