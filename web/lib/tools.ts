@@ -12,6 +12,7 @@ import { priceWithCurrency } from "./currency";
 import { CODE_SET, QUOTE_TYPES, checkSubject } from "./validate";
 import type { LlmToolDef } from "./llm";
 import { beijingToday, beijingShiftDays } from "./time";
+import { fetchEvents, narrowByDates, pickEventDates, type EventsResult } from "./events";
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
 
@@ -410,16 +411,50 @@ async function toolGetPhaseAnalysis(args: { type: string; code: string; days?: n
   const start = beijingShiftDays(-days);
   const k = await getKlineRange(args.type, args.code, start, normalizeRangeEnd());
   if (k.candles.length < 2) return { ok: false, summary: "无足够 K 线数据" };
-  const phases = detectPhases(k.candles).map((p) => ({
+  const rawPhases = detectPhases(k.candles);
+  const phases = rawPhases.map((p) => ({
     阶段: p.label,
     时段: `${p.startDate} → ${p.endDate}`,
     幅度: `${p.changePct >= 0 ? "+" : ""}${p.changePct}%`,
     交易日: p.tradingDays,
   }));
+
+  // R11 / PLAN M4：复用详情页同一套"阶段转折点 + 大波动日"选日逻辑，
+  // 再把事件收窄到这些日期；事件只表示时间相近、可能相关，不做因果断言。
+  // 事件源失败时阶段结果仍可用，缺口必须显式标注（R16）。
+  const eventDates = pickEventDates(
+    k.candles.map((c) => ({ date: c.date, close: c.close })),
+    rawPhases.map((p) => p.endDate),
+  );
+  let eventsRes: EventsResult;
+  try {
+    eventsRes = await fetchEvents(args.type, args.code);
+  } catch (e) {
+    eventsRes = {
+      degraded: true,
+      note: `事件源不可达：${e instanceof Error ? e.message : "unknown"}`,
+      byDate: {},
+    };
+  }
+  const events = Object.entries(narrowByDates(eventsRes.byDate, eventDates))
+    .flatMap(([date, items]) => items.map((it) => ({ date, title: it.title, source: it.source ?? null, url: it.url ?? null })))
+    .slice(0, 30);
+
   return {
     ok: true,
-    summary: `近 ${k.candles.length} 个交易日划分出 ${phases.length} 个阶段`,
-    data: { phases, source: k.source, 提示: "阶段为算法划分；如需因果解释请结合新闻事件，不构成投资建议" },
+    summary: `近 ${k.candles.length} 个交易日划分出 ${phases.length} 个阶段，可能相关事件 ${events.length} 条${
+      eventsRes.degraded ? "（事件源降级）" : ""
+    }`,
+    data: {
+      phases,
+      events,
+      eventsDegraded: eventsRes.degraded,
+      eventsNote: eventsRes.note ?? null,
+      ...(eventsRes.fromStock ? { fromStock: eventsRes.fromStock } : {}),
+      ...(eventsRes.mapStatus ? { mapStatus: eventsRes.mapStatus } : {}),
+      source: k.source,
+      提示: "阶段为算法划分；事件仅表示日期相近、可能相关，不构成因果结论或投资建议",
+    },
   };
 }
 
