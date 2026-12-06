@@ -4,7 +4,7 @@
 > 任务执行进度记入 [PROGRESS.md](PROGRESS.md)；"不得回退"的约束与数据源事实见 [CONSTRAINTS.md](CONSTRAINTS.md)；
 > 代码审查发现见 [CODE-REVIEW.md](CODE-REVIEW.md)，修复状态见 [FIX-LEDGER.md](FIX-LEDGER.md)。
 
-> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R20；设计按模块 M1–M8 组织；P0–P7 建设阶段已全部完成（进度状态与验收分数见 [PROGRESS.md](PROGRESS.md)，不在本文件重复）；已定稿的决策集中在文末「决策记录」。
+> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R21；设计按模块 M1–M8 组织；P0–P7 建设阶段已全部完成（进度状态与验收分数见 [PROGRESS.md](PROGRESS.md)，不在本文件重复）；已定稿的决策集中在文末「决策记录」。
 > **编号口径**：R=需求条目，M=设计模块，P=实施阶段，C=不得回退的约束（正文在 [CONSTRAINTS.md](CONSTRAINTS.md)），CRn=第 n 轮代码审查（发现在 [CODE-REVIEW.md](CODE-REVIEW.md)），G=需求交付缺口，OPT=优化候选（在 [FIX-LEDGER.md](FIX-LEDGER.md)）。
 
 ## Context
@@ -50,19 +50,19 @@
 | **完整候选快照与提交隔离（2026-11-21，CR10-40）** | 上行美股乙方案里的「末不满页即早停」**已被本行取代**：异常短页是待恢复页义务，不是真实尾部证据。us 必须先证明完整上游候选，再按行业口径筛选；`acquisitionComplete` 与 `productPolicySubset` 分账，不完整候选不得交付或写正式 Product，`intentionalSubset` 不得绕过 Web 70% 缩水闸。hk 东财同样校验声明、唯一代码与映射完整性；当前低覆盖新浪只作诊断。外部全源持续不可用时保留旧数据并诚实失败。现行设计见 M2「完整候选快照与提交隔离」，实现与验收见 [11-21 完整快照事务](history/2026-11-21-自然失败归因与完整快照事务方案.md) |
 | **US 空名与 HKEX 官方备源（2026-11-22，CR10-42）** | us 名称字段存在且为空或 `false` 时回退代码名；缺 `symbol`、缺名称字段及其他非法名称类型仍拒绝，不得把布尔 `true` 当空名或展示名。hk 东财失败后接港交所官方中英文证券表：双表代码唯一、名称/分类非空、日期一致且同代码集合；保留 Equity、REIT、ETP、Debt 四类，重置错误 worksheet dimension，旧表超过 7 天或预发布超过 3 天仍拒绝。新浪 hk 仅诊断。详见 M2 与 [CR10-42 实现及装载](history/2026-11-22-CR10-42-us空名回退与HKEX官方备源.md)。 |
 | **E 验收口径修订（2026-11-24，CR10-46）** | E 拆双轨：E-调度（备份、独立恢复、08:30 热点、补跑幂等、仪器在场）通过即闭；E-数据改来源健康账，验收“失败时旧数据保留、不半量覆盖、降级链接管、归因正确、次日重试”，不再以六类全到货一票否决。账本仍写 `partial_failed`，带缺口推进≠E 已通过；时间盒 11-25/11-26。详见 [CR10-46 方案](history/2026-11-24-CR10-46-双轨验收与带缺口推进方案.md)。 |
-| **研报终态与会话反馈修复（2026-12-06，已装载）** | 研报经理未产出有效评级时 `ok=False`，不再回落“中性”落 `done`；仅辩论未产出时 `ok=True`，但必须 `degraded=true` 且在 note 中写明；预算归因只引用真实拒绝原因，不再以 `calls == MAX_LLM_CALLS` 推断熔断；经理完成后越过总时限同样失败。`get_phase_analysis` 复用详情页事件选日／收窄链，事件源失败时阶段仍返回并显式降级。模型 function calling 触发的 `deep_research` 由服务端携带当前会话 ID，模型不可见、不可填。根路由补 `loading.tsx`；聊天列表、历史切换与删除补 pending、失败反馈和竞态守卫。**离线验证通过并已装载**：四包定向 27/27、28/28、34/34、11/11，全量门禁 `gate1-159-1206-1908.out` 全绿；2026-12-06 19:47 DS／Web 同刻切到 `wp1-4-1206-cand`（`ae125dbd52f9`／`cd652f3e8fa1`），前置 9/10（第 8 条以 11:18 补备经主人批准作一次性例外），隔离 35/35、冒烟 8/8，`compare` 18 PASS／2 FAIL（两项均为已知非回归），`runs=0`、业务基线未变。真实 LLM／研报未验。详见 [修复方案](history/2026-12-06-研报终态与会话反馈修复方案.md)、[装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md) 与 [FIX-LEDGER.md](FIX-LEDGER.md)。 |
+| **研报终态与会话反馈修复（2026-12-06，已装载）** | 研报经理未产出有效评级时 `ok=False`，不再回落“中性”落 `done`；仅辩论未产出时 `ok=True`，但必须 `degraded=true` 且在 note 中写明；预算归因只引用真实拒绝原因，不再以 `calls == MAX_LLM_CALLS` 推断熔断；经理完成后越过总时限同样失败。`get_phase_analysis` 复用详情页事件选日／收窄链，事件源失败时阶段仍返回并显式降级。模型 function calling 触发的 `deep_research` 由服务端携带当前会话 ID，模型不可见、不可填。根路由补 `loading.tsx`；聊天列表、历史切换与删除补 pending、失败反馈和竞态守卫。**离线验证通过并已装载**：四包定向 27/27、28/28、34/34、11/11，全量门禁 `gate1-159-1206-1908.out` 全绿；2026-12-06 19:47 DS／Web 同刻切到 `wp1-4-1206-cand`（`ae125dbd52f9`／`cd652f3e8fa1`），前置 9/10（第 8 条以 11:18 补备经主人批准作一次性例外），隔离 35/35、冒烟 8/8，`compare` 18 PASS／2 FAIL（两项均为已知非回归），`runs=0`、业务基线未变。**四包修改后的真实 LLM／研报链路本轮未调用**；WP1 经理失败、WP2 实际 FC 会话归属、WP3 真实事件源失败、WP4 真实 Chrome 交互尚待自然观察；round4 已通过的真实 LLM／完整研报不覆盖这些新分支。详见 [修复方案](history/2026-12-06-研报终态与会话反馈修复方案.md)、[装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md) 与 [FIX-LEDGER.md](FIX-LEDGER.md)。 |
 | 技术栈 | Next.js 全栈（App Router + TypeScript）+ Python FastAPI data-service |
 | 数据库 | SQLite + Prisma（本地单文件，Docker 挂卷持久化） |
 | LLM | OpenAI 兼容接口（base_url / api_key / model 可配置）；目标选型**暂定 DeepSeek + GLM**（2026-09-12，P4 启动时双家 FC spike） |
-| Agent harness | TradingAgents（104k★，多智能体深度研报）+ OpenBB（73k★，美股/加密/宏观数据 SDK） |
+| Agent harness | **现行主力＝自研 `custom-multichar` 五角色链**（技术/基本面/新闻情绪 → 多空辩论 → 研究经理，5 次 LLM 调用/篇）；`openbb_provider` 仅为 yfinance 后端封装。**原选型 TradingAgents＋OpenBB SDK 未接入正式镜像**（native 后端留作后续增强，OpenBB 基本面/FRED 本期不做） |
 | 部署 | **个人本机使用；本机 Docker Compose 是最终日常运行形态**（2026-11-14 主人确认）。仅 Web 绑定 `127.0.0.1`，data-service 不发布宿主机端口，SQLite 使用命名卷，备份落宿主机 `./backups`；不为本机单机提前建设公网鉴权、PostgreSQL 或 Kubernetes。CR10 收稳后优先完成隔离 Docker 验收，再经授权初始化正式卷并迁移为唯一日常实例；开发与 Docker 不得同时写同一数据库。**2026-11-15 主人选择正式卷全新空库初始化，不导入开发库**：先在 `SCHEDULERS_ENABLED=0` 下建库并做离线基线验收，再于单独授权的白天窗口执行首次全量同步与链式行情刷新，不必等 02:00 才可使用；手动初始化不冒充自然调度验收。完整七套写独立验收副本，不直接写日常正式卷。具体步骤见 [全新空卷初始化与分级验收方案](history/2026-11-15-全新空卷初始化与分级验收方案.md)。 |
 | 对话称呼 | 用户已定称呼其为"主人"（2026-09-12） |
 
 ## v2 整合设计思路（相对 v1 的三处重构）
 
-1. **统一 Agent 层**：不再有"轻量聊天"和"TradingAgents 深度分析"两套系统。用户只有一个对话入口；Agent 的工具分两档——L1 实时工具（毫秒级：搜索/行情/K线/热点）与 L2 深度研究工具（分钟级：触发 TradingAgents 异步研报）。对话中识别"深度分析 XX"意图时自动升档，详情页按钮是同一工具的另一种触发方式
-2. **TradingAgents 消费统一数据层**：不直接接 AkShare/任何外部源，而是实现一个 vendor 适配器（实现其 data-access contract），**回读我们 data-service 的统一行情 API**。一个适配器即让它的基本面/情绪/新闻/技术分析师同时获得 A股 + 美股 + 加密的数据能力，provider 路由逻辑只有一份
-3. **OpenBB 归位数据层**：作为非 A 股市场的统一数据 SDK 进入 provider 层，与 AkShare 平级，字段映射到同一内部 schema
+1. **统一 Agent 层**：不再有"轻量聊天"和"深度研报"两套系统。用户只有一个对话入口；Agent 的工具分两档——L1 实时工具（毫秒级：搜索/行情/K线/热点）与 L2 深度研究工具（分钟级：触发深度研报异步任务，现行 `custom-multichar`）。对话中识别"深度分析 XX"意图时自动升档，详情页按钮是同一工具的另一种触发方式
+2. **深度研究引擎消费统一数据层**：不直接接 AkShare/任何外部源，而是经研报数据适配层**回读 data-service 的统一行情 API**。现行 `custom-multichar` 的技术/基本面/新闻情绪分析师共用这一层，A股 + 美股 + 加密的数据能力与 provider 路由只有一份（原 TradingAgents vendor_adapter 方案保留为历史设计）
+3. **海外数据归位 provider 层（历史选型）**：原计划引入 OpenBB 作为非 A 股市场的统一数据 SDK；现行 `openbb_provider` 只是 yfinance 后端封装，未引入 OpenBB SDK。字段映射到同一内部 schema 的原则不变
 
 ## 总体架构
 
@@ -265,7 +265,7 @@ yfinance 的 `BTC-USD` 是**潜在第二源但未实测**，实测通过再决�
 - 单一会话入口 `/chat`，流式输出（SSE）；后端经 OpenAI 兼容端点 function calling
 - **工具注册表（分层）**：
   - **L1 实时工具**（毫秒级）：`search_products` / `get_quote` / `get_kline` / `get_hotspots` / `get_fund_holdings`
-  - **L2 深度工具**（分钟级）：`deep_research(code)` → 提交 TradingAgents 异步任务；`get_research_report(code)` → 读取落库研报
+  - **L2 深度工具**（分钟级）：`deep_research(code)` → 提交深度研报异步任务（现行 `custom-multichar`）；`get_research_report(code)` → 读取落库研报
 - 对话行为：常规问题走 L1 即时回答；识别"深度分析/研报/全面评估 XX"意图时，先回复"已启动深度研究（约 2~5 分钟）"，任务完成后在同一会话推送研报摘要与完整报告链接
 - System prompt：金融分析助手定位，附免责声明，不做确定性买卖指令
 
@@ -275,13 +275,15 @@ yfinance 的 `BTC-USD` 是**潜在第二源但未实测**，实测通过再决�
   - **工具调用过程 UI 透明化**（"正在查询行情…"等可见状态，R5 加载反馈在对话场景的延伸）
   - 会话持久化复用 P0 已建的 `ChatSession`/`ChatMessage` 表，无新增库表
 
-### M5 深度研究引擎（TradingAgents 集成，支撑 M3/M4）
+### M5 深度研究引擎（现行 `custom-multichar`；TradingAgents 为历史选型，支撑 M3/M4）
+
+> **读法**：本节 `vendor_adapter` 与「P5 补强」段是 2026-09-12 的 TradingAgents 原方案；2026-09-13 已改 B 计划并落地 `custom-multichar`，**现值以「P5 落地定稿」段为准**。原方案保留作历史，不删。
 
 - **vendor_adapter**（本模块主要开发量，约 150~250 行）：实现 TradingAgents 的 data-access contract（行情、基本面、新闻、指标四类接口），内部全部回读 data-service 统一行情 API → A股/美股/加密一套代码全覆盖
 - 新闻/情绪类接口：A股接东财/新浪新闻源（AkShare），美股接其原生 vendor（Alpha Vantage，无 key 降级 yfinance）
 - **异步任务队列**：FastAPI BackgroundTasks + 内存任务注册表（task_id → status/result，单机够用，不上 Celery/Redis）；BFF 提交任务时先建 `ResearchReport(status=running)`，轮询 data-service `/tasks/{id}` 完成后取回结果落库
 - **10-18 18:0x 现值更正（只增这一行，上面那句原样不回改）**＝**落库实装是反向回调、不是轮询**：ds 收尾时 `_emit_ingest()` POST web 的 `/api/research/ingest` 落库（`data-service/app/research/tasks.py:117-148`，带 `x-ingest-token`），而 `web/lib/research.ts:156` 只 POST `/research/start`；`grep /tasks/ web/lib web/app web/scripts`＝**零命中** ⇒ 「BFF 轮询 `/tasks/{id}`」这一半从未实现。`GET /tasks/{task_id}`（`app/main.py:433`）＝零调用方查询面，与 `/research/latest`·`/research/status`（`:442`／`:454`，只被**未启用**的 MCP server 读＝`mcp_server.py:178,186`）同形＝R13 型"端点在、调用方没"的既有取舍，保留不删；`main.py` 那句自称「PLAN：BFF 轮询」的 docstring 本轮改成字面描述（净零行）。**这条不是缺陷**，是需求语句写的取回方式与实装不同、而没人回来更正——现值以本行为准。
-- **成本管控**：单次分析十几次 LLM 调用、分钟级耗时 → code+date 去重，每日每标的限 1 次，前端展示进度
+- **成本管控**：现行 `custom-multichar` 为 **5 次 LLM 调用/篇**、分钟级耗时（原 TradingAgents 方案为十几次）→ code+date 去重，每日每标的限 1 次，前端展示进度
 - LLM 配置复用全局 `LLM_*`（TradingAgents 原生支持 DeepSeek/Qwen/GLM 及任意 OpenAI 兼容端点）
 
 - **P5 补强（2026-09-12 评估定稿）**：
@@ -402,7 +404,7 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 
 | 约定 | 要求 | 已落地实现 |
 |---|---|---|
-| **加载反馈** | 任何需要等待的操作必须有可见加载态，不允许出现"空白等待"：列表用骨架屏（skeleton）、路由切换用 `loading.tsx`、行内操作（如打开详情）用 pending 文案（如"打开中…"） | `app/components/Skeleton.tsx`、`/search` 与 `/product/[type]/[code]` 的 `loading.tsx` |
+| **加载反馈** | 任何需要等待的操作必须有可见加载态，不允许出现"空白等待"：列表用骨架屏（skeleton）、路由切换用 `loading.tsx`、行内操作（如打开详情）用 pending 文案（如"打开中…"） | `app/components/Skeleton.tsx`；根 `app/loading.tsx`、`/search`、`/watchlist`、`/product/[type]/[code]` 的 `loading.tsx`；聊天会话列表／历史／删除的 pending 与失败重试 |
 | **搜索现场保留** | 从搜索结果进入详情后返回，结果与查询条件必须保留（主流搜索体验）：结果缓存（内存 + sessionStorage，60s 内直接复用、过期后台刷新）+ 最近搜索条件恢复 + 路由缓存复用 | `lib/search-cache.ts`、`next.config.ts` 的 `experimental.staleTimes` |
 | **导航高亮** | 顶部一级导航按当前路径前缀高亮。**2026-10-01 主人改判（推翻 09-24 CR8-5 的"保留归属"）**：产品详情页 `/product/**` **没有固定父级**，点亮项＝入口带来的**来路**（`?from=search\|home\|chat`，同一个值也驱动「← 返回」）；**无来路时不点亮任何一级**，不再硬编码成"搜索" | `lib/provenance.ts`（来路白名单的唯一来源）+ `app/components/Nav.tsx`（`aria-current="page"`） |
 | **~~面包屑~~**（2026-09-24 起作废，CR8-5） | **不再显示面包屑**。原约定「首页 / 一级功能 / 当前项」要求每个页面有固定父级，但产品详情页没有（一只股票不隶属某个一级功能），实现只能把中间那级**硬编码成"搜索"**，于是从任何入口进来都谎报来路（CR8-5）。二级页面改用下三行表达来路与可达性 | ✅ **已落地（09-30 批次一）**：`app/components/Breadcrumbs.tsx` 已删除；4 处调用点成对改完（`search/page.tsx`、`search/loading.tsx`、`product/[type]/[code]/page.tsx`、同目录 `loading.tsx`——**page 与 loading 必须同批改**，否则导航期间面包屑会闪一下）；`Skeleton.tsx` 里的面包屑占位一并删；集成断言锁步（`test-p1` 两条改负向、`test-p2` 一条改名）。状态见 [FIX-LEDGER.md](FIX-LEDGER.md) |
@@ -506,15 +508,15 @@ US_LIST_PAGES=950                # 美股页预算上限；按稳定声明建立
 
 - **AkShare/OpenBB 免费接口稳定性**：provider 层隔离 + 异常降级 + `source` 标注；**provider 输出加 schema 契约测试**（快照校验字段），上游接口变字段时 CI 即时暴露；关键行情指标按 R13 做双源交叉验证，差异超阈值显式标注
 - **债券数据受限**：信用债个券的公开免费数据源稀缺，MVP 仅承诺可转债 + 国债收益率曲线，后续视数据源情况扩展
-- **TradingAgents 成本与延迟**：分钟级 + 十几次 LLM 调用 → 研报落库去重 + 每日限额 + 异步推送，不阻塞对话
-- **A股深度分析数据质量**：依赖 vendor_adapter 回读的统一数据层，新闻/基本面覆盖度弱于美股，研报中需标注数据缺口
+- **深度研报成本与延迟**：现行 `custom-multichar` 为分钟级 + 5 次 LLM 调用/篇（原 TradingAgents 为十几次）→ 研报落库去重 + 每日限额 + 异步推送，不阻塞对话
+- **A股深度分析数据质量**：依赖研报数据适配层回读的统一数据层（原 vendor_adapter），新闻/基本面覆盖度弱于美股，研报中需标注数据缺口
 - **第三方 MCP server 不可信**：其工具描述与返回内容按不可信数据处理，不参与权限扩大；敏感操作（如下单类工具）默认不接入，仅接只读数据类 server
 - **Skills 上下文膨胀**：仅注入元信息、命中时才加载正文的机制必须先行，防止技能增多后 system prompt 失控
 - **行情实时性**：免费源延迟约 15 分钟级，页面标注数据时间
 - **海外 API 可达性（Tavily/OpenBB/CoinGecko）**：~~已实测 CoinGecko 在当前网络不可达~~ → **09-27 更正（CR9-41）：可达，但必须给 data-service 显式 `HTTPS_PROXY`**——`main.py:12` 的 `NO_PROXY=*`（为保护国内源直连）会连带屏蔽 Windows 注册表系统代理，而 CoinGecko 只能走该代理；配好即 `/products?type=crypto` 250 只、BTC 真价。根因**不是"外网不通"**，同类海外源按同一法子和同一判据逐家实测（09-27 另两家：币安 `451` 地区封锁、CoinGecko 10s 间隔即 `429` ⇒ "可达"≠"可高频"）。对策见 R12（本地代理优先 + 自动降级国内源并显式提示）
   - **2026-11-27 现值更正（W1，只增这一条；上一格原句不回改）**＝"必须配 `HTTPS_PROXY` 才可达"不再是普遍事实：现行实现按**源族**分别出网（`data-service/app/utils/http.py`）——海外源读 `HTTPS_PROXY`／`HTTP_PROXY`，**未配时按直连尝试**（当前仓库代理值即为空，CoinGecko／yfinance／Tavily／HKEX 直连可间歇成功、也可能 `SSLEOFError`），国内源与容器间调用一律显式直连。上一格那两句仍成立的部分只有"根因不是外网不通"与"可达≠可高频"。
 - **LLM function calling 兼容性**：目标暂定 DeepSeek + GLM（均支持原生 FC）；P4 启动时做双家 FC spike 验证，工具抽象预留"原生 FC / prompt 工具模式"双模式兜底
-- **TradingAgents 集成不确定性**：依赖重、data-access contract 可能随版本变、分钟级高成本——spike 先行 + 版本冻结 + B 计划（见 M5 补强），为全项目技术风险最高点
+- **深度研报引擎不确定性（原 TradingAgents 集成）**：依赖重、data-access contract 可能随版本变、分钟级高成本——已按 B 计划落地 `custom-multichar`；native 后端若重开，仍需 spike 先行 + 版本冻结（见 M5），为全项目技术风险最高点
 - **东财反爬限流被放大**：P3 板块成分批量调用与 P5 vendor_adapter 回读会放大请求量，P2 的 `KlineDaily` 缓存是前置依赖，必须先行做扎实；**已落地对策（R15/M8）**：按源族限速（东财 IP 级封禁 → 多域名共享令牌桶）+ 连续失败熔断冷却 + 主备源自动降级
 - **第三方 MCP server 供应链**：配置白名单制（`mcp.json` 以外一律不连）、不自动安装、仅接只读数据类 server
 - **Docker 镜像体积失控**：openbb 依赖树大，若实测 >3GB 拆"核心镜像 + 分析镜像"双 tag；Docker Compose 为最终日常运行形态，Windows 原生仅保留开发用途。**历史瘦身已闭环**：1.62GB → 1.25GB（见 CONSTRAINTS §D）

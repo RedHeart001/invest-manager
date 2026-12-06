@@ -296,3 +296,13 @@
 | 编号 | 发现与实测证据 | 定性 |
 |---|---|---|
 | **CR10-34** | `web/lib/refresh-progress.ts` 默认写 `process.cwd()/runtime`，而生产 Web 以 UID 1000 运行且镜像内 `/app` 不可写；阶段 B 实际日志连续 8 次 `EACCES: mkdir '/app/runtime'`，健康接口的 `refresh` 全程为 null。 | 确定的 Compose 配置/部署缺口；刷新主链和快照写入仍完成，但逐类进度与完成账本不可观测，不能记成整轮账本验收通过。 |
+
+#### 追加一百一十一 · 12-06 20:21（**全项目一致性审计：四包实现无缺失；CR10-54 流式会话竞态立案**）
+
+> **范围**：`be97227`；只读抽查 WP1～WP4、R18～R21 与现值文档；未改代码、未触发业务任务或真实 LLM。完整报告见 [2026-12-06 全项目一致性与文档现值审计](history/2026-12-06-全项目一致性与文档现值审计.md)，状态与取号以 [FIX-LEDGER.md](FIX-LEDGER.md) 为准。
+
+| 编号 | 发现与证据 | 定性 |
+|---|---|---|
+| **CR10-54** | `web/app/chat/ChatUI.tsx:190`／`:231` 的 `openSession`／`newSession` 只 abort 历史请求；`:293` 的流式 `meta`／`delta`／`status`／`tool_result` 直接改共享 `sessionId`／`items`；`:440`／`:451` 的会话按钮在 `streaming` 时仍可点击 ⇒ A 会话流式返回中切到 B，A 的 `meta` 可把当前会话改回 A，后续事件写入已清空、本应属于 B 的界面。现有 `ChatUI.test.tsx` 只覆盖历史请求竞态。 | 确定的客户端竞态缺口；静态可证，尚未做真实浏览器复现，未修。建议流序号＋`AbortController`，或至少在 `streaming` 时禁止切换／新建／删除当前会话；补可控流测试。 |
+
+**误报排除**：WP1 经理失败与预算归因、WP2 服务端 `ToolContext`、WP3 事件选日与降级、WP4 根 loading 与历史请求守卫均有对应实现；R18～R21 抽查未发现新的明确代码缺口。文档现值冲突不在本表重复，见上方审计报告与 [FIX-LEDGER.md](FIX-LEDGER.md)。
