@@ -303,8 +303,8 @@
 
 | 编号 | 发现与证据 | 定性 |
 |---|---|---|
-| **CR10-54** | `web/app/chat/ChatUI.tsx:190`／`:231` 的 `openSession`／`newSession` 只 abort 历史请求；`:293` 的流式 `meta`／`delta`／`status`／`tool_result` 直接改共享 `sessionId`／`items`；`:440`／`:451` 的会话按钮在 `streaming` 时仍可点击 ⇒ A 会话流式返回中切到 B，A 的 `meta` 可把当前会话改回 A，后续事件写入已清空、本应属于 B 的界面。现有 `ChatUI.test.tsx` 只覆盖历史请求竞态。 | 确定的客户端竞态缺口；静态可证，发现时未做真实浏览器复现、未修（2026-12-06 已修复，见下方后续）。建议流序号＋`AbortController`，或至少在 `streaming` 时禁止切换／新建／删除当前会话；补可控流测试。 |
+| **CR10-54** | `web/app/chat/ChatUI.tsx:190`／`:231` 的 `openSession`／`newSession` 只 abort 历史请求；`:293` 的流式 `meta`／`delta`／`status`／`tool_result` 直接改共享 `sessionId`／`items`；`:440`／`:451` 的会话按钮在 `streaming` 时仍可点击 ⇒ A 会话流式返回中切到 B，A 的 `meta` 可把当前会话改回 A，后续事件写入已清空、本应属于 B 的界面。现有 `ChatUI.test.tsx` 只覆盖历史请求竞态。 | 确定的客户端竞态缺口；静态可证，发现时未做真实浏览器复现、未修（2026-12-06 已修复、装载并真实浏览器复现，见下方后续）。建议流序号＋`AbortController`，或至少在 `streaming` 时禁止切换／新建／删除当前会话；补可控流测试。 |
 
 **误报排除**：WP1 经理失败与预算归因、WP2 服务端 `ToolContext`、WP3 事件选日与降级、WP4 根 loading 与历史请求守卫均有对应实现；R18～R21 抽查未发现新的明确代码缺口。文档现值冲突不在本表重复，见上方审计报告与 [FIX-LEDGER.md](FIX-LEDGER.md)。
 
-> **2026-12-06 后续**：CR10-54 已修复并离线验收（`8dc72d6`；ChatUI 12/12、全量 Web 772/772、门禁 `gate1-164-1206-2039.out` 全绿）；正式 Web 未装载，真实浏览器复现未取得。状态以 [FIX-LEDGER.md](FIX-LEDGER.md) 与 [修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md) 为准。
+> **2026-12-06 后续**：CR10-54 已修复、正式装载并完成真实浏览器复现（`8dc72d6`；ChatUI 12/12、全量 Web 772/772、门禁 `gate1-164-1206-2039.out` 全绿；正式 Web `cr1054-1206-cand`；A→B 与删除流式中当前会话两组通过）。状态以 [FIX-LEDGER.md](FIX-LEDGER.md)、[装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md) 与 [修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md) 为准。
