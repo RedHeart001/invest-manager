@@ -7,11 +7,12 @@
 | 文件 | 内容 |
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | 需求与设计（单一来源）：R 需求、M1–M8 模块、实施阶段、配置项、验证方式、决策记录 |
-| [docs/PROGRESS.md](docs/PROGRESS.md) | 执行进度账本：状态总览 + 倒序日志 + 阻塞与问题 |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | 执行进度账本：P0–P7 里程碑、当前里程碑与真实阻塞 |
 | [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | 改代码前必自查：C1–C41 约束、跨服务契约坑、数据源事实、部署约束 |
 | [docs/CODE-REVIEW.md](docs/CODE-REVIEW.md) | 各轮代码审查发现了什么（只增不改）+ 轮次↔编号↔commit 对照表 |
 | [docs/FIX-LEDGER.md](docs/FIX-LEDGER.md) | 每项修了没、怎么验的；未闭环看板置顶 |
-| [docs/history/](docs/history/) | 归档：逐项做法、改动文件清单、一次性操作记录 |
+| [docs/history/](docs/history/) | 长期价值事件报告与前向任务书；当前状态不在此复制 |
+| [docs/backup-runbook.md](docs/backup-runbook.md) | 异机／异地 B2 备份的每日流程、确认方式、恢复命令与故障处置 |
 
 > **约束计数口径**：C1–C34 按来源审查轮次分五批；C35～C36 是 CR10 的两条跨层发现（传输层上限必须高于业务预算、外部名单业务键唯一性是假设）；C37～C41 是 11-27／11-28 的同步与出网系列（按源族出网、名单唯一可发布源 fail-closed、补试有界、`collecting` 非终态与失败上屏、运行态持久化与恢复优先级）⇒ 现读 **C1–C41**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
 
@@ -23,7 +24,7 @@ web/skills/    技能目录（Anthropic Agent Skills 格式：skills/<name>/SKIL
 web/mcp.json   第三方 MCP server 白名单（不自动安装）
 data-service/  Python FastAPI（AkShare/OpenBB 数据适配层，不写业务库；运行态落 runtime/）
                app/mcp_server.py 把统一行情能力暴露为 MCP server
-scripts/       容器冒烟脚本
+scripts/       冒烟、离线门禁、docs 扫描、隔离 Compose 验证与 B2 上传脚本
 ```
 
 ## 本地启动
@@ -103,7 +104,7 @@ docker compose --profile mcp up -d     # 宿主机 127.0.0.1:8765 可访问（�
 docker compose exec -T data-service python -m scripts.backup_db            # 备份到 ./backups
 docker compose exec -T data-service python -m scripts.backup_db --list     # 列出备份
 docker compose stop web                                                    # 恢复前停应用
-docker compose exec -T data-service python -m scripts.backup_db --restore /backup/dev-<时间戳>.db
+docker compose exec -T data-service python -m scripts.backup_db --restore /backup/dev-<时间戳>.db --source /data/dev.db
 docker compose start web
 ```
 

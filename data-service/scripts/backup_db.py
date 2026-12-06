@@ -10,7 +10,7 @@
 用法（容器内）：
     python -m scripts.backup_db                       # 备份到 /backup/dev-<时间戳>.db
     python -m scripts.backup_db --list                # 列出已有备份
-    python -m scripts.backup_db --restore /backup/dev-xxx.db   # 恢复到 /data/dev.db
+    python -m scripts.backup_db --restore /backup/dev-xxx.db --source /data/dev.db   # --source 是恢复目标
 
 恢复注意：恢复前应先 `docker compose stop web`（避免应用持有连接），恢复后启动并跑冒烟。
 """
