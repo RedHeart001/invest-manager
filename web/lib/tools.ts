@@ -15,6 +15,10 @@ import { beijingToday, beijingShiftDays } from "./time";
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
 
+// 工具执行上下文（服务端内部传递，不进入 LLM 可见参数）：
+// 仅 `deep_research` 消费 sessionId，用于把完成／失败结果推回发起会话。
+export type ToolContext = { sessionId?: string };
+
 // CR7-4/B2a（2026-09-24）：产品类型单一来源。此前四处 `enum` 各写各的——
 // hk 全缺、us 只在两处，Agent 的 schema 层根本无法寻址港股（4707 只标的
 // "腾讯控股多少钱"问不出）。须核对 test-p4 19 项（红线只锁工具名不锁 enum）。
@@ -421,12 +425,16 @@ async function toolGetPhaseAnalysis(args: { type: string; code: string; days?: n
 
 // ---------- L2 深度研究工具（P5 / M5：分钟级异步，与详情页按钮同一链路） ----------
 
-async function toolDeepResearch(args: { type?: string; code: string }): Promise<ToolResult> {
+async function toolDeepResearch(
+  args: { type?: string; code: string },
+  context?: ToolContext,
+): Promise<ToolResult> {
   const code = String(args.code ?? "").trim();
   if (!code) return { ok: false, summary: "缺少标的代码" };
   const type = String(args.type ?? (/\d{6}/.test(code) ? "stock" : "us"));
   // 进程内直调（会做当日 done 复用 / running 判重 / 每日限 1 次）
-  const result = await startResearch(type, code);
+  // 会话归属只走服务端上下文：模型看不到、也无法伪造 sessionId。
+  const result = await startResearch(type, code, undefined, context?.sessionId);
   if (result.status === "done") {
     return { ok: true, summary: "该标的今日研报已完成，可用 get_research_report 获取" };
   }
@@ -469,6 +477,7 @@ function normalizeRangeEnd(): string {
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,
+  context?: ToolContext,
 ): Promise<ToolResult> {
   const g = guardToolArgs(name, args);
   if ("err" in g) return { ok: false, summary: `入参不合法：${g.err}` };
@@ -489,7 +498,7 @@ export async function executeTool(
       case "get_phase_analysis":
         return await toolGetPhaseAnalysis(g.args as { type: string; code: string; days?: number });
       case "deep_research":
-        return await toolDeepResearch(g.args as { type?: string; code: string });
+        return await toolDeepResearch(g.args as { type?: string; code: string }, context);
       case "get_research_report":
         return await toolGetResearchReport(g.args as { type?: string; code: string });
       default:

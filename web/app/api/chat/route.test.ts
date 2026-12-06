@@ -59,6 +59,7 @@ vi.mock("@/lib/context-budget", () => ({ trimContext: (m: unknown[]) => m }));
 vi.mock("@/lib/prisma", () => ({ prisma: { chatSession: { findUnique: vi.fn() } } }));
 
 import { LlmNotConfiguredError } from "@/lib/llm";
+import { executeAgentTool } from "@/lib/gateway";
 import { POST } from "./route";
 
 let jsonCalls = 0;
@@ -81,6 +82,8 @@ beforeEach(() => {
   startResearch.mockClear();
   chatStream.mockReset();
   chatStream.mockImplementation(() => (async function* nothing() {})());
+  vi.mocked(executeAgentTool).mockReset();
+  vi.mocked(executeAgentTool).mockResolvedValue({ ok: true, summary: "ok" });
 });
 
 describe("CR10-12：/api/chat 的来源守卫", () => {
@@ -154,5 +157,40 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
     const res = await POST(req({ message: "你好" }, { origin: "http://localhost:3000" }));
     expect(res.status).toBe(200);
     expect(appendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("模型 function calling 的 deep_research 携带当前会话 id（WP2）", async () => {
+    chatStream
+      .mockImplementationOnce(() =>
+        (async function* toolRound() {
+          yield {
+            type: "tool_calls",
+            toolCalls: [
+              {
+                id: "call-1",
+                type: "function",
+                function: {
+                  name: "deep_research",
+                  arguments: '{"type":"stock","code":"600519"}',
+                },
+              },
+            ],
+          };
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* finalRound() {
+          yield { type: "delta", content: "已启动深度研究。" };
+        })(),
+      );
+
+    const res = await POST(req({ message: "查一下 600519" }));
+    await res.text();
+
+    expect(executeAgentTool).toHaveBeenCalledWith(
+      "deep_research",
+      { type: "stock", code: "600519" },
+      { sessionId: "s-1" },
+    );
   });
 });

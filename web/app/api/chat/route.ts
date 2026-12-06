@@ -222,7 +222,7 @@ export async function POST(req: NextRequest) {
             const result =
               tc.function.name === "load_skill"
                 ? loader.run(String((args as { name?: unknown }).name ?? ""))
-                : await executeAgentTool(tc.function.name, args);
+                : await executeAgentTool(tc.function.name, args, { sessionId: sid });
             send("tool_result", {
               name: tc.function.name,
               ok: result.ok,

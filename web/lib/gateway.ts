@@ -9,7 +9,7 @@
 // - 命名空间仅用于**内部分类与状态展示**，不改变 builtin 工具对 LLM 的可见名称（test-p4 19/19 回归红线）
 // - 任一来源不可用时降级为"该源工具不可用"，不阻塞对话
 
-import { AGENT_TOOLS, executeTool } from "./tools";
+import { AGENT_TOOLS, executeTool, type ToolContext } from "./tools";
 import { mcpLlmTools, callMcpTool, mcpStatus } from "./mcp";
 import { loadSkills, selectSkills, skillRouterMode, skillsBodyPrompt, skillsMetaPrompt, skillsStatus } from "./skills";
 import type { LlmToolDef } from "./llm";
@@ -38,13 +38,14 @@ export async function getAgentTools(): Promise<LlmToolDef[]> {
   return tools;
 }
 
-/** 统一执行入口：按命名空间分派 */
+/** 统一执行入口：按命名空间分派。`context` 只透传给内置工具，MCP 不接收会话上下文。 */
 export async function executeAgentTool(
   name: string,
   args: Record<string, unknown>,
+  context?: ToolContext,
 ): Promise<{ ok: boolean; summary: string; data?: unknown }> {
   if (AGENT_TOOLS.some((t) => t.function.name === name)) {
-    return executeTool(name, args);
+    return executeTool(name, args, context);
   }
   if (name.startsWith("mcp_")) {
     return callMcpTool(name, args);
