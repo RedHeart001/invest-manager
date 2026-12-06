@@ -102,21 +102,42 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
   const [streaming, setStreaming] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // R5/R16：会话列表与历史加载必须可见、失败必须可重试，不得静默呈空。
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // C32：历史请求用序号＋AbortController 守卫，迟到的旧响应不得覆盖新会话。
+  const historySeqRef = useRef(0);
+  const historyAbortRef = useRef<AbortController | null>(null);
 
   const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    setSessionsError(null);
     try {
       const res = await fetch("/api/chat/sessions");
+      // CR4/B3 同口径：fetch 对 4xx/5xx 不抛错，必须显式检查，否则失败会静默呈空。
+      if (!res.ok) throw new Error(`会话列表加载失败（${res.status}）`);
       const body = await res.json();
       setSessions((body.sessions ?? []) as SessionItem[]);
-    } catch {
-      // 忽略
+    } catch (e) {
+      setSessionsError(e instanceof Error ? e.message : "会话列表加载失败");
+    } finally {
+      setSessionsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadSessions();
   }, [loadSessions]);
+
+  // 组件卸载时取消在途历史请求（避免卸载后仍写状态）
+  useEffect(() => {
+    return () => historyAbortRef.current?.abort();
+  }, []);
 
   // 研报完成推送（P5：SSE 广播 → 会话内提示，PLAN"任务完成后在同一会话推送"）
   useEffect(() => {
@@ -167,12 +188,23 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
   }, [items, statusText]);
 
   const openSession = useCallback(async (id: string) => {
+    // 作废旧请求：A→B 快速切换时，A 的迟到响应不得覆盖 B。
+    historyAbortRef.current?.abort();
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+    const seq = ++historySeqRef.current;
     setSessionId(id);
+    // 立即清空旧会话内容，避免把 A 的消息当成 B 的历史展示。
+    setItems([]);
     setStatusText(null);
     setError(null);
+    setHistoryError(null);
+    setHistoryLoading(true);
     try {
-      const res = await fetch(`/api/chat/sessions/${id}`);
+      const res = await fetch(`/api/chat/sessions/${id}`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`加载会话失败（${res.status}）`);
       const body = await res.json();
+      if (seq !== historySeqRef.current) return;
       const msgs = (body.messages ?? []) as {
         role: string;
         content: string;
@@ -188,12 +220,19 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         }
       }
       setItems(view);
-    } catch {
-      setError("加载会话失败");
+    } catch (e) {
+      if (controller.signal.aborted || seq !== historySeqRef.current) return;
+      setHistoryError(e instanceof Error ? e.message : "加载会话失败");
+    } finally {
+      if (seq === historySeqRef.current) setHistoryLoading(false);
     }
   }, []);
 
   const newSession = useCallback(() => {
+    historyAbortRef.current?.abort();
+    historySeqRef.current += 1;
+    setHistoryLoading(false);
+    setHistoryError(null);
     setSessionId(null);
     setItems([]);
     setStatusText(null);
@@ -202,17 +241,31 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
 
   const removeSession = useCallback(
     async (id: string) => {
-      await fetch(`/api/chat/sessions/${id}`, { method: "DELETE" });
-      if (sessionId === id) newSession();
-      void loadSessions();
+      if (deletingSessionId) return;
+      setDeletingSessionId(id);
+      setDeleteError(null);
+      try {
+        const res = await fetch(`/api/chat/sessions/${id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(`删除会话失败（${res.status}）`);
+        if (sessionId === id) newSession();
+        await loadSessions();
+      } catch (e) {
+        setDeleteError(e instanceof Error ? e.message : "删除会话失败");
+      } finally {
+        setDeletingSessionId(null);
+      }
     },
-    [sessionId, loadSessions, newSession],
+    [deletingSessionId, sessionId, loadSessions, newSession],
   );
 
   const send = useCallback(
     async (text: string) => {
       const content = text.trim();
-      if (!content || streaming) return;
+      if (!content || streaming || historyLoading) return;
+      // 发送即开启新一轮内容：作废在途历史请求，防止旧历史覆盖刚发出的消息。
+      historyAbortRef.current?.abort();
+      historySeqRef.current += 1;
+      setHistoryLoading(false);
       setStreaming(true);
       setError(null);
       setStatusText("思考中…");
@@ -377,7 +430,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         setStatusText(null);
       }
     },
-    [sessionId, streaming, loadSessions],
+    [sessionId, streaming, historyLoading, loadSessions],
   );
 
   return (
@@ -391,36 +444,73 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           + 新会话
         </button>
         <ul className="mt-3 space-y-1">
-          {sessions.map((s) => (
-            <li key={s.id} className="group flex items-center gap-1">
-              <button
-                onClick={() => openSession(s.id)}
-                className={`flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-xs ${
-                  sessionId === s.id
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-600 hover:bg-zinc-100"
-                }`}
-                title={s.title}
-              >
-                {s.title}
-                <span className="ml-1 opacity-60">{s.messageCount}</span>
-              </button>
-              <button
-                onClick={() => removeSession(s.id)}
-                className="px-1 text-xs text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500"
-                title="删除会话"
-              >
-                ×
-              </button>
-            </li>
-          ))}
+          {sessions.map((s) => {
+            const deleting = deletingSessionId === s.id;
+            return (
+              <li key={s.id} className="group flex items-center gap-1">
+                <button
+                  onClick={() => void openSession(s.id)}
+                  disabled={deleting}
+                  className={`flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
+                    sessionId === s.id
+                      ? "bg-zinc-900 text-white"
+                      : "text-zinc-600 hover:bg-zinc-100"
+                  }`}
+                  title={s.title}
+                >
+                  {s.title}
+                  <span className="ml-1 opacity-60">{s.messageCount}</span>
+                </button>
+                <button
+                  onClick={() => void removeSession(s.id)}
+                  disabled={deletingSessionId !== null}
+                  className="px-1 text-xs text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500 disabled:opacity-50"
+                  title="删除会话"
+                >
+                  {deleting ? "…" : "×"}
+                </button>
+              </li>
+            );
+          })}
         </ul>
+        {sessionsLoading && sessions.length === 0 && (
+          <p className="mt-3 px-1 text-xs text-zinc-400">会话加载中…</p>
+        )}
+        {!sessionsLoading && !sessionsError && sessions.length === 0 && (
+          <p className="mt-3 px-1 text-xs text-zinc-400">暂无历史会话</p>
+        )}
+        {sessionsError && (
+          <div className="mt-3 rounded-lg bg-amber-50 px-2 py-2 text-[11px] leading-relaxed text-amber-700">
+            <p>{sessionsError}</p>
+            <button onClick={() => void loadSessions()} className="mt-1 underline">
+              重试
+            </button>
+          </div>
+        )}
+        {deleteError && (
+          <p className="mt-2 rounded-lg bg-red-50 px-2 py-1.5 text-[11px] leading-relaxed text-red-600">
+            {deleteError}
+          </p>
+        )}
       </aside>
 
       {/* 对话区 */}
       <div className="flex min-h-[480px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white">
         <div className="max-h-[520px] flex-1 space-y-4 overflow-y-auto p-5">
-          {items.length === 0 && (
+          {historyLoading && (
+            <div className="py-14 text-center text-sm text-zinc-400">加载会话…</div>
+          )}
+          {!historyLoading && historyError && (
+            <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
+              <p>{historyError}</p>
+              {sessionId && (
+                <button onClick={() => void openSession(sessionId)} className="mt-1 underline">
+                  重试
+                </button>
+              )}
+            </div>
+          )}
+          {!historyLoading && !historyError && items.length === 0 && (
             <div className="py-14 text-center">
               <p className="text-sm text-zinc-400">试试问我：</p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -496,13 +586,13 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="输入问题…（Enter 发送）"
+            placeholder={historyLoading ? "正在加载会话…" : "输入问题…（Enter 发送）"}
             className="flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            disabled={streaming}
+            disabled={streaming || historyLoading}
           />
           <button
             type="submit"
-            disabled={streaming || !input.trim()}
+            disabled={streaming || historyLoading || !input.trim()}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
           >
             {streaming ? "…" : "发送"}
