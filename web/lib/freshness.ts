@@ -162,10 +162,15 @@ export function staleNotes(
   rows: Freshness[],
   today: string = beijingToday(),
   attempt: SyncAttempt | null = null,
+  scope: readonly string[] = BROWSE_TYPES,
 ): StaleNote[] {
   const cutoff = previousDay(today);
   const notes: StaleNote[] = [];
-  for (const type of BROWSE_TYPES) {
+  // CR10-55：`scope` 是"这一屏该说哪几类"，不是"哪几类库里存在数据"。
+  // 单类页只查了本类的 freshness 行；若这里仍遍历全部 BROWSE_TYPES，别的类今日失败时
+  // `!row` 会把"本页没查它"误判成"库里从未有过数据"，屏上凭空多出一条他类的 unavailable。
+  // 输出顺序仍由 tab 名单决定；名单外的类型一律不报（与 CR9-75 同一道圈）。
+  for (const type of BROWSE_TYPES.filter((t) => scope.includes(t))) {
     const row = rows.find((r) => r.type === type);
     const failure = attempt ? todayFailure(attempt, type, today) : null;
     // ① 今日这一轮失败了：不等超过一天，立刻把"这是最近可用数据"说出来。

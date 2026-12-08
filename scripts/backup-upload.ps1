@@ -10,8 +10,8 @@
         2. 定位该轮产出的快照文件（state.json **不记文件名**，靠名称时刻与 lastRun 对齐）
         3. 只读校验：PRAGMA integrity_check=ok 且 Product 行数 > 0
         4. restic backup 单个 .db（加固定 tag/host）
-        5. restic snapshots --json 复核该快照确实在远端
-        6. 落本地台账 backups/upload-state.json
+        5. restic snapshots --json 复核该快照确实在远端（有限重试）
+        6. 落本地台账 backups/upload-state.json；复核失败则记 pendingVerification
 
     **刻意不做的事**（见 docs/CONSTRAINTS.md §D 的四条）：
     - 不调用 `restic forget`／`restic prune`。远端只增不删。
@@ -23,6 +23,15 @@
         与容器调度解耦，一个挂掉不连累另一个。
     - 不把密钥／密码写进仓库。只约定文件路径，值在项目外。
 
+    2026-12-08 加固（12-08 14:43 计划任务 exit 1 的复盘）：
+    - 原生 stderr 隔离：restic 的 “TLS handshake timeout / retrying” 是警告，不是终止信号。
+        旧实现用 `$ErrorActionPreference='Stop'` 直接重定向 stderr，PowerShell 会把第一行
+        stderr 当成 NativeCommandError，在 restic 自己重试成功之前就把脚本杀掉。
+    - 复核有限重试：上传成功但 `snapshots --json` 遇到瞬时网络失败时，重试几次再判失败。
+    - `pendingVerification`：上传成功、复核未通过时把快照 ID 与错误落台账并 exit 1；
+        下一轮先复核这份快照，不重复上传（restic 虽会去重，但台账必须说清“已上传待复核”）。
+    - 持久日志：每次运行追加到 `backups/upload.log`，不再只留计划任务事件日志。
+
 .EXAMPLE
     # 日常：由计划任务调用
     pwsh -File scripts/backup-upload.ps1
@@ -32,7 +41,9 @@
     pwsh -File scripts/backup-upload.ps1 -DryRun
 
 .NOTES
-    退出码：0 = 已上传或按规则跳过（无待传/已传过）；1 = 失败；2 = 前置校验不通过。
+    退出码：0 = 已上传并复核通过，或按规则跳过（无待传/已传过）；
+            1 = 上传/复核失败（含“已上传待复核”）；
+            2 = 前置校验不通过（状态位、文件、凭据、台账形状）。
 #>
 [CmdletBinding()]
 param(
@@ -56,7 +67,12 @@ param(
     # state.json 在 backup() 完成后才写，故文件名时刻恒 <= lastRun；30 分钟容差足够宽。
     [int]$MatchToleranceSeconds = 1800,
 
-    # 只体检（校验 + 定位 + 算哈希），不上传。
+    # 远端复核的重试次数与每次等待基数（第 n 次失败后等 n * 基数秒）。
+    # 只重试只读复核，不重试上传本身：上传是否有副作用由 restic 的退出码与 summary 说话。
+    [int]$VerifyMaxAttempts = 4,
+    [int]$VerifyDelaySeconds = 10,
+
+    # 只体检（校验 + 定位 + 算哈希），不上传、不访问远端。
     [switch]$DryRun,
 
     # 忽略本地台账，强制再传一次（restic 会去重，重复内容新增 0 B）。
@@ -71,19 +87,104 @@ $ErrorActionPreference = 'Stop'
 $SnapshotPattern = '^dev-\d{8}-\d{6}\.db$'
 $StateFileLeaf   = 'state.json'          # DS 写的状态位；本脚本只读
 $LedgerLeaf      = 'upload-state.json'   # 本脚本写的台账；DS 不认识，也不会被 rotate/purge 删
+$LogLeaf         = 'upload.log'          # 本脚本追加的持久日志；只在 backups/ 内，不提交
 
 # ── 小工具 ──────────────────────────────────────────────────────────────────
+$script:LogPath = $null
+
+function Write-LogLine([string]$Line) {
+    if ($script:LogPath) {
+        try { Add-Content -Path $script:LogPath -Value $Line -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
 function Write-Step([string]$Message) {
-    Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    $line = ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    Write-Host $line
+    Write-LogLine $line
 }
 
 function Write-Warn2([string]$Message) {
-    Write-Host ("[{0}] WARN {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Yellow
+    $line = ("[{0}] WARN {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    Write-Host $line -ForegroundColor Yellow
+    Write-LogLine $line
 }
 
 function Fail([string]$Message, [int]$Code = 1) {
-    Write-Host ("[{0}] FAIL {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Red
+    $line = ("[{0}] FAIL {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    Write-Host $line -ForegroundColor Red
+    Write-LogLine $line
+    Write-LogLine ("[{0}] EXIT {1}" -f (Get-Date -Format 'HH:mm:ss'), $Code)
     exit $Code
+}
+
+function Get-Optional($Object, [string]$Name) {
+    if ($null -ne $Object -and ($Object.PSObject.Properties.Name -contains $Name)) {
+        return $Object.$Name
+    }
+    return $null
+}
+
+function Get-TextTail([string]$Text, [int]$Max = 2000) {
+    if (-not $Text) { return '' }
+    $t = $Text.Trim()
+    if ($t.Length -le $Max) { return $t }
+    return '…' + $t.Substring($t.Length - $Max)
+}
+
+# 原生命令统一入口：stderr 只落临时文件，退出码与 stdout 分开取。
+# 关键点：调用期间把 $ErrorActionPreference 降到 Continue。PowerShell 5.1 会把原生
+# stderr 包装成 NativeCommandError；在 Stop 下这会变成终止错误，根本轮不到我们看
+# `$LASTEXITCODE`。restic 的网络重试警告正是这样把 12-08 那轮计划任务杀掉的。
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][string[]]$Arguments
+    )
+    $errFile = Join-Path ([IO.Path]::GetTempPath()) ("native-err-" + [Guid]::NewGuid().ToString('N') + '.log')
+    $oldEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        # stdout 走 PowerShell 管道；stderr 必须单独落文件，不能与 --json 的输出混在一起。
+        $stdout = @(& $Exe @Arguments 2> $errFile)
+        $exitCode = $LASTEXITCODE
+        $stderr = if (Test-Path $errFile) { Get-Content $errFile -Raw -ErrorAction SilentlyContinue } else { '' }
+    } finally {
+        $ErrorActionPreference = $oldEap
+        Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+    }
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        StdOut   = $stdout
+        StdErr   = if ($null -eq $stderr) { '' } else { [string]$stderr }
+    }
+}
+
+# `restic snapshots --json` 正常是一整段 JSON 数组；个别版本/包装可能逐行输出。
+# 两种都试，解析不了就返回 $null（调用方据此判失败，不把空列表当“远端没有”）。
+function ConvertFrom-ResticSnapshots([string[]]$Lines) {
+    $text = (@($Lines) -join "`n").Trim()
+    if (-not $text) { return @() }
+    try {
+        $parsed = $text | ConvertFrom-Json
+        if ($null -eq $parsed) { return @() }
+        return @($parsed)
+    } catch {
+        $items = @()
+        foreach ($line in @($Lines)) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            try { $items += ($line | ConvertFrom-Json) } catch { return $null }
+        }
+        return @($items)
+    }
+}
+
+function Save-Ledger($LastUpload, [object[]]$History, $Pending) {
+    [pscustomobject]@{
+        lastUpload          = $LastUpload
+        history             = @($History)
+        pendingVerification = $Pending
+    } | ConvertTo-Json -Depth 8 | Set-Content -Path $LedgerPath -Encoding UTF8
 }
 
 # Python 只用于 sqlite3 只读校验（PowerShell 没有内置 SQLite）。
@@ -113,14 +214,28 @@ function Resolve-Restic {
     return $null
 }
 
-# ── 0. 路径定位 ─────────────────────────────────────────────────────────────
+# ── 0. 路径定位与日志 ───────────────────────────────────────────────────────
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $BackupDir = Join-Path $RepoRoot 'backups'
 $StatePath = Join-Path $BackupDir $StateFileLeaf
 $LedgerPath = Join-Path $BackupDir $LedgerLeaf
+$script:LogPath = Join-Path $BackupDir $LogLeaf
 
 if (-not (Test-Path $BackupDir)) { Fail "备份目录不存在：$BackupDir" 2 }
+if (Test-Path $script:LogPath) {
+    $logItem = Get-Item $script:LogPath -ErrorAction SilentlyContinue
+    if ($logItem -and $logItem.Length -gt 2MB) {
+        Move-Item -Path $script:LogPath -Destination ($script:LogPath + '.1') -Force -ErrorAction SilentlyContinue
+    }
+}
+Write-LogLine ''
+Write-LogLine ("===== {0} start =====" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
+Write-LogLine ("PS={0} repo={1} dryRun={2} force={3} verify={4}x{5}s" -f `
+    $PSVersionTable.PSVersion.ToString(), $Repo, [bool]$DryRun, [bool]$Force, $VerifyMaxAttempts, $VerifyDelaySeconds)
+
 if (-not (Test-Path $StatePath)) { Fail "状态位不存在：$StatePath（DS 还没备份过？）" 2 }
+if ($VerifyMaxAttempts -lt 1) { Fail 'VerifyMaxAttempts 必须 >= 1' 2 }
+if ($VerifyDelaySeconds -lt 0) { Fail 'VerifyDelaySeconds 不能为负' 2 }
 
 # ── 1. 凭据与工具前置检查（缺一件就不动手） ──────────────────────────────────
 if (-not (Test-Path $CredentialsFile)) { Fail "凭据文件不存在：$CredentialsFile" 2 }
@@ -138,10 +253,19 @@ if (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KEY) {
 }
 
 Write-Step "仓库 $Repo"
-Write-Step "restic $((& $Restic version 2>$null | Select-Object -First 1))"
+$versionRun = Invoke-Native -Exe $Restic -Arguments @('version')
+if ($versionRun.ExitCode -eq 0 -and $versionRun.StdOut.Count -gt 0) {
+    Write-Step "restic $($versionRun.StdOut[0])"
+} else {
+    Write-Warn2 ("restic version 返回 {0}：{1}" -f $versionRun.ExitCode, (Get-TextTail $versionRun.StdErr 800))
+}
 
 # ── 2. 读状态位：只认 ok=true 且 outcome=completed ──────────────────────────
-$state = Get-Content $StatePath -Raw | ConvertFrom-Json
+try {
+    $state = Get-Content $StatePath -Raw | ConvertFrom-Json
+} catch {
+    Fail ("状态位无法解析：{0}" -f $_.Exception.Message) 2
+}
 $stateOk = ($state.PSObject.Properties.Name -contains 'ok') -and ($state.ok -eq $true)
 $stateDone = ($state.PSObject.Properties.Name -contains 'outcome') -and ($state.outcome -eq 'completed')
 
@@ -154,6 +278,7 @@ if (-not ($stateOk -and $stateDone)) {
     Write-Warn2 ("状态位不是成功完成：ok={0} outcome={1} skippedReason={2}" -f `
         $stateOkVal, $stateOutcome, $skipReason)
     Write-Step 'SKIP 本轮不上传（失败的备份不得外传）'
+    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
     exit 0
 }
 
@@ -174,7 +299,7 @@ $candidates = Get-ChildItem $BackupDir -File |
     ForEach-Object {
         $stamp = $_.Name -replace '^dev-(\d{8})-(\d{6})\.db$', '$1$2'
         [pscustomobject]@{
-            File    = $_
+            File     = $_
             NameTime = [DateTime]::ParseExact($stamp, 'yyyyMMddHHmmss', $null)
         }
     } |
@@ -189,6 +314,7 @@ if ($drift -gt $MatchToleranceSeconds) {
     Write-Warn2 ("最新快照 {0} 的时刻与 lastRun {1} 相差 {2:N0}s，超出容差 {3}s" -f `
         $newest.File.Name, $lastRunRaw, $drift, $MatchToleranceSeconds)
     Write-Step 'SKIP 状态位描述的不是盘上这份文件，不猜、不上传'
+    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
     exit 0
 }
 
@@ -220,15 +346,21 @@ except Exception as e:
 '@ | Set-Content -Path $pyProbe -Encoding UTF8
 
 try {
-    $probeRaw = & $Python $pyProbe $snapshotFile.FullName 2>&1
+    $probeRun = Invoke-Native -Exe $Python -Arguments @($pyProbe, $snapshotFile.FullName)
 } finally {
     Remove-Item $pyProbe -Force -ErrorAction SilentlyContinue
 }
 
+if ($probeRun.ExitCode -ne 0) {
+    Fail ("快照校验进程退出码 {0}：{1}" -f $probeRun.ExitCode, (Get-TextTail $probeRun.StdErr 1200)) 2
+}
+$probeText = (@($probeRun.StdOut) -join "`n").Trim()
+if (-not $probeText) { Fail '快照校验没有输出' 2 }
+
 try {
-    $probe = $probeRaw | ConvertFrom-Json
+    $probe = $probeText | ConvertFrom-Json
 } catch {
-    Fail "快照校验输出无法解析：$probeRaw" 2
+    Fail "快照校验输出无法解析：$probeText" 2
 }
 
 if ($probe.PSObject.Properties.Name -contains 'error') {
@@ -246,84 +378,163 @@ Write-Step ("校验通过 integrity={0} Product={1} migrations={2}" -f `
 $sha = (Get-FileHash $snapshotFile.FullName -Algorithm SHA256).Hash
 Write-Step "sha256=$sha"
 
-# ── 5. 台账去重（同一份文件+同一哈希已传过就跳过） ──────────────────────────
+# ── 5. 台账：已传过就跳过；有 pendingVerification 则先复核、不重传 ──────────
 $ledger = $null
 if (Test-Path $LedgerPath) {
-    try { $ledger = Get-Content $LedgerPath -Raw | ConvertFrom-Json } catch { $ledger = $null }
+    try { $ledger = Get-Content $LedgerPath -Raw | ConvertFrom-Json } catch {
+        Write-Warn2 ("台账无法解析，按空台账继续（不会覆盖历史，写入时会重建）：{0}" -f $_.Exception.Message)
+        $ledger = $null
+    }
 }
 
-if (-not $Force -and $ledger -and ($ledger.PSObject.Properties.Name -contains 'lastUpload')) {
-    $prev = $ledger.lastUpload
-    $prevFile = if ($prev.PSObject.Properties.Name -contains 'file') { $prev.file } else { $null }
-    $prevSha = if ($prev.PSObject.Properties.Name -contains 'sha256') { $prev.sha256 } else { $null }
-    $prevId = if ($prev.PSObject.Properties.Name -contains 'snapshotId') { $prev.snapshotId } else { $null }
-    if ($prevFile -eq $snapshotFile.Name -and $prevSha -eq $sha) {
-        Write-Step ("SKIP 该快照已上传过（snapshot {0}）" -f $prevId)
-        exit 0
-    }
+$history = @()
+if ($ledger -and ($ledger.PSObject.Properties.Name -contains 'history')) {
+    $history = @($ledger.history)
+}
+
+$lastUpload = Get-Optional $ledger 'lastUpload'
+$lastFile = Get-Optional $lastUpload 'file'
+$lastSha = Get-Optional $lastUpload 'sha256'
+$lastId = Get-Optional $lastUpload 'snapshotId'
+
+if (-not $Force -and $lastFile -eq $snapshotFile.Name -and $lastSha -eq $sha) {
+    Write-Step ("SKIP 该快照已上传过（snapshot {0}）" -f $lastId)
+    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
+    exit 0
+}
+
+$pending = Get-Optional $ledger 'pendingVerification'
+$pendingFile = Get-Optional $pending 'file'
+$pendingSha = Get-Optional $pending 'sha256'
+$pendingId = Get-Optional $pending 'snapshotId'
+$pendingAdded = Get-Optional $pending 'dataAdded'
+$pendingUploadedAt = Get-Optional $pending 'uploadedAt'
+$resumePending = (-not $Force) -and $pending -and ($pendingFile -eq $snapshotFile.Name) -and ($pendingSha -eq $sha)
+
+if ($resumePending -and -not $pendingId) {
+    Fail '台账 pendingVerification 缺少 snapshotId，无法复核；不猜、不重传' 2
+}
+
+if ($resumePending -and $DryRun) {
+    Write-Step ("DRY-RUN 发现上次已上传待复核的快照 {0}（snapshot {1}），未做远端复核" -f $pendingFile, $pendingId)
+    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
+    exit 0
 }
 
 if ($DryRun) {
     Write-Step 'DRY-RUN 体检完毕，未上传'
+    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
     exit 0
 }
 
-# ── 6. 上传 ─────────────────────────────────────────────────────────────────
+# ── 6. 上传（或复用上次已上传、待复核的快照） ───────────────────────────────
 $env:RESTIC_REPOSITORY = $Repo
 $env:RESTIC_PASSWORD_FILE = $PasswordFile
 
-$errFile = Join-Path ([IO.Path]::GetTempPath()) ("restic-err-" + [Guid]::NewGuid().ToString('N') + '.log')
-try {
-    $jsonLines = & $Restic backup $snapshotFile.FullName --tag $Tag --host $SnapshotHost --json 2> $errFile
-    $exit = $LASTEXITCODE
-    $stderr = if (Test-Path $errFile) { Get-Content $errFile -Raw } else { '' }
-} finally {
-    Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+if ($resumePending) {
+    $snapshotId = [string]$pendingId
+    $addedBytes = if ($null -eq $pendingAdded) { -1 } else { $pendingAdded }
+    $uploadedAt = if ($pendingUploadedAt) { [string]$pendingUploadedAt } else { (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
+    Write-Step ("上次已上传但复核未通过，跳过重传，直接复核 snapshot={0}" -f $snapshotId)
+} else {
+    Write-Step '开始 restic backup（stderr 警告不会中止；退出码与 summary 为准）'
+    $backupRun = Invoke-Native -Exe $Restic -Arguments @(
+        'backup', $snapshotFile.FullName, '--tag', $Tag, '--host', $SnapshotHost, '--json'
+    )
+
+    if ($backupRun.StdErr.Trim()) {
+        # restic 会在内部重试 TLS/网络错误；退出码 0 时这些只是警告，必须留痕但不判失败。
+        $level = if ($backupRun.ExitCode -eq 0) { 'WARN' } else { 'FAIL' }
+        Write-LogLine ("[{0}] {1} restic backup stderr: {2}" -f `
+            (Get-Date -Format 'HH:mm:ss'), $level, (Get-TextTail $backupRun.StdErr 4000))
+        if ($backupRun.ExitCode -eq 0) {
+            Write-Warn2 ("restic backup 有 stderr 警告（退出码 0，按成功继续）：{0}" -f (Get-TextTail $backupRun.StdErr 800))
+        }
+    }
+
+    if ($backupRun.ExitCode -ne 0) {
+        Fail ("restic backup 退出码 {0}`n{1}" -f $backupRun.ExitCode, (Get-TextTail $backupRun.StdErr 4000))
+    }
+
+    # --json 每行一条对象，最后一条是 summary
+    $summary = $null
+    foreach ($line in @($backupRun.StdOut)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try {
+            $obj = $line | ConvertFrom-Json
+            if ((Get-Optional $obj 'message_type') -eq 'summary') { $summary = $obj }
+        } catch { continue }
+    }
+
+    if (-not $summary) { Fail ("restic 未返回 summary，原始输出：`n{0}" -f (Get-TextTail ((@($backupRun.StdOut) -join "`n")) 4000)) }
+
+    $snapshotId = [string](Get-Optional $summary 'snapshot_id')
+    $addedBytes = Get-Optional $summary 'data_added'
+    if ($null -eq $addedBytes) { $addedBytes = -1 }
+    $uploadedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+
+    if (-not $snapshotId) { Fail 'restic 未返回 snapshot_id，无法复核' }
+    Write-Step ("上传完成 snapshot={0} 新增存储 {1:N0} B" -f $snapshotId, $addedBytes)
 }
 
-if ($exit -ne 0) {
-    Fail ("restic backup 退出码 {0}`n{1}" -f $exit, $stderr)
+# ── 7. 远端复核：这份快照确实在仓库里（有限重试） ──────────────────────────
+$verified = $false
+$verifiedCount = 0
+$verifyError = $null
+
+for ($attempt = 1; $attempt -le $VerifyMaxAttempts; $attempt++) {
+    $listRun = Invoke-Native -Exe $Restic -Arguments @('snapshots', '--json', '--tag', $Tag)
+    if ($listRun.ExitCode -ne 0) {
+        $verifyError = ("restic snapshots 退出码 {0}：{1}" -f $listRun.ExitCode, (Get-TextTail $listRun.StdErr 1200))
+    } else {
+        $remote = ConvertFrom-ResticSnapshots -Lines $listRun.StdOut
+        if ($null -eq $remote) {
+            $verifyError = 'restic snapshots 输出无法解析为 JSON'
+        } else {
+            $verifiedCount = @($remote).Count
+            $shortId = $snapshotId.Substring(0, [Math]::Min(8, $snapshotId.Length))
+            $found = @($remote | Where-Object {
+                ($_.PSObject.Properties.Name -contains 'short_id') -and ($_.short_id -eq $shortId)
+            })
+            if ($found.Count -gt 0) {
+                $verified = $true
+                break
+            }
+            $verifyError = ("远端列表中没有 snapshot {0}（共 {1} 份该 tag 快照）" -f $snapshotId, $verifiedCount)
+        }
+    }
+
+    if ($attempt -lt $VerifyMaxAttempts) {
+        $delay = [Math]::Max(0, $VerifyDelaySeconds * $attempt)
+        Write-Warn2 ("远端复核第 {0}/{1} 次未通过：{2}；{3} 秒后重试" -f `
+            $attempt, $VerifyMaxAttempts, $verifyError, $delay)
+        Start-Sleep -Seconds $delay
+    }
 }
 
-# --json 每行一条对象，最后一条是 summary
-$summary = $null
-foreach ($line in $jsonLines) {
-    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    try {
-        $obj = $line | ConvertFrom-Json
-        if ($obj.message_type -eq 'summary') { $summary = $obj }
-    } catch { continue }
+if (-not $verified) {
+    $pendingEntry = [pscustomobject]@{
+        file         = $snapshotFile.Name
+        bytes        = $snapshotFile.Length
+        sha256       = $sha
+        product      = $probe.product
+        migrations   = $probe.migrations
+        snapshotId   = $snapshotId
+        dataAdded    = $addedBytes
+        uploadedAt   = $uploadedAt
+        repo         = $Repo
+        verifyAttempts = $VerifyMaxAttempts
+        lastError    = $verifyError
+        updatedAt    = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+    }
+    Save-Ledger -LastUpload $lastUpload -History $history -Pending $pendingEntry
+    Write-Warn2 ("已上传待复核：snapshot={0} 已写入台账 pendingVerification；下一轮先复核不重传" -f $snapshotId)
+    Fail ("上传成功但远端复核未通过：{0}" -f $verifyError) 1
 }
 
-if (-not $summary) { Fail "restic 未返回 summary，原始输出：`n$($jsonLines -join "`n")" }
+Write-Step ("远端复核通过，仓库内共 {0} 份该 tag 快照" -f $verifiedCount)
 
-$snapshotId = if ($summary.PSObject.Properties.Name -contains 'snapshot_id') { $summary.snapshot_id } else { $null }
-$addedBytes = if ($summary.PSObject.Properties.Name -contains 'data_added') { $summary.data_added } else { -1 }
-
-if (-not $snapshotId) { Fail 'restic 未返回 snapshot_id，无法复核' }
-
-Write-Step ("上传完成 snapshot={0} 新增存储 {1:N0} B" -f $snapshotId, $addedBytes)
-
-# ── 7. 远端复核：这份快照确实在仓库里 ──────────────────────────────────────
-$listRaw = & $Restic snapshots --json --tag $Tag 2>$null
-if ($LASTEXITCODE -ne 0) { Fail 'restic snapshots 复核失败' }
-
-$remote = @()
-foreach ($line in $listRaw) {
-    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    $remote += ($line | ConvertFrom-Json)
-}
-
-$found = $remote | Where-Object {
-    ($_.PSObject.Properties.Name -contains 'short_id') -and ($_.short_id -eq $snapshotId.Substring(0, [Math]::Min(8, $snapshotId.Length)))
-}
-
-if (-not $found) {
-    Fail ("远端未找到刚上传的 snapshot {0}，不得记为成功" -f $snapshotId)
-}
-Write-Step ("远端复核通过，仓库内共 {0} 份该 tag 快照" -f $remote.Count)
-
-# ── 8. 落台账 ──────────────────────────────────────────────────────────────
+# ── 8. 落台账：复核通过才把 lastUpload 前移 ─────────────────────────────────
 $entry = [pscustomobject]@{
     file       = $snapshotFile.Name
     bytes      = $snapshotFile.Length
@@ -332,23 +543,17 @@ $entry = [pscustomobject]@{
     migrations = $probe.migrations
     snapshotId = $snapshotId
     dataAdded  = $addedBytes
-    uploadedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+    uploadedAt = $uploadedAt
+    verifiedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
     repo       = $Repo
 }
 
 # 注意括号：不加外层 @() 时，`@($entry) + $history | Select-Object` 会先管道再相加，
 # 导致 history 退化成单个对象（2026-12-05 首次运行实测到）。
-$history = @()
-if ($ledger -and ($ledger.PSObject.Properties.Name -contains 'history')) {
-    $history = @($ledger.history)
-}
-$history = @(@($entry) + $history | Select-Object -First 30)
-
-[pscustomobject]@{
-    lastUpload = $entry
-    history    = $history
-} | ConvertTo-Json -Depth 6 | Set-Content -Path $LedgerPath -Encoding UTF8
+$history = @(@($entry) + @($history) | Select-Object -First 30)
+Save-Ledger -LastUpload $entry -History $history -Pending $null
 
 Write-Step "台账已更新 $LedgerPath"
 Write-Step 'DONE'
+Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
 exit 0

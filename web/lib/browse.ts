@@ -134,7 +134,15 @@ export async function browseProducts(opts: {
   // 陈旧，只 slice(0,2) 会把第三类静默藏掉，而"藏掉一类陈旧"正是这句话要防的形态。
   // W4：第三个实参＝今天这一轮的同步结局（读共享卷上的 `sync-state.json`，零出网）。
   // 它让"今日失败但库里还是昨天的数据"当场变成 `failed` 而不是沉默等满一天。
-  const stale = staleNotes(freshness, undefined, readSyncAttempt());
+  // CR10-55：第四个实参必须与上面 `freshnessOfTypes` 的过滤同源。单类页只查了本类的
+  // freshness 行，若仍按全名单生成说明，别的类会因"本页没查它"被误报成 `unavailable`
+  // （12-07／12-08 在 `/api/search?type=hk` 上自然复现）。
+  const stale = staleNotes(
+    freshness,
+    undefined,
+    readSyncAttempt(),
+    opts.type === "all" ? BROWSE_TYPES : [opts.type],
+  );
   return {
     items,
     total,

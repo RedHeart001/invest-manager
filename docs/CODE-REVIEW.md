@@ -308,3 +308,17 @@
 **误报排除**：WP1 经理失败与预算归因、WP2 服务端 `ToolContext`、WP3 事件选日与降级、WP4 根 loading 与历史请求守卫均有对应实现；R18～R21 抽查未发现新的明确代码缺口。文档现值冲突不在本表重复，见上方审计报告与 [FIX-LEDGER.md](FIX-LEDGER.md)。
 
 > **2026-12-06 后续**：CR10-54 已修复、正式装载并完成真实浏览器复现（`8dc72d6`；ChatUI 12/12、全量 Web 772/772、门禁 `gate1-164-1206-2039.out` 全绿；正式 Web `cr1054-1206-cand`；A→B 与删除流式中当前会话两组通过）。状态以 [FIX-LEDGER.md](FIX-LEDGER.md)、[装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md) 与 [修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md) 为准。
+
+#### 追加一百一十二 · 12-08 15:2x（**W4 单类页误报由自然复现转确定性回归：CR10-55；代码已修、生产未装载**）
+
+> **范围**：12-07／12-08 自然同步与正式 API 只读复读；本轮改 `web/lib/freshness.ts`、`web/lib/browse.ts` 并补测试；未构建镜像、未装载、未触发同步／热点／行情刷新。
+
+| 编号 | 发现与实测证据 | 定性 |
+|---|---|---|
+| **CR10-55** | `web/lib/browse.ts` 的 `browseProducts()` 在单类页只按 `opts.type` 调 `freshnessOfTypes()`，`rows` 只有本类一行；`staleNotes()` 却固定遍历 `BROWSE_TYPES`，别的类今日失败时 `rows.find()` 为空，走 `!row` 分支报 `unavailable`。12-07、12-08 连续两天：`/api/search?type=hk` 的 `stale` 为 stock／bond `unavailable`（`since` 空），同刻 `/api/search?type=all` 的 stock 为 `failed`、`since=2026-11-30`。 | 确定的展示层回归；判据本身没错，错在“这一屏该说哪几类”的作用域没有传下去。不是上游失败、不是 `todayFailure` 判据漂移。 |
+
+**修法**：`staleNotes(rows, today, attempt, scope = BROWSE_TYPES)`，遍历改为 `BROWSE_TYPES.filter((t) => scope.includes(t))`；`browse.ts` 单类页传 `[opts.type]`、全量页传 `BROWSE_TYPES`。输出顺序仍按 `BROWSE_TYPES`，名单外类型不报。
+
+**证据与判别力**：新建 `web/lib/browse.test.ts` 3 例（hk 页不串 stock 失败、全量页仍报 failed、本类 0 行仍报 unavailable）；`sync-state.test.ts` 增 2 例 scope 断言。定向 **57/57**、全量 Web **777/777**（77 文件）、`tsc --noEmit` 0；完整离线门禁 `gate1-165-1208-1529.out` 六步全绿。负向验证：临时移除 `browse.ts` 第 4 个实参，`browse.test.ts` 精确红出 `stock unavailable, reason="boom", since=""`；恢复后转绿。
+
+**边界**：只完成代码与离线测试；正式 Web 仍为 `cr1054-1206-cand`，15:2x API 仍复现。未装载前不得写“W4 已生产修复”。装载后复探两条：单类页不再出现他类 `unavailable`；全量页仍保留 stock `failed`。完整记录见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。

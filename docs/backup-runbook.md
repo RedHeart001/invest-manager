@@ -17,7 +17,8 @@
 | 本机快照 | `backups/dev-YYYYMMDD-HHMMSS.db` | DS 调度生成，保留 7 份／30 天 |
 | 备份状态位 | `backups/state.json` | **DS 写**，本流程只读 |
 | 上传脚本 | `scripts/backup-upload.ps1` | 宿主机执行，入库 |
-| 上传台账 | `backups/upload-state.json` | 脚本写，gitignored |
+| 上传台账 | `backups/upload-state.json` | 脚本写，gitignored；含 `lastUpload`／`history`／`pendingVerification` |
+| 上传日志 | `backups/upload.log` | 脚本追加，gitignored；超过 2 MB 轮转 `.1` |
 | B2 仓库 | `s3:https://s3.us-east-005.backblazeb2.com/Leo-invest-manager-restic` | 加密，restic 仓库 ID `d1135bc0a0` |
 | B2 凭据 | `C:\Users\admin\.config\restic\b2-credentials.ps1` | **项目外**，不入库 |
 | 仓库密码 | `C:\Users\admin\.config\restic\b2-password.txt` | **项目外**，不入库 |
@@ -32,12 +33,14 @@
          ├─ 定位快照：文件名时刻须与 lastRun 相差 ≤1800s，否则 SKIP
          ├─ 只读校验：integrity_check=ok 且 Product>0，否则 FAIL 退出 2
          ├─ 查台账：同文件同 SHA-256 已传过？ 是 → SKIP
+         ├─ 有 pendingVerification 且同一份快照？ 是 → 跳过重传，直接复核
          ├─ restic backup → 取回 snapshot_id
-         ├─ restic snapshots --json 复核该快照在远端
-         └─ 写 upload-state.json
+         ├─ restic snapshots --json 复核该快照在远端（最多 4 次、10s 递增）
+         ├─ 复核失败 → 记 pendingVerification、退出 1；下一轮先复核不重传
+         └─ 复核通过 → 写 upload-state.json；每次运行追加 upload.log
 ```
 
-**关键设计**：任何一步不满足都**停下**，不猜、不补、不重试。**失败的备份绝不上传**——这是这套流程最重要的一条，比"每天都有备份"更重要。
+**关键设计**：前置校验任何一步不满足都**停下**，不猜、不补。**失败的备份绝不上传**——这是这套流程最重要的一条，比“每天都有备份”更重要。只读复核允许有限重试；上传本身不重试，是否有副作用以 restic 退出码与 summary 为准。restic 的 stderr 警告（如 `TLS handshake timeout` 后自行重试）不再被当成终止信号。
 
 ## 4. 日常确认
 
@@ -49,13 +52,19 @@ Get-ScheduledTaskInfo -TaskName "InvestManager-B2Upload" |
 # 台账（最近一次上传了什么）
 Get-Content backups\upload-state.json -Raw | ConvertFrom-Json | Select-Object -ExpandProperty lastUpload
 
-# 远端快照清单
+# 是否有“已上传待复核”
+(Get-Content backups\upload-state.json -Raw | ConvertFrom-Json).pendingVerification
+
+# 持久日志尾部
+Get-Content backups\upload.log -Tail 30
+
+# 只体检（校验 + 定位 + 算哈希；不访问远端、不上传）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1 -DryRun
 ```
 
-`LastTaskResult` 含义：`0` 成功或按规则跳过；`1` 失败；`2` 前置校验不通过。
+`LastTaskResult` 含义：`0` 成功或按规则跳过；`1` 上传或复核失败（含“已上传待复核”）；`2` 前置校验不通过。
 
-> **注意**：SKIP 与成功同样是 `0`。要区分是否真的传了，看台账的 `uploadedAt` 有没有变。
+> **注意**：SKIP 与成功同样是 `0`。要区分是否真的传了，看台账的 `uploadedAt`／`verifiedAt` 有没有变。出现 `pendingVerification` 时先看 `upload.log` 的 `WARN`／`FAIL` 行，下一轮会自动先复核这份快照，不会重复上传。
 
 ## 5. 手动跑一次
 
@@ -134,10 +143,12 @@ docker run --rm -v "invest-restore-manual:/data" --entrypoint python `
 
 | 现象 | 含义 | 处置 |
 |---|---|---|
-| 任务 `LastTaskResult=2` | 前置校验没过 | 读任务输出；多半是 `state.json` 不是成功态，或快照损坏。**不要 `-Force` 绕过** |
+| 任务 `LastTaskResult=2` | 前置校验没过 | 读任务输出与 `upload.log`；多半是 `state.json` 不是成功态，或快照损坏。**不要 `-Force` 绕过** |
 | `SKIP 状态位不是成功完成` | 当天备份失败 | 正常行为。查 DS 日志为什么没备份成功，不要强传 |
 | `SKIP ... 相差 N s，超出容差` | `state.json` 描述的与盘上文件不一致 | 查是否被手工改动过。**不猜、不传** |
 | `SKIP 该快照已上传过` | 幂等生效 | 正常 |
+| `pendingVerification` 非空、`LastTaskResult=1` | 上传已成功，远端复核未过 | 已落台账；下一轮先复核、不重传。先看 `upload.log` 的 `lastError`，确认是网络瞬时态还是凭据／仓库问题 |
+| 日志出现 `TLS handshake timeout` 但退出码 0 | restic 自行重试成功 | 正常；stderr 警告已隔离，不再终止脚本 |
 | `401` / `403` | B2 凭据失效 | 去 B2 控制台确认桶级 key 状态，更新 `b2-credentials.ps1` |
 | `repository does not exist` | 桶名或端点写错，或仓库被删 | 核对仓库地址；**不要重新 `init`**，那会覆盖 |
 | 密码丢失 | **灾难恢复失败** | 无解。restic 无后门，B2 也帮不了。这正是密码必须异地保管的原因 |
@@ -162,4 +173,6 @@ restic 密码的本机副本在 `C:\Users\admin\.config\restic\b2-password.txt`�
 | 重复上传增量 | 296 B（去重生效） |
 | 换一份旧快照增量 | 约 1.07 MiB |
 | 恢复后核对 | `integrity=ok`、16 表、`Product=45,906`、迁移 12、逐表行数全等 |
+| 12-07 快照 | `dev-20261207-205459.db`，80,629,760 B；SHA-256 `4AE1A0F9…AC1A`；`integrity=ok`、`Product=45,924`、迁移 12 |
+| 12-08 补传 | snapshot `4f26b9d2…`，`dataAdded=80,643,486 B`；复核 `2026-12-08T15:14:35+08:00` 通过；远端该 tag 共 5 份 |
 | 免费额度 | B2 前 10 GB 永久免费；按当前增量，长期零费用 |

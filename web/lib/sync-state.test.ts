@@ -114,6 +114,41 @@ describe("读 DS 的同步状态（W4）：形状不对一律当「没有」，�
     expect(todayFailure(yesterday, "stock", TODAY)).toBeNull();
     expect(todayDegradedNote(yesterday, "stock", TODAY)).toBeNull();
   });
+
+  // CR10-55（12-07／12-08 自然复现）：单类页的 `freshnessOfTypes` 只查本类一行，
+  // 但 `staleNotes` 曾仍按全名单遍历 ⇒ 别的类失败时 `!row` 把"本页没查它"说成
+  // "库里从未有过数据"，`/api/search?type=hk` 因此凭空多出 stock／bond 的 `unavailable`。
+  it("🔁 单类页只报本类：他类今日失败不得因本页没取那行而变成 unavailable", () => {
+    const a = parseSyncAttempt(stateFile());
+    const rows = [
+      { type: "stock", ...at("2026-10-01") },
+      { type: "hk", ...at(TODAY) },
+    ];
+    // 单类页（hk）拿到的 rows 只有 hk；stock 的失败不属于这一屏
+    expect(staleNotes(rows.filter((r) => r.type === "hk"), TODAY, a, ["hk"])).toEqual([]);
+    // 同一批数据在全量页仍要报 stock 的 failed（作用域只收窄展示，不改判据）
+    expect(staleNotes(rows, TODAY, a)).toEqual([
+      {
+        type: "stock",
+        kind: "failed",
+        since: "2026-10-01",
+        dataAt: "2026-10-01",
+        reason: "eastmoney request failed on all hosts: ProxyError",
+      },
+    ]);
+  });
+
+  it("🔁 单类页本类真的 0 行：今日失败仍报 unavailable（作用域不得把本类也滤掉）", () => {
+    const a = parseSyncAttempt(stateFile());
+    expect(staleNotes([], TODAY, a, ["stock"])).toEqual([
+      {
+        type: "stock",
+        kind: "unavailable",
+        since: "",
+        reason: "eastmoney request failed on all hosts: ProxyError",
+      },
+    ]);
+  });
 });
 
 describe("补试那句话：四种状态都要说得出人话，且不许把 exhausted/cancelled 说成「还会再试」", () => {
