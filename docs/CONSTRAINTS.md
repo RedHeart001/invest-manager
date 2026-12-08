@@ -164,6 +164,26 @@
 >
 > **装载状态（2026-12-01 19:05 现查）**：本条代码已随 `819f9ac` 入库，并已包含在正式镜像 `cr1052-1130-cand`（`d804016feed4`）中，**11-30 16:34 装载完成**；旧候选 `cr1052-1128-cand` 缺 `819f9ac`，未使用。**两层自然验证已于 12-01 全部通过**：第一层 02:44 新码自行写出 `/data/runtime/sync-refresh-state.json`（3,644 B，`daily-2026-12-01` 槽）且与 `/sync/status` 逐键全等；第二层 17:21 单次 DS-only `restart` 后 `lastRefreshSource=disk`、`lastRefresh.recoveredFromDisk=true`、`runId`／`weakTypes` 不变、无新 attempt。15:01 宿主重启另提供 `null → disk` 首次恢复证据。读数见 [12-01 报告 §6.3](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)。
 
+### 第七批（C42–C43，工程卫生与本地工具边界，2026-12-08）
+
+> **C42 正式 Node 依赖只认 npm 锁文件，pnpm 文件仅限本机（2026-12-08 立）**
+>
+> **约束**：`web/` 的正式安装、镜像构建与发布**只以 `package.json`＋`package-lock.json`（npm）为准**；`web/pnpm-lock.yaml`、`web/pnpm-workspace.yaml` 是主机的本地工具文件，不得提交、不得用于 Dockerfile／正式构建，也不得以它们替代 `npm ci`。若未来正式迁移 pnpm，必须另立完整迁移任务（锁文件、Dockerfile、CI、回滚一并改），不得顺手切换。
+>
+> **为什么**：两份锁文件并存会产生“本机能装、镜像装不上”或版本漂移；`web/Dockerfile` 与既有 C24 都按 npm 锁文件记账，正式链路只允许一个事实源。
+>
+> **验收要求**：`git ls-files web` 中锁文件只应出现 `package-lock.json`；正式构建仍能 `npm ci`；两份 pnpm 文件保持未跟踪且被 `.gitignore` 挡住。
+
+> **C43 离线测试的临时目录必须落在 `.tmp/` 内（2026-12-08 立）**
+>
+> **约束**：任何会创建临时文件／目录的测试或门禁子进程，必须把 `TEMP`／`TMP`／`TMPDIR` 显式指到仓库内 gitignored 的 `.tmp/`（当前为 `.tmp/gate`），不得依赖宿主 `%TEMP%` 可写，也不得让 Python `tempfile` 回落到仓库根或 `data-service/`。
+>
+> **为什么**：本机 `%TEMP%` 对子进程不可写时，`tempfile.mkdtemp()` 会按 `TMPDIR → TEMP → TMP → cwd` 回落；历史上一次全量门禁在仓库根与 `data-service/` 留下 2,057 个 `cr*`／`c3-*` 临时目录，既污染 `git status`，也可能把测试夹具 `.env` 混进可提交区。
+>
+> **落地**：`scripts/gate.mjs` 为 DS 子进程注入 `DS_TEST_ENV`（`TEMP`／`TMP`／`TMPDIR`＝`.tmp/gate`），跑前重建、跑后清理；单个套件自行 `mkdtemp()` 时也应显式传 `dir` 或复用同一环境变量。
+>
+> **验收要求**：完整 `node scripts/gate.mjs --offline` 通过后，`git status --untracked-files=normal` 不出现新的测试临时目录；仓库根与 `data-service/` 不新增 `cr*`／`c3-*`。
+
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成
 > **头部专用**：`web/lib/kline.ts:311-340` 的头部缺口分支确实双判（成功写 `lastChecked`、失败/空响应写 `lastFailed`）；

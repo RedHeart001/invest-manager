@@ -40,6 +40,23 @@ const PY = process.env.PY || (fs.existsSync(VENV_PY) ? VENV_PY : "python");
 const WEB = path.join(ROOT, "web");
 const TSC_JS = path.join(WEB, "node_modules", "typescript", "bin", "tsc");
 const VITEST_JS = path.join(WEB, "node_modules", "vitest", "vitest.mjs");
+/** DS 套件统一把 tempfile 落点收进 gitignored `.tmp/gate`。
+ * 本机历史上 `%TEMP%` 对 Python 子进程不可写时，tempfile 会回落到仓库根或 cwd，
+ * 导致每次全量门禁都在 `data-service/` 留下上千个 `cr*`/`c3-*` 临时目录。 */
+const GATE_TMP = path.join(ROOT, ".tmp", "gate");
+const DS_TEST_ENV = { ...process.env, TEMP: GATE_TMP, TMP: GATE_TMP, TMPDIR: GATE_TMP };
+function prepareGateTmp() {
+  fs.rmSync(GATE_TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  fs.mkdirSync(GATE_TMP, { recursive: true });
+}
+function cleanupGateTmp() {
+  try {
+    fs.rmSync(GATE_TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (e) {
+    // 临时目录本身已 gitignored；清理失败不能把已通过的套件改判为失败。
+    console.warn(`[gate] .tmp/gate 清理失败：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 /** 要买额度的套件：不在离线闸里跑，也不许被静默算进 ② 的合计。
  * `test_p6_mcp.py` 也进这一列（CR10-11，11-03）＝它 `:93` 那枚 `get_quote(600519)` 是**无条件**
  * 真出网（成功失败都算通过，只记一条 `[网络项]` note ⇒ 套件 7/7 绿也照样买了），而 `:24-25`
@@ -116,6 +133,7 @@ export function aggregate(steps) {
 function exec(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd ?? ROOT,
+    env: opts.env ?? process.env,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     timeout: opts.timeout ?? 20 * 60 * 1000,
@@ -247,13 +265,17 @@ export function runOffline({ skip = new Set() } = {}) {
   const { offline, liveListedButAbsent } = offlineSuites(files);
   if (skip.has("ds")) push({ name: "ds 离线逐套（跳过）", exit: 0, skipped: true });
   else {
+    prepareGateTmp();
     let sum = 0,
       tot = 0,
       unparsedCount = 0;
     const per = [];
     const bad = [];
     for (const f of offline) {
-      const r = exec(PY, [path.join("tests", f)], { cwd: path.join(ROOT, "data-service") });
+      const r = exec(PY, [path.join("tests", f)], {
+        cwd: path.join(ROOT, "data-service"),
+        env: DS_TEST_ENV,
+      });
       const p = parseSuiteSummary(stripAnsi(r.stdout));
       // 三种红各自点名，不互相遮蔽（10-12 实钻：exit≠0 与"解析不出"会同时发生）
       const reasons = [];
@@ -283,6 +305,7 @@ export function runOffline({ skip = new Set() } = {}) {
         tot += p.total;
       }
     }
+    cleanupGateTmp();
     push({
       name: "ds 离线逐套",
       exit: bad.length || offline.length === 0 || liveListedButAbsent.length ? 1 : 0,

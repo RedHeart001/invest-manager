@@ -28,6 +28,7 @@
 - **12-06**：四包装载、首次开机补传；见 [装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md) 与下文 R21 明细。
 - **12-06 CR10-54**：代码修复 `8dc72d6`；tsc 0、ChatUI **12/12**、全量 Web **772/772**、完整离线门禁 `gate1-164-1206-2039.out` 六步全绿；正式 Web 切到 `cr1054-1206-cand`，真实 Chrome 两组复现通过。见 [装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md)、[修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md)。
 - **12-07／12-08 W4 与 CR10-55**：连续两天自然复现单类页误报；代码修复 `staleNotes` 的 `scope`，定向 **57/57**、全量 Web **777/777**、tsc 0，负向验证可精确翻红；**12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35 Web-only 装载**，15:36 复探：`type=hk` 只剩本类 `degraded`、`type=stock` 只剩本类 `failed`、`type=all` 仍报 stock／bond `failed`，冒烟 **8/8**。12-08 B2 旧脚本补传后复核阶段误杀，加固脚本复核通过并前移台账；同日清理旧 verify／accept 栈、容器与卷。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
+- **12-08 工程卫生**：清理 2,057 个合成测试临时目录（根 69／`data-service/` 1,988）；`scripts/gate.mjs` 把 DS 子进程临时目录隔离到 `.tmp/gate` 并跑后清理；C42／C43 登记 npm 锁文件与测试临时目录边界。完整门禁 `gate1-166-1208-1824.out` 全绿，跑后两处新增测试目录均为 0。见 [工程卫生收尾](history/2026-12-08-未闭环盘点与工程卫生收尾方案.md)。
 
 ### 2026-12-06 自然同步
 
@@ -54,6 +55,14 @@
 - **测试**：新建 `web/lib/browse.test.ts` 3 例，`sync-state.test.ts` 增 2 例；定向 **57/57**、全量 Web **777/777**、tsc 0；完整离线门禁 `gate1-165-1208-1529.out` 六步全绿。负向验证：去掉 `browse.ts` 第 4 个实参后测试精确红出他类 `unavailable`。
 - **装载与复探**：12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35:29 Web-only 装载；DS 容器与启动时刻未动，Web `healthy`、`RestartCount=0`。15:36 复探：`/api/search?type=hk` 只剩本类 `hk:degraded`（`since=2026-12-08`），他类 `unavailable` 消失；`/api/search?type=stock` 只剩本类 `stock:failed`（`since=2026-11-30`）；`/api/search?type=all` 仍报 stock `failed`＋bond `failed`；冒烟 **8/8**。该复探不替代四包生产自然轮。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
 
+### 2026-12-08 工程卫生收尾（测试临时目录与本地 pnpm 边界）
+
+- **测试临时目录清理**：逐项按白名单核对后，删除仓库根 69 个、`data-service/` 1,988 个，共 **2,057 个**合成测试临时目录（2,657 个文件、3,864,873 B）；`web/pnpm-lock.yaml`、`web/pnpm-workspace.yaml` 保留。未使用 `git clean` 或通配删除，未触碰正式 `runtime/`、数据库、`backups/`。
+- **门禁隔离**：`scripts/gate.mjs` 为 DS 子进程注入 `TEMP`／`TMP`／`TMPDIR=.tmp/gate`，跑前重建、跑后清理，堵住 `tempfile` 回落到仓库根或 `data-service/` 的路径。约束登记为 [CONSTRAINTS C43](CONSTRAINTS.md)；单套件仍应显式传 `dir` 或复用同一环境变量。
+- **pnpm 边界**：正式 Node 依赖只认 `web/package-lock.json`（npm）；两份 pnpm 文件留在本机并被 `.gitignore` 挡住，不提交、不用于 Docker／正式构建。约束登记为 [CONSTRAINTS C42](CONSTRAINTS.md)。
+- **门禁回执**：`gate1-166-1208-1824.out` 六步全绿——tsc 0、Vitest **777/777**（77 文件）、DS **46 套 1771/1771**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；用时 97s。跑后仓库根与 `data-service/` 新增测试目录均为 **0**，`.tmp/gate` 已清理。
+- **归类收尾**：CR10-55 与 W4 从开放表移除，保留已闭索引及证据。方案与完整执行记录见 [12-08 工程卫生收尾](history/2026-12-08-未闭环盘点与工程卫生收尾方案.md)。
+
 ### 2026-12-06 研报终态与会话反馈四包（已装载）
 
 | 项 | 修复前 | 代码修复 | 测试证据 |
@@ -79,8 +88,8 @@
 | **CR10-6** | 腾讯备源日 K 窄窗已落修、真实上游行为正确、修复已装载；现场判据仍为 **`inconclusive`**，不得翻 ✅。 | 等上游下次真出现陈旧快照，检查窄窗是否仍含当日。出现即记录，不设截止、不排自动化、不重试。离线回归只证明“上游请求参数不得随调用窗口漂移”。 |
 | **CR10-8①** | **半闭**。原“crypto 该类从未有价”已被自然轮推翻；②③已结清。crypto 当轮 `failedBatches==0`，四个成因位按设计不写。 | 等一次真实 crypto 快照失败，读取 `failedHttp/failedNoAnswer/failedEmpty/failedWrite/failNote`。不可制造失败。仪器有效性已由 fund 真失败证明，不欠仪器验证。 |
 | **CR10-29（取消／竞态）** | **跨日子项已结清；自然取消／竞态未取得**。12-03 08:30 已取得 `digestChangedDate=true`、5 行；11-30／12-01／12-02／12-03 四次观察均 `anyCanceled=false`，属运气项。 | 转被动观察：不排期、不设截止、不制造延迟；撞上即记时间、读数与判据位，撞不上写“未出现”。B2 正式 Chrome 已覆盖普通链路与可控生命周期，不等于真实热点运行中。 |
-| **CR10-55 单类页误报** | **已装载并复探通过（12-08 15:35）**。`browseProducts()` 单类页只查本类 freshness 行，`staleNotes()` 却按全名单遍历，`!row` 把他类误判成 `unavailable`；12-07／12-08 自然复现。 | 修法：`staleNotes` 增 `scope`，单类页只报本类；定向 **57/57**、全量 Web **777/777**、tsc 0，负向验证可精确翻红。12-08 15:34 构建 `cr1055-1208-cand`，15:35 Web-only 装载；复探 `hk` 页只剩本类 `degraded`、`stock` 页只剩本类 `failed`、全量页仍报 stock／bond `failed`；冒烟 8/8。**生产判据已过**。 |
-| **W4 四态展示** | **已自然出现（12-07、12-08）**。W2／W3 已由 12-01 02:00 轮自然命中；W4 的失败当天四态已取得，并暴露单类页误报 CR10-55（代码已修、已装载复探通过）。 | 已按该行两条 API 判据复探通过；不得把离线测试、装载复探或冒烟写成四包生产自然轮。 |
+
+> CR10-55 与 W4 的生产判据已过，移入 §[已闭事项索引](#已闭事项索引)；逐项证据保留在该索引。
 
 > 其余 CR10 项均已闭或已装载；逐项结论与证据见 §[已闭事项索引](#已闭事项索引)。W1 正式代理已决策保持为空，不再作为欠账。
 

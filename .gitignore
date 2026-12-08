@@ -61,3 +61,8 @@ data-service/runtime/
 # 不是真配置）⇒ 忽略它同时挡住了"误 add 夹具"这一形。
 .tmp/
 backups-local/
+
+# 本机 pnpm 工具文件（2026-12-08）：正式依赖与锁文件以 npm＋web/package-lock.json 为准；
+# 这两份只在本机存在，不入库、不用于 Docker／正式构建。未来若迁移 pnpm，另立完整迁移任务（CONSTRAINTS C42）。
+web/pnpm-lock.yaml
+web/pnpm-workspace.yaml
