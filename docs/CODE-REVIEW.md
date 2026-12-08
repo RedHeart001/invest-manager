@@ -309,9 +309,9 @@
 
 > **2026-12-06 后续**：CR10-54 已修复、正式装载并完成真实浏览器复现（`8dc72d6`；ChatUI 12/12、全量 Web 772/772、门禁 `gate1-164-1206-2039.out` 全绿；正式 Web `cr1054-1206-cand`；A→B 与删除流式中当前会话两组通过）。状态以 [FIX-LEDGER.md](FIX-LEDGER.md)、[装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md) 与 [修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md) 为准。
 
-#### 追加一百一十二 · 12-08 15:2x（**W4 单类页误报由自然复现转确定性回归：CR10-55；代码已修、生产未装载**）
+#### 追加一百一十二 · 12-08 15:2x（**W4 单类页误报转确定性回归：CR10-55；已修复、装载并复探通过**）
 
-> **范围**：12-07／12-08 自然同步与正式 API 只读复读；本轮改 `web/lib/freshness.ts`、`web/lib/browse.ts` 并补测试；未构建镜像、未装载、未触发同步／热点／行情刷新。
+> **范围**：12-07／12-08 自然同步与正式 API 只读复读；本轮改 `web/lib/freshness.ts`、`web/lib/browse.ts` 并补测试；15:34 构建 `cr1055-1208-cand`、15:35 Web-only 装载、15:36 复探；未触发同步／热点／行情刷新。
 
 | 编号 | 发现与实测证据 | 定性 |
 |---|---|---|
@@ -321,4 +321,4 @@
 
 **证据与判别力**：新建 `web/lib/browse.test.ts` 3 例（hk 页不串 stock 失败、全量页仍报 failed、本类 0 行仍报 unavailable）；`sync-state.test.ts` 增 2 例 scope 断言。定向 **57/57**、全量 Web **777/777**（77 文件）、`tsc --noEmit` 0；完整离线门禁 `gate1-165-1208-1529.out` 六步全绿。负向验证：临时移除 `browse.ts` 第 4 个实参，`browse.test.ts` 精确红出 `stock unavailable, reason="boom", since=""`；恢复后转绿。
 
-**边界**：只完成代码与离线测试；正式 Web 仍为 `cr1054-1206-cand`，15:2x API 仍复现。未装载前不得写“W4 已生产修复”。装载后复探两条：单类页不再出现他类 `unavailable`；全量页仍保留 stock `failed`。完整记录见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
+**边界与装载复探**：该修复只证展示层。12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35:29 Web-only 装载；DS 容器与启动时刻未动，Web `healthy`、`RestartCount=0`。15:36 复探：`/api/search?type=hk` 只剩本类 `hk:degraded`（`since=2026-12-08`），他类 `unavailable` 消失；`/api/search?type=stock` 只剩本类 `stock:failed`（`since=2026-11-30`）；`/api/search?type=all` 仍报 stock `failed`＋bond `failed`（`since=2026-12-06`）；冒烟 **8/8**。两条判据均过，但该复探不替代四包生产自然轮。完整记录见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
