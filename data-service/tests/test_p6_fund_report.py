@@ -54,9 +54,10 @@ INDUSTRY = pd.DataFrame(
 
 
 class FakeAk:
-    def __init__(self, ann, ind, fail_ann=False, fail_ind=False):
+    def __init__(self, ann, ind, fail_ann=False, fail_ind=False, empty_ind=False):
         self._ann, self._ind = ann, ind
         self._fail_ann, self._fail_ind = fail_ann, fail_ind
+        self._empty_ind = empty_ind
         self.calls: list[str] = []
 
     def fund_announcement_report_em(self, symbol: str):
@@ -69,6 +70,11 @@ class FakeAk:
         self.calls.append(f"ind:{symbol}:{date}")
         if self._fail_ind:
             raise RuntimeError("em blocked")
+        if self._empty_ind:
+            # 真实 akshare 在 QuarterInfos=[] 时的必然形状：1 列 DataFrame 套 17 个列名。
+            raise ValueError(
+                "Length mismatch: Expected axis has 1 elements, new values have 17 elements"
+            )
         return self._ind
 
 
@@ -158,6 +164,24 @@ check(
     "CR10-56：行业明确答空仍写缓存（二次零请求）",
     len(sys.modules["akshare"].calls) == before5,
     f"calls={sys.modules['akshare'].calls[before5:]}",
+)
+
+# CR10-56：真实 akshare 的 `QuarterInfos=[]` 会先抛 pandas Length mismatch；
+# 这仍是"上游明确答空"，必须落灰色未披露，而不是 amber「获取失败」。
+install(FakeAk(ANNOUNCEMENTS, INDUSTRY, empty_ind=True))
+prov6 = fresh_provider()
+data6 = prov6.get_fund_report("110022")
+check(
+    "CR10-56：akshare 空表 Length mismatch ⇒ 无 industryNote（真未披露）",
+    len(data6["reports"]) > 0 and data6["industry"] is None and "industryNote" not in data6,
+    str(list(data6.keys())),
+)
+before6 = len(sys.modules["akshare"].calls)
+prov6.get_fund_report("110022")
+check(
+    "CR10-56：Length mismatch 空表仍写缓存（二次零请求）",
+    len(sys.modules["akshare"].calls) == before6,
+    f"calls={sys.modules['akshare'].calls[before6:]}",
 )
 
 install(FakeAk(ANNOUNCEMENTS, INDUSTRY, fail_ann=True, fail_ind=True))

@@ -1033,6 +1033,14 @@ class AkshareProvider(BaseProvider):
                     "ak.fund_portfolio_industry_allocation_em",
                 )
             except Exception as e:  # noqa: BLE001
+                # CR10-56：akshare 在 `QuarterInfos` 为空时先建 1 列再套 17 个列名，
+                # 必然抛 pandas `Length mismatch`。018392 的 2026／2025 两年都是
+                # HTTP 200 + `QuarterInfos: []`，这是上游明确答空（行业未披露），
+                # 不是取数失败；只有这一种形状映射为空，其他异常仍走 last_err。
+                # `_em_ak_request` 会把原异常包成 ProviderError，故按消息判而不是按类型。
+                msg = str(e)
+                if "Length mismatch" in msg and "Expected axis has" in msg:
+                    continue
                 last_err = e
                 continue
             if df2 is None or len(df2) == 0:
