@@ -83,4 +83,19 @@ describe("buildIndustryView", () => {
     const v = buildIndustryView(resp({ industry: null, degraded: false, note: "timeout" }), null);
     expect(v.state).toBe("unavailable");
   });
+
+  it("🔁 CR10-56：报告清单成功、行业腿失败 ⇒ industryNote 判 unavailable，不许冒充「未披露」", () => {
+    const v = buildIndustryView(
+      resp({
+        industry: null,
+        degraded: false,
+        note: null,
+        industryNote: "eastmoney cooling down (rate-limited)",
+      }),
+      null,
+    );
+    expect(v.state).toBe("unavailable");
+    if (v.state !== "unavailable") return;
+    expect(v.text).toBe("eastmoney cooling down (rate-limited)");
+  });
 });

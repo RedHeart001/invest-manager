@@ -1389,6 +1389,115 @@ def test_fund_holdings_missing_column_and_beijing_dates() -> None:
     check("CR9-16🔁：改用 beijing_now().year", "beijing_now().year" in src)
 
 
+def test_fund_holdings_empty_state_and_cache() -> None:
+    """CR10-56（2026-12-09）：两年都明确答空是结构性空态，不是 `(None)` 取数失败。
+
+    事实：`fund_portfolio_hold_em` 只抓股票持仓；ETF 联接基金主要持有目标 ETF，
+    `018392` 2026／2025 两年都正常返回空表。此前这里走完整循环后抛
+    `fund holdings failed: ... (None)`，页面把"没有股票持仓"标成 amber「不可用」。
+    修法：只有两年都明确答空且零异常才回结构化空态，并加 30 分钟空结论缓存；
+    任意一年失败仍抛 ProviderError（带真实原因），且失败不缓存。
+    """
+    import pandas as pd
+
+    import app.providers.akshare_provider as akp
+
+    empty = pd.DataFrame()
+    orig = akp._ak_request
+    calls = {"n": 0}
+
+    # ① 两年都明确答空 → 结构化空态，不抛错；空结论命中缓存，TTL 过期后重取
+    provider = akp.AkshareProvider()
+
+    def _empty(*a, **k):
+        calls["n"] += 1
+        return empty
+
+    akp._ak_request = _empty
+    try:
+        out = provider.get_fund_holdings("018392")
+        check(
+            "CR10-56🔁：两年答空 ⇒ 结构化空态（holdings=[]、quarter=null）",
+            out.get("holdings") == [] and out.get("quarter") is None,
+            str(out)[:160],
+        )
+        check("CR10-56🔁：空态带 source 可追溯", "fund-holdings" in str(out.get("source")), str(out.get("source")))
+        n0 = calls["n"]
+        out2 = provider.get_fund_holdings("018392")
+        check(
+            "CR10-56🔁：空结论缓存生效（二次零上游）",
+            calls["n"] == n0 and out2 == out,
+            f"calls={calls['n'] - n0}",
+        )
+        provider.FUND_HOLDINGS_EMPTY_TTL = 0
+        provider.get_fund_holdings("018392")
+        check("CR10-56🔁：TTL 过期后重新取数", calls["n"] > n0, f"calls={calls['n'] - n0}")
+    finally:
+        akp._ak_request = orig
+
+    # ② 一年异常一年空 → 仍显式降级；原因可见、不再出现 (None)；失败不缓存
+    provider2 = akp.AkshareProvider()
+    seq = {"i": 0}
+
+    def _one_fails(*a, **k):
+        seq["i"] += 1
+        if seq["i"] == 1:
+            raise RuntimeError("upstream boom")
+        return empty
+
+    akp._ak_request = _one_fails
+    try:
+        kind, msg = "none", ""
+        try:
+            provider2.get_fund_holdings("018392")
+        except ProviderError as e:
+            kind, msg = "ProviderError", str(e)
+        except Exception as e:  # noqa: BLE001
+            kind, msg = type(e).__name__, str(e)
+        check(
+            "CR10-56🔁：一年失败一年空 ⇒ 仍显式降级且带真实原因",
+            kind == "ProviderError" and "upstream boom" in msg,
+            f"{kind}: {msg[:120]}",
+        )
+        check("CR10-56🔁：降级消息不再出现 (None)", "(None)" not in msg, msg[:160])
+    finally:
+        akp._ak_request = orig
+
+    provider3 = akp.AkshareProvider()
+    n_fail = {"n": 0}
+
+    def _always_fails(*a, **k):
+        n_fail["n"] += 1
+        raise RuntimeError("upstream boom")
+
+    akp._ak_request = _always_fails
+    try:
+        for _ in range(2):
+            try:
+                provider3.get_fund_holdings("018392")
+            except ProviderError:
+                pass
+        check("CR10-56🔁：失败结论不缓存（二次仍重试两年）", n_fail["n"] == 4, f"calls={n_fail['n']}")
+    finally:
+        akp._ak_request = orig
+
+    # ③ 正向对照：列齐全仍走原成功分支（证明空态不是恒空）
+    provider4 = akp.AkshareProvider()
+    good = pd.DataFrame(
+        [{"季度": "2026年1季度", "股票代码": "600519", "股票名称": "贵州茅台", "占净值比例": 5.1}]
+    )
+    akp._ak_request = lambda *a, **k: good
+    try:
+        out4 = provider4.get_fund_holdings("012414")
+        check(
+            "CR10-56🔁：有持仓时仍走原成功分支",
+            len(out4.get("holdings") or []) == 1 and out4.get("quarter") == "2026年1季度",
+            str(out4)[:160],
+        )
+    finally:
+        akp._ak_request = orig
+
+
 # ---------- #42 丙（CR9-70）：读侧的「最近 N 日汇总」 ----------
 
 
@@ -1664,6 +1773,7 @@ if __name__ == "__main__":
         test_fund_nav_failure_negative_cache()
         test_fund_nav_empty_table_and_missing_columns()
         test_fund_holdings_missing_column_and_beijing_dates()
+        test_fund_holdings_empty_state_and_cache()
         test_abandoned_watchdog_count()
         test_abandoned_count_race_narrow_window()
         fails = [x for x in results if not x[1]]

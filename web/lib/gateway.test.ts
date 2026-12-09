@@ -197,6 +197,58 @@ describe("命名空间分派", () => {
   });
 });
 
+describe("CR10-56 基金工具把「空态」与「取数失败」说成两句话", () => {
+  function stubDs(payload: Record<string, unknown>) {
+    globalThis.fetch = ((input: unknown) => {
+      const url = String(input);
+      if (url.includes("/fund/")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(payload),
+        } as unknown as Response);
+      }
+      return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as unknown as Response);
+    }) as unknown as typeof fetch;
+  }
+
+  it("持仓：空数组且未降级 ⇒ ok=true，说「未披露股票持仓」而不是「不可用」", async () => {
+    stubDs({ code: "018392", degraded: false, note: null, quarter: null, holdings: [] });
+    const r = await executeAgentTool("get_fund_holdings", { code: "018392" });
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain("未披露股票持仓");
+    expect(r.summary).not.toContain("不可用");
+  });
+
+  it("行业：报告成功但行业腿失败 ⇒ summary 带 industryNote，不再说「未披露」", async () => {
+    stubDs({
+      code: "018392",
+      degraded: false,
+      note: null,
+      reports: [{ title: "2026年第3季度报告", date: "2026-10-27", id: "A1" }],
+      industry: null,
+      industryNote: "eastmoney cooling down (rate-limited)",
+    });
+    const r = await executeAgentTool("get_fund_report", { code: "018392" });
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain("行业配置获取失败（eastmoney cooling down (rate-limited)）");
+    expect(r.summary).not.toContain("行业配置未披露");
+  });
+
+  it("行业：明确答空（无 industryNote）⇒ 仍说「未披露」", async () => {
+    stubDs({
+      code: "018392",
+      degraded: false,
+      note: null,
+      reports: [{ title: "2026年第3季度报告", date: "2026-10-27", id: "A1" }],
+      industry: null,
+    });
+    const r = await executeAgentTool("get_fund_report", { code: "018392" });
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain("行业配置未披露");
+  });
+});
+
 describe("技能注入（keyword 档：显式固定，保持确定性断言）", () => {
   beforeEach(() => {
     process.env.SKILL_ROUTER = "keyword";

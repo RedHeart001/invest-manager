@@ -11,6 +11,7 @@ import { QUOTE_TIMEOUT_MS, dsGet, type Quote } from "@/lib/data-service";
 import { priceWithCurrency } from "@/lib/currency";
 import { fetchEvents, narrowByDates, pickEventDates } from "@/lib/events";
 import { buildIndustryView, type FundReportResp } from "@/lib/fund-industry";
+import { buildHoldingsView, type FundHoldingsResp } from "@/lib/fund-holdings";
 import { getKlineRange, isoAddDays, normalizeRange, todayIso, type KlineResult } from "@/lib/kline";
 import { quoteClockText } from "@/lib/market-clock";
 import { computePePercentile } from "@/lib/metrics";
@@ -33,15 +34,6 @@ function fmtPrice(v: number | null | undefined, decimals: number): string {
   if (v == null || !Number.isFinite(v)) return "--";
   return v.toFixed(decimals);
 }
-
-type HoldingsResp = {
-  code: string;
-  degraded: boolean;
-  note: string | null;
-  quarter: string | null;
-  holdings: { code: string; name: string; weight: number | null }[];
-  source?: string;
-};
 
 type YieldResp = {
   degraded: boolean;
@@ -84,7 +76,7 @@ export default async function ProductPage({
     dsGet<Quote>("/quote", { type, code }, QUOTE_TIMEOUT_MS),
     rangeOk ? getKlineRange(type, code, range.start, range.end) : Promise.reject(new Error("非法区间")),
     fetchEvents(type, code),
-    otcFund ? dsGet<HoldingsResp>("/fund/holdings", { code }, 30_000) : Promise.resolve(null),
+    otcFund ? dsGet<FundHoldingsResp>("/fund/holdings", { code }, 30_000) : Promise.resolve(null),
     type === "bond"
       ? dsGet<YieldResp>("/bond/yieldcurve", { days: "90" }, 30_000)
       : Promise.resolve(null),
@@ -151,7 +143,7 @@ export default async function ProductPage({
       : rawEvents;
 
   // ⑤ 明细区按类型槽位
-  let holdings: HoldingsResp | null = null;
+  let holdings: FundHoldingsResp | null = null;
   let holdingsError: string | null = null;
   if (otcFund) {
     if (holdingsRes.status === "fulfilled") {
@@ -160,6 +152,9 @@ export default async function ProductPage({
       holdingsError = holdingsRes.reason instanceof Error ? holdingsRes.reason.message : "持仓获取失败";
     }
   }
+  // CR10-56：持仓也走三态纯函数——「两年明确答空」与「这一轮取不到」在响应里都是
+  // `holdings: []`，只有 degraded/note 能分开；混说一句就会把结构性空态标成 amber「不可用」。
+  const holdingsView = buildHoldingsView(holdings, holdingsError);
   let yieldData: YieldResp | null = null;
   if (type === "bond") {
     if (yieldRes.status === "fulfilled" && yieldRes.value) {
@@ -221,7 +216,7 @@ export default async function ProductPage({
   if (quote?.marketCapRank != null) stats.push({ label: "市值排名", value: `#${quote.marketCapRank}` });
 
   // 明细区图表 option（SSR 构建，客户端渲染）
-  const pieOption: EChartsOption | null = holdings?.holdings?.length
+  const pieOption: EChartsOption | null = holdingsView.state === "ok"
     ? {
         tooltip: { trigger: "item", formatter: "{b}: {d}%" },
         legend: {
@@ -235,7 +230,7 @@ export default async function ProductPage({
             type: "pie" as const,
             radius: ["32%", "62%"],
             center: ["36%", "50%"],
-            data: holdings.holdings.map((h) => ({ name: h.name, value: h.weight ?? 0 })),
+            data: holdingsView.holdings.map((h) => ({ name: h.name, value: h.weight ?? 0 })),
             label: { show: false },
           },
         ],
@@ -439,12 +434,16 @@ export default async function ProductPage({
           <div className="rounded-xl border border-zinc-200 bg-white p-4">
             <h3 className="text-xs font-medium text-zinc-500">
               资产配置 · 重仓持股
-              {holdings?.quarter ? `（${holdings.quarter}）` : ""}
-              {holdings?.source ? ` · 来源：${holdings.source}` : ""}
+              {holdingsView.state === "ok" && holdingsView.quarter
+                ? `（${holdingsView.quarter}）`
+                : ""}
+              {holdingsView.state === "ok" && holdingsView.source
+                ? ` · 来源：${holdingsView.source}`
+                : ""}
             </h3>
-            {pieOption ? (
+            {holdingsView.state === "ok" ? (
               <div className="mt-2 grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <EChart option={pieOption} height={260} />
+                <EChart option={pieOption!} height={260} />
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="text-zinc-400">
@@ -454,7 +453,7 @@ export default async function ProductPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {holdings!.holdings.map((h) => (
+                    {holdingsView.holdings.map((h) => (
                       <tr key={h.code} className="border-t border-zinc-100 tabular-nums">
                         <td className="py-1.5 pr-3 text-zinc-700">{h.name}</td>
                         <td className="py-1.5 pr-3 text-zinc-500">{h.code}</td>
@@ -466,10 +465,10 @@ export default async function ProductPage({
                   </tbody>
                 </table>
               </div>
+            ) : holdingsView.state === "empty" ? (
+              <p className="mt-2 text-xs text-zinc-500">{holdingsView.text}</p>
             ) : (
-              <p className="mt-2 text-xs text-amber-600">
-                持仓数据不可用（{holdings?.note ?? holdingsError ?? "该基金可能未披露股票持仓"}）
-              </p>
+              <p className="mt-2 text-xs text-amber-600">持仓数据不可用（{holdingsView.text}）</p>
             )}
           </div>
         )}

@@ -520,6 +520,11 @@ class AkshareProvider(BaseProvider):
         self._fund_report_cache: Lru[str, tuple[float, dict]] = Lru(
             env_capacity("AK_FUND_REPORT_CACHE_MAX", 256)
         )
+        # CR10-56：只缓存"两年都明确答空"的结论（ETF 联接／货币等不持有股票的基金），
+        # 不缓存取数失败——失败必须每次如实重试，不能把一次故障钉成 30 分钟空态。
+        self._fund_holdings_empty_cache: Lru[str, tuple[float, dict]] = Lru(
+            env_capacity("AK_FUND_HOLDINGS_CACHE_MAX", 256)
+        )
         self._yield_curve = None
         self._yield_curve_ts = 0.0
         # #75（10-16）：转债→正股整张映射，单键缓存（一张表，不按代码分键 ⇒ 容量不是问题）
@@ -906,24 +911,33 @@ class AkshareProvider(BaseProvider):
 
     # ---------- 基金重仓持股（P2 明细区：场外基金槽位） ----------
 
+    # CR10-56：两年都明确答空时的短 TTL（只缓存空结论，不缓存失败）
+    FUND_HOLDINGS_EMPTY_TTL = 1800
+
     def get_fund_holdings(self, code: str) -> dict:
         import akshare as ak
 
+        cached = self._fund_holdings_empty_cache.get(code)
+        if cached and time.time() - cached[0] < self.FUND_HOLDINGS_EMPTY_TTL:
+            return cached[1]
+
         # CR9-16（§B 北京时间口径）：年份按北京时间取——本地时区在 12-31/01-01 窗口会枚举错年份
         bj_year = beijing_now().year
-        last_err = None
+        errs: list[str] = []
+        empty_years = 0
         for year in (str(bj_year), str(bj_year - 1)):
             try:
                 df = _ak_request(lambda: ak.fund_portfolio_hold_em(symbol=code, date=year), 40.0, "ak.fund_portfolio_hold_em")
             except Exception as e:  # noqa: BLE001
-                last_err = e
+                errs.append(f"{year}: {e}")
                 continue
             if df is None or len(df) == 0:
+                empty_years += 1
                 continue
             # CR9-17（C2 显式降级）：列名由上游决定。此前 `df["季度"]` 落在 try 之外，
             # 上游改列名会以裸 KeyError 冒到 HTTP 层变成 500，而不是"该源不可用"的降级。
             if "季度" not in df.columns:
-                last_err = f"缺列「季度」（上游表结构变更），实际列={list(df.columns)[:8]}"
+                errs.append(f"{year}: 缺列「季度」（上游表结构变更），实际列={list(df.columns)[:8]}")
                 continue
             quarters = list(dict.fromkeys(df["季度"].astype(str)))
             latest = quarters[-1]
@@ -944,7 +958,19 @@ class AkshareProvider(BaseProvider):
                     "holdings": holdings,
                     "source": f"{self.source}-fund-holdings",
                 }
-        raise ProviderError(f"fund holdings failed: {code} ({last_err})")
+            errs.append(f"{year}: 有披露但未解析出股票持仓")
+        # CR10-56：只有"两年都明确答空、零异常"才允许断言这只基金没有股票持仓。
+        # 任意一年失败时仍诚实降级——此前这里会拼出 `(None)`，把取数失败说成空态。
+        if empty_years == 2 and not errs:
+            result = {
+                "code": code,
+                "quarter": None,
+                "holdings": [],
+                "source": f"{self.source}-fund-holdings",
+            }
+            self._fund_holdings_empty_cache[code] = (time.time(), result)
+            return result
+        raise ProviderError(f"fund holdings failed: {code} ({'; '.join(errs) or 'no data'})")
 
     # ---------- 基金定期报告（P6 技能 fund-report-analysis 数据源） ----------
 
@@ -1031,13 +1057,24 @@ class AkshareProvider(BaseProvider):
                 f"fund report failed: {code} ({last_err or 'no data'})"
             )
 
+        # CR10-56：报告清单成功、行业配置这一腿失败时，不能把"这一轮取不到"说成"未披露"。
+        # 整条响应不算失败（清单是真的），原因只挂在 `industryNote` 上交给消费侧判三态。
+        industry_note = None
+        if industry is None and last_err is not None:
+            industry_note = str(last_err)
+            logger.warning("fund report industry unavailable: %s (%s)", code, last_err)
+
         result = {
             "code": code,
             "reports": reports,
             "industry": industry,
             "source": f"{self.source}-fund-report",
         }
-        self._fund_report_cache[code] = (time.time(), result)
+        if industry_note is not None:
+            result["industryNote"] = industry_note
+        # 部分失败不写 6 小时缓存：否则一次冷却会被放大成 6 小时的"未披露"。
+        if industry_note is None:
+            self._fund_report_cache[code] = (time.time(), result)
         return result
 
     # ---------- 国债收益率曲线（P2 明细区：债券槽位） ----------

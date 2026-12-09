@@ -14,6 +14,8 @@ export type FundReportResp = {
   note: string | null;
   reports?: { title: string; date: string; id: string }[];
   industry?: { asOf: string; items: { name: string; weight: number }[] } | null;
+  /** CR10-56：报告清单成功、行业配置这一腿失败时的原因（与整条响应的 degraded/note 分开） */
+  industryNote?: string | null;
   source?: string;
 };
 
@@ -47,7 +49,10 @@ export function buildIndustryView(
       source: resp.source ?? null,
     };
   }
-  // industry 空：这一轮坏了（degraded/note）与上游说没披露，必须是两句话
+  // industry 空：这一轮坏了（degraded/note/industryNote）与上游说没披露，必须是两句话。
+  // CR10-56：报告清单成功而行业腿失败时，ds 只把原因放进 `industryNote`（整条响应仍 non-degraded）；
+  // 没有它的旧响应才回落到整条响应的 degraded/note。
+  if (resp.industryNote) return { state: "unavailable", text: resp.industryNote };
   if (resp.degraded || resp.note) return { state: "unavailable", text: resp.note ?? "数据源缺失" };
   return { state: "undisclosed", text: "行业配置未披露" };
 }

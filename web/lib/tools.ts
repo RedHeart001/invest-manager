@@ -365,8 +365,12 @@ async function toolGetFundHoldings(args: { code: string }) {
     quarter: string | null;
     holdings: { code: string; name: string; weight: number | null }[];
   }>("/fund/holdings", { code: args.code }, 30_000);
-  if (data.degraded || data.holdings.length === 0) {
-    return { ok: false, summary: `重仓数据不可用（${data.note ?? "未披露"}）` };
+  if (data.degraded) {
+    return { ok: false, summary: `重仓数据不可用（${data.note ?? "数据源缺失"}）` };
+  }
+  if (data.holdings.length === 0) {
+    // CR10-56：DS 只在两年都明确答空时才回空数组，这是"没有股票持仓"而不是取数失败。
+    return { ok: true, summary: "该基金未披露股票持仓（ETF 联接基金通常只持有目标 ETF）" };
   }
   return {
     ok: true,
@@ -385,15 +389,20 @@ async function toolGetFundReport(args: { code: string }): Promise<ToolResult> {
     note: string | null;
     reports: { title: string; date: string; id: string }[];
     industry: { asOf: string; items: { name: string; weight: number }[] } | null;
+    industryNote?: string | null;
   }>("/fund/report", { code: args.code }, 30_000);
   if (data.degraded || (data.reports.length === 0 && !data.industry)) {
     return { ok: false, summary: `定期报告数据不可用（${data.note ?? "未披露"}）` };
   }
+  // CR10-56：报告清单成功而行业腿失败时，`industryNote` 带原因；不能再说成"未披露"。
+  const industrySummary = data.industry
+    ? `行业配置截至 ${data.industry.asOf}`
+    : data.industryNote
+      ? `行业配置获取失败（${data.industryNote}）`
+      : "行业配置未披露";
   return {
     ok: true,
-    summary: `报告 ${data.reports.length} 条${
-      data.industry ? `；行业配置截至 ${data.industry.asOf}` : "；行业配置未披露"
-    }`,
+    summary: `报告 ${data.reports.length} 条；${industrySummary}`,
     data: {
       报告清单: data.reports.map((r) => ({ 标题: r.title, 日期: r.date })),
       行业配置: data.industry

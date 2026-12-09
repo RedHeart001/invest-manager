@@ -130,6 +130,35 @@ install(FakeAk(ANNOUNCEMENTS, INDUSTRY, fail_ind=True))
 prov3 = fresh_provider()
 data3 = prov3.get_fund_report("110022")
 check("行业配置失败不阻塞报告清单", len(data3["reports"]) > 0 and data3["industry"] is None)
+check(
+    "CR10-56：行业配置失败时带 industryNote（不再说成未披露）",
+    data3.get("industryNote") == "em blocked",
+    str(data3.get("industryNote")),
+)
+before3 = len(sys.modules["akshare"].calls)
+prov3.get_fund_report("110022")
+check(
+    "CR10-56：部分失败不写 6 小时缓存（二次仍重试行业腿）",
+    len(sys.modules["akshare"].calls) > before3,
+    f"calls={sys.modules['akshare'].calls[before3:]}",
+)
+
+# CR10-56：行业两年都明确答空（上游事实）与"这一轮取不到"必须是两态
+install(FakeAk(ANNOUNCEMENTS, pd.DataFrame()))
+prov5 = fresh_provider()
+data5 = prov5.get_fund_report("110022")
+check(
+    "CR10-56：行业两年答空 ⇒ 无 industryNote（真未披露）",
+    len(data5["reports"]) > 0 and data5["industry"] is None and "industryNote" not in data5,
+    str(list(data5.keys())),
+)
+before5 = len(sys.modules["akshare"].calls)
+prov5.get_fund_report("110022")
+check(
+    "CR10-56：行业明确答空仍写缓存（二次零请求）",
+    len(sys.modules["akshare"].calls) == before5,
+    f"calls={sys.modules['akshare'].calls[before5:]}",
+)
 
 install(FakeAk(ANNOUNCEMENTS, INDUSTRY, fail_ann=True, fail_ind=True))
 prov4 = fresh_provider()

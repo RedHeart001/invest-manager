@@ -130,7 +130,9 @@ export const DS_CONTRACT: readonly EndpointContract[] = [
     readBy: ["web/lib/tools.ts", "web/app/product/[type]/[code]/page.tsx"],
     note: "E-3 刀 A 依据：`reports` 只有定期报告清单（`PERIODIC_KEYWORDS` 四串），兑现不了「分红节点」。"
       + "CR9-98（#65 刀 B）起详情页也读它——读的是 `industry` 那一块（`lib/fund-industry.ts` 判三态），"
-      + "`reports` 仍只在 MCP 工具侧用",
+      + "`reports` 仍只在 MCP 工具侧用。"
+      + "CR10-56 起报告清单成功而行业腿失败时另带可选键 `industryNote`（不进 requiredTop：旧快照没有它，"
+      + "加必需要求就得先重采）。",
   },
   {
     path: "/bond/yieldcurve",
@@ -243,6 +245,20 @@ export const KNOWN_STALE_SNAPSHOTS: Record<string, string> = {
   // 键面一处没变（`非200=[]`、消失键 `{}`）。这一格从此为空＝两条牙齿都在跑：清单外的过期当场红，
   // 清单里的不再过期也红。`/bond/yieldcurve` 10-19 的 `rows` 曾是 null（`curve` 是 `[date, values]` 那种
   // 数组套数组，`key_surface()` 只认数组里的 dict）；12-01 重采拿到成功态行面，`UNVERIFIED_ROWS` 随之清空。
+  // 12-09 CR10-56 改了 `data-service/app/providers/akshare_provider.py` 的两个基金方法
+  // （持仓空态 + 报告行业 partial 语义）。按 L3 构造面口径，12-01 的十枚快照全部判过期；
+  // 键面只在 `/fund/report` 多一枚可选 `industryNote`，其余九枚未变。东财冷却期不买现场探针，
+  // 按闸2 纪律登记；下次人工窗口 `window_contract.py --live --write` 重采后这十枚整块删。
+  "/quote": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/quotes": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/quote/realtime": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/kline": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/products": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/news": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/fund/holdings": "CR10-56 改了持仓空态返回的 degraded/note 语义；键面未变，待下次人工契约窗口重采",
+  "/fund/report": "CR10-56 新增可选键 industryNote；待下次人工契约窗口重采",
+  "/bond/yieldcurve": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
+  "/hotspots/status": "CR10-56 改了 akshare_provider.py；键面未变，待下次人工契约窗口重采",
 };
 
 /** L3 的"新增"那一半：不在已知清单里的过期才该红 */
