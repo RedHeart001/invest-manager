@@ -353,6 +353,8 @@ def run_research(type_: str, code: str, name: str, on_progress=None) -> dict:
             # 缺席角色名（#80 乙）：与 `note` 里那句"分析师缺席"同源，供验收与统计读取。
             # 空表＝这一轮三角色都说了话；`note` 为 null 而这里是空表才是自洽的正常态。
             "missingAnalysts": missing_roles,
+            # R22 / A1：缺口进机器可读位，聊天工具按字段限量返回；`note` 仍是人读摘要。
+            "gaps": gaps,
             "degraded": degraded,
             "note": "；".join(note_bits)[:400] or None,
             "phasesSource": "P2 同源阶段算法",

@@ -29,6 +29,11 @@ const startResearch = vi.fn().mockResolvedValue({ status: "queued" });
 const chatStream = vi.fn();
 const chatStreamCalls: unknown[] = [];
 
+const hoisted = vi.hoisted(() => ({
+  researchTarget: null as null | { code: string; type: string },
+  systemPromptArgs: [] as unknown[],
+}));
+
 vi.mock("@/lib/llm", () => ({
   LlmNotConfiguredError: class LlmNotConfiguredError extends Error {
     constructor(message = "LLM not configured") { super(message); }
@@ -39,7 +44,10 @@ vi.mock("@/lib/llm", () => ({
   },
 }));
 vi.mock("@/lib/gateway", () => ({
-  buildSystemPrompt: () => ({ prompt: "SYS", activeSkills: [] }),
+  buildSystemPrompt: (...args: unknown[]) => {
+    hoisted.systemPromptArgs.push(args);
+    return { prompt: "SYS", activeSkills: [] };
+  },
   executeAgentTool: vi.fn(),
   getAgentTools: async () => [],
 }));
@@ -54,12 +62,17 @@ vi.mock("@/lib/chat", () => ({
 }));
 vi.mock("@/lib/chat-history", () => ({ repairToolPairing: (m: unknown[]) => m }));
 vi.mock("@/lib/research", () => ({ startResearch: (...a: unknown[]) => startResearch(...a) }));
-vi.mock("@/lib/research-target", () => ({ extractResearchTarget: () => null }));
+vi.mock("@/lib/research-target", () => ({
+  extractResearchTarget: () => hoisted.researchTarget,
+}));
 vi.mock("@/lib/context-budget", () => ({ trimContext: (m: unknown[]) => m }));
-vi.mock("@/lib/prisma", () => ({ prisma: { chatSession: { findUnique: vi.fn() } } }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { chatSession: { findUnique: vi.fn(), update: vi.fn() } },
+}));
 
 import { LlmNotConfiguredError } from "@/lib/llm";
 import { executeAgentTool } from "@/lib/gateway";
+import { prisma } from "@/lib/prisma";
 import { POST } from "./route";
 
 let jsonCalls = 0;
@@ -77,13 +90,19 @@ function req(body: unknown, headers: Record<string, string> = {}) {
 beforeEach(() => {
   jsonCalls = 0;
   chatStreamCalls.length = 0;
+  hoisted.researchTarget = null;
+  hoisted.systemPromptArgs.length = 0;
   appendMessage.mockClear();
   createSession.mockClear();
   startResearch.mockClear();
+  startResearch.mockResolvedValue({ status: "queued" });
   chatStream.mockReset();
   chatStream.mockImplementation(() => (async function* nothing() {})());
   vi.mocked(executeAgentTool).mockReset();
   vi.mocked(executeAgentTool).mockResolvedValue({ ok: true, summary: "ok" });
+  vi.mocked(prisma.chatSession.findUnique).mockReset();
+  vi.mocked(prisma.chatSession.update).mockReset();
+  vi.mocked(prisma.chatSession.update).mockResolvedValue({} as never);
 });
 
 describe("CR10-12：/api/chat 的来源守卫", () => {
@@ -192,5 +211,89 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
       { type: "stock", code: "600519" },
       { sessionId: "s-1" },
     );
+  });
+});
+
+describe("R22：证据链、单触发与档案上下文", () => {
+  it("关键词命中深度研究时只启动一次，且模型工具集不再暴露 deep_research", async () => {
+    hoisted.researchTarget = { code: "600519", type: "stock" };
+    startResearch.mockResolvedValue({ status: "running" });
+    chatStream.mockImplementationOnce(() =>
+      (async function* finalRound() {
+        yield { type: "delta", content: "研究已启动，先看已有数据。" };
+      })(),
+    );
+
+    const res = await POST(req({ message: "深度分析 600519" }));
+    const text = await res.text();
+
+    expect(startResearch).toHaveBeenCalledTimes(1);
+    expect(startResearch).toHaveBeenCalledWith("stock", "600519", undefined, "s-1");
+    expect(text).toContain("event: task");
+    expect(text).toContain('"status":"running"');
+    expect((text.match(/深度研究已启动/g) ?? []).length).toBe(1);
+    expect(text).not.toContain("event: intent");
+
+    const first = chatStreamCalls[0] as { tools: { function: { name: string } }[] };
+    expect(first.tools.map((t) => t.function.name)).not.toContain("deep_research");
+  });
+
+  it("system prompt 注入新手档案与会话决策上下文", async () => {
+    const res = await POST(req({ message: "600519 该不该买" }));
+    await res.text();
+
+    const args = hoisted.systemPromptArgs[0] as [string, string];
+    expect(args[0]).toBe("600519 该不该买");
+    expect(args[1]).toContain("投资新手");
+    expect(args[1]).toContain("组合权重未提供");
+    const update = vi.mocked(prisma.chatSession.update).mock.calls[0]?.[0] as
+      | { data?: { decisionContext?: string } }
+      | undefined;
+    const saved = JSON.parse(update?.data?.decisionContext ?? "{}") as { task?: string };
+    expect(saved.task).toBe("buy_candidate");
+  });
+
+  it("普通行情查询不写决策上下文", async () => {
+    const res = await POST(req({ message: "600519 现价多少" }));
+    await res.text();
+    expect(prisma.chatSession.update).not.toHaveBeenCalled();
+  });
+
+  it("工具结果进入模型与历史时仍是合法 JSON，且保留 asOf", async () => {
+    vi.mocked(executeAgentTool).mockResolvedValueOnce({
+      ok: true,
+      summary: "贵州茅台 1500 元",
+      data: { name: "贵州茅台", price: 1500, source: "tencent", asOf: "2026-12-11T14:30:00+08:00" },
+    });
+    chatStream
+      .mockImplementationOnce(() =>
+        (async function* toolRound() {
+          yield {
+            type: "tool_calls",
+            toolCalls: [
+              {
+                id: "quote-1",
+                type: "function",
+                function: { name: "get_quote", arguments: '{"type":"stock","code":"600519"}' },
+              },
+            ],
+          };
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* finalRound() {
+          yield { type: "delta", content: "现价 1500 元。" };
+        })(),
+      );
+
+    const res = await POST(req({ message: "查一下 600519" }));
+    await res.text();
+
+    const toolCall = appendMessage.mock.calls.find((c) => c[1] === "tool");
+    expect(toolCall).toBeTruthy();
+    const content = String(toolCall?.[2] ?? "");
+    const parsed = JSON.parse(content) as { data?: { asOf?: string; source?: string } };
+    expect(parsed.data?.asOf).toBe("2026-12-11T14:30:00+08:00");
+    expect(parsed.data?.source).toBe("tencent");
   });
 });

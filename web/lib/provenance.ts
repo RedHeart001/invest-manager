@@ -9,7 +9,7 @@
 // 成了详情页的第五个入口——不在这里登记，那一页带出去的 `?from=watchlist` 会被
 // `parseFrom` 的白名单挡成"没有来路"，于是从自选进详情后既不高亮、返回也回不去自选，
 // 正是 10-01 立这一层要消灭的那形。**白名单必须与"实际会带 from 的入口"同集**。
-export const FROM_KEYS = ["search", "home", "chat", "watchlist"] as const;
+export const FROM_KEYS = ["search", "home", "chat", "watchlist", "news"] as const;
 export type FromKey = (typeof FROM_KEYS)[number];
 
 export const FROM_LABEL: Record<FromKey, string> = {
@@ -17,6 +17,7 @@ export const FROM_LABEL: Record<FromKey, string> = {
   home: "首页",
   chat: "智能助手",
   watchlist: "自选",
+  news: "资讯",
 };
 
 /**
@@ -62,6 +63,7 @@ export function hrefForFrom(from: FromKey, q: string | null): string {
     home: "/",
     chat: "/chat",
     watchlist: "/watchlist",
+    news: "/news",
   };
   return fixed[from];
 }

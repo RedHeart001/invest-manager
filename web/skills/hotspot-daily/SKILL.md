@@ -10,7 +10,7 @@ triggers:
   - 早报
   - 晚报
   - 今天有什么热点
-tools:
+recommended_tools:
   - get_hotspots
   - search_products
   - get_quote

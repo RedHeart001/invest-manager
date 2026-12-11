@@ -17,7 +17,7 @@ import {
 describe("parseFrom（白名单）", () => {
   it("① 三个合法来路各自通过，标签齐全", () => {
     expect(["search", "home", "chat"].map(parseFrom)).toEqual(["search", "home", "chat"]);
-    expect(Object.keys(FROM_LABEL).sort()).toEqual(["chat", "home", "search", "watchlist"]);
+    expect(Object.keys(FROM_LABEL).sort()).toEqual(["chat", "home", "news", "search", "watchlist"]);
   });
 
   it("①b 自选来路（2026-11-01 R18 新增第五个入口）在册", () => {

@@ -12,7 +12,7 @@ triggers:
   - 重仓股
   - 基金分析
   - 这只基金怎么样
-tools:
+recommended_tools:
   - get_fund_report
   - get_fund_holdings
   - get_kline

@@ -133,15 +133,17 @@ describe("热加载", () => {
 });
 
 describe("skillRouterMode（OPT-1 路线 C）", () => {
-  it("默认 llm；keyword/hybrid 显式生效（大小写不敏感）；非法值回退默认", () => {
+  it("默认 hybrid；llm/keyword 显式生效（大小写不敏感）；非法值回退默认", () => {
     delete process.env.SKILL_ROUTER;
+    expect(skillRouterMode()).toBe("hybrid");
+    process.env.SKILL_ROUTER = "llm";
     expect(skillRouterMode()).toBe("llm");
     process.env.SKILL_ROUTER = "keyword";
     expect(skillRouterMode()).toBe("keyword");
     process.env.SKILL_ROUTER = "HYBRID";
     expect(skillRouterMode()).toBe("hybrid");
     process.env.SKILL_ROUTER = "bogus";
-    expect(skillRouterMode()).toBe("llm");
+    expect(skillRouterMode()).toBe("hybrid");
   });
 
   it("llm 档元信息引导调用 load_skill；keyword 档保持原文案", () => {

@@ -133,7 +133,9 @@ function readSkill(file: string, dirName: string): Skill | null {
     name,
     description: String(meta.description ?? "").trim(),
     triggers: toList(meta.triggers),
-    tools: toList(meta.tools),
+    // R22 / A9：`tools` 更名为 `recommended_tools`，它只是说明常用工具，不是运行时权限。
+    // 继续兼容旧 frontmatter 的 `tools` 写法，避免存量技能失效。
+    tools: toList(meta.recommended_tools ?? meta.tools),
     dir: path.dirname(file),
     bodyChars: body.length,
     updatedAt: stat.mtimeMs,
@@ -180,12 +182,12 @@ export function selectSkills(message: string, all = loadSkills()): Skill[] {
 
 // ---------- 技能路由（OPT-1 路线 C，2026-09-22 拍板，见 docs/FIX-LEDGER.md） ----------
 
-/** 技能路由模式：keyword=触发词注入（原行为）/ llm=主 LLM 经 load_skill 自主加载（默认）/ hybrid=关键词照注 + 工具补长尾 */
+/** 技能路由模式：keyword=触发词注入（原行为）/ llm=主 LLM 经 load_skill 自主加载 / hybrid=关键词照注 + 工具补长尾（默认，R22/A9） */
 export type SkillRouterMode = "keyword" | "llm" | "hybrid";
 
 export function skillRouterMode(): SkillRouterMode {
   const v = process.env.SKILL_ROUTER?.trim().toLowerCase();
-  return v === "keyword" || v === "hybrid" || v === "llm" ? v : "llm";
+  return v === "keyword" || v === "hybrid" || v === "llm" ? v : "hybrid";
 }
 
 export type SkillLoader = {
@@ -274,9 +276,9 @@ export function skillsMetaPrompt(all = loadSkills(), mode: SkillRouterMode = "ke
     return `\n可用技能（当用户请求与某技能明显相关时，先调用 load_skill 工具加载其详细指引，再基于指引回答；最多加载 ${maxActiveSkills()} 个；与技能无关时不要调用，也无需向用户解释机制）：\n${lines}`;
   }
   if (mode === "hybrid") {
-    return `\n可用技能（与当前消息关键词匹配的技能正文已直接注入；若还需其他技能的指引，可调用 load_skill 工具加载）：\n${lines}`;
+    return `\n可用技能（与当前消息关键词匹配的技能正文已直接注入；若还需其他技能的指引，可调用 load_skill 工具加载；技能里的 recommended_tools 只是推荐清单，不构成工具权限限制）：\n${lines}`;
   }
-  return `\n可用技能（命中触发词时会自动加载其详细指引，无需向用户解释机制）：\n${lines}`;
+  return `\n可用技能（命中触发词时会自动加载其详细指引，无需向用户解释机制；recommended_tools 只是推荐清单，不构成权限限制）：\n${lines}`;
 }
 
 /**

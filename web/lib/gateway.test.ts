@@ -311,7 +311,7 @@ describe("状态面板", () => {
       "hotspot-daily",
       "tech-indicators",
     ]);
-    expect(status.namespaces.skill.router).toBe("llm"); // 默认档（此时 SKILL_ROUTER 已被上文 afterEach 清除）
+    expect(status.namespaces.skill.router).toBe("hybrid"); // 默认档（R22/A9：关键词注入 + 工具补长尾）
     expect(status.namespaces.mcp.servers[0].state).toBe("connected");
     expect(JSON.stringify(status)).not.toContain("硬性约束");
   });

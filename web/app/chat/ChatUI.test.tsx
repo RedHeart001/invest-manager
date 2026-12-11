@@ -110,8 +110,17 @@ class EventSourceMock {
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   closed = false;
+  listeners = new Map<string, ((ev: MessageEvent) => void)[]>();
   constructor(public url: string) { EventSourceMock.instances.push(this); }
-  addEventListener() {}
+  addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(cb);
+    this.listeners.set(type, list);
+  }
+  emit(type: string, data: unknown) {
+    const ev = { data: JSON.stringify(data) } as MessageEvent;
+    for (const cb of this.listeners.get(type) ?? []) cb(ev);
+  }
   close() { this.closed = true; }
 }
 
@@ -417,5 +426,133 @@ describe("ChatUI 加载与失败反馈（WP4）", () => {
       stream!.push('event: delta\ndata: {"content":"迟到的流式片段"}\n\n');
     });
     expect(screen.queryByText("迟到的流式片段")).toBeNull();
+  });
+});
+
+describe("R22 / A5：任务状态、完成卡片与记忆提示", () => {
+  function stubChatFetch() {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/chat/sessions") return response({ sessions });
+      if (url === "/api/chat/sessions/s1") {
+        return response({ messages: [{ role: "assistant", content: "旧历史" }] });
+      }
+      return response({ messages: [] });
+    }));
+  }
+
+  async function openSessionOne() {
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("旧历史")).toBeTruthy();
+    return EventSourceMock.instances[0];
+  }
+
+  it("研报完成卡片带主要多方、空方依据与关键风险／缺口", async () => {
+    stubChatFetch();
+    const es = await openSessionOne();
+
+    await act(async () => {
+      es.emit("research", {
+        type: "stock",
+        code: "600519",
+        rating: "中性",
+        summary: "估值合理，等待需求验证",
+        bull: "高端酒需求韧性仍在",
+        bear: "渠道库存上升",
+        risk: "季报低于预期",
+        asOf: "2026-12-10",
+        sessionIds: ["s1"],
+      });
+    });
+
+    expect(screen.getByText(/主要多方依据：高端酒需求韧性仍在/)).toBeTruthy();
+    expect(screen.getByText(/主要空方依据：渠道库存上升/)).toBeTruthy();
+    expect(screen.getByText(/关键风险／缺口：季报低于预期/)).toBeTruthy();
+    expect(screen.getByText(/截至 2026-12-10/)).toBeTruthy();
+    expect(screen.getAllByText(/深度研究报告已完成/)).toHaveLength(1);
+  });
+
+  it("只认领当前会话的完成推送", async () => {
+    stubChatFetch();
+    const es = await openSessionOne();
+
+    await act(async () => {
+      es.emit("research", {
+        type: "stock",
+        code: "600519",
+        rating: "中性",
+        summary: "别的会话",
+        sessionIds: ["s2"],
+      });
+    });
+    expect(screen.queryByText(/别的会话/)).toBeNull();
+    expect(screen.queryByText(/深度研究报告已完成/)).toBeNull();
+  });
+
+  it("同一研究启动状态只显示一次，完成后替换而不是叠加", async () => {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+      if (url === "/api/chat/sessions/s1") {
+        return Promise.resolve(response({ messages: [{ role: "assistant", content: "旧历史" }] }));
+      }
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("旧历史")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "深度分析 600519" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => {
+      stream!.push(
+        'event: task\ndata: {"kind":"research","status":"running","code":"600519","text":"深度研究已启动（600519，约 2~5 分钟），完成后在此会话推送"}\n\n',
+      );
+    });
+    expect(screen.getAllByText(/深度研究已启动/)).toHaveLength(1);
+
+    await act(async () => {
+      stream!.push(
+        'event: task\ndata: {"kind":"research","status":"done","code":"600519","text":"深度研究：600519 今日研报已完成"}\n\n',
+      );
+    });
+    expect(screen.queryByText(/深度研究已启动/)).toBeNull();
+    expect(screen.getAllByText(/今日研报已完成/)).toHaveLength(1);
+  });
+
+  it("档案写入显示一次记忆提示", async () => {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+      if (url === "/api/chat/sessions/s1") {
+        return Promise.resolve(response({ messages: [{ role: "assistant", content: "旧历史" }] }));
+      }
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("旧历史")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "以后回答简洁一点" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+
+    await act(async () => {
+      stream!.push(
+        'event: remember\ndata: {"text":"已记住：简洁回答","applied":["responseVerbosity"]}\n\n',
+      );
+    });
+    expect(screen.getByText(/已记住：简洁回答/)).toBeTruthy();
+    expect(screen.getAllByText(/已记住：简洁回答/)).toHaveLength(1);
   });
 });

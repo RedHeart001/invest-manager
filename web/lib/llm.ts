@@ -63,6 +63,16 @@ export function llmReady(): boolean {
 }
 
 /**
+ * 主聊天温度（R22 / A9）。默认保持 0.3；真实 A/B 通过 `CHAT_TEMPERATURE` 覆盖，
+ * 不在离线 CI 里调用真实 LLM。分析师／结构化提取仍走低温固定值。
+ */
+export function chatTemperature(): number {
+  const raw = Number(process.env.CHAT_TEMPERATURE);
+  if (!Number.isFinite(raw)) return 0.3;
+  return Math.min(1.2, Math.max(0, raw));
+}
+
+/**
  * 非流式 JSON 调用（G4 兜底召回用）。
  * 未配置/请求失败/解析失败一律返回 null（调用方降级），不抛异常。
  */
@@ -126,7 +136,7 @@ export async function* chatStream(opts: {
   const body: Record<string, unknown> = {
     model: cfg.model,
     messages: opts.messages,
-    temperature: opts.temperature ?? 0.3,
+    temperature: opts.temperature ?? chatTemperature(),
     stream: true,
   };
   if (opts.tools && opts.tools.length > 0) {

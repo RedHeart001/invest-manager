@@ -15,7 +15,7 @@ triggers:
   - 为什么最近
   - 回撤
   - 走势分析
-tools:
+recommended_tools:
   - get_phase_analysis
   - get_kline
   - get_quote

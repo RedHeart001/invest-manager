@@ -10,6 +10,16 @@ import { extractResearchTarget } from "@/lib/research-target";
 import { checkRequestOrigin } from "@/lib/request-origin";
 import { trimContext } from "@/lib/context-budget";
 import { prisma } from "@/lib/prisma";
+import { PROFILE_TOOL } from "@/lib/tools";
+import { serializeToolResult } from "@/lib/serialize-tool-result";
+import { applyExplicitMemory, getInvestorProfile, profileToContext } from "@/lib/investor-profile";
+import {
+  decisionContextToPrompt,
+  extractDecisionContext,
+  mergeDecisionContext,
+  parseDecisionContext,
+  saveDecisionContext,
+} from "@/lib/decision-context";
 
 // 统一 Agent 会话端点（PLAN M4）：SSE 流式输出 + function calling + 会话持久化
 // 事件：meta / status（工具状态，R5 透明化）/ delta（正文增量）/ error / done
@@ -43,15 +53,37 @@ export async function POST(req: NextRequest) {
 
   // 会话：有 id 校验存在，无 id 新建（标题取首句）
   let sessionId = body.sessionId ?? "";
+  let existingDecisionContext: ReturnType<typeof parseDecisionContext> = null;
   if (sessionId) {
     const exists = await prisma.chatSession.findUnique({ where: { id: sessionId } });
     if (!exists) sessionId = "";
+    else existingDecisionContext = parseDecisionContext(exists.decisionContext ?? null);
   }
   if (!sessionId) {
     const s = await createSession(message);
     sessionId = s.id;
   }
   await appendMessage(sessionId, "user", message);
+
+  // R22 / A6：显式记忆指令由规则识别，直接写入 applied，不增加记忆提取 LLM 调用。
+  // 失败只降级为"本轮没记住"，不能阻塞聊天。
+  const remembered = await applyExplicitMemory(message, sessionId).catch((e) => {
+    console.error(`[chat] 显式档案写入失败：${e instanceof Error ? e.message : e}`);
+    return { applied: [], reply: null };
+  });
+  const profile = await getInvestorProfile();
+
+  // R22 / A7：决策上下文只从用户明确提供的信息抽取；普通行情查询不触发。
+  const researchTarget = INTENT_RE.test(message) ? extractResearchTarget(message) : null;
+  const extracted = extractDecisionContext(message, existingDecisionContext, researchTarget ?? {});
+  const decisionContext = mergeDecisionContext(existingDecisionContext, extracted);
+  if (decisionContext) {
+    if (profile.version) decisionContext.profileVersion = profile.version;
+    await saveDecisionContext(sessionId, decisionContext);
+  }
+  const contextPrompt = [profileToContext(profile), decisionContextToPrompt(decisionContext)]
+    .filter(Boolean)
+    .join("\n\n");
 
   const encoder = new TextEncoder();
   const sid = sessionId;
@@ -71,46 +103,61 @@ export async function POST(req: NextRequest) {
         }
       };
       try {
-        // P6：技能路由（SKILL_ROUTER 分档，OPT-1 路线 C）
-        // - llm（默认）：正文不注入；每请求一个 load_skill 加载器（计数随请求生灭，并发隔离）
-        // - keyword：原行为（触发词命中注入）；hybrid：照注 + 工具开放给长尾
+        if (remembered.reply) send("remember", { text: remembered.reply, applied: remembered.applied });
+        // P6：技能路由（SKILL_ROUTER 分档，R22/A9 默认 hybrid）
+        // - keyword：原行为（触发词命中注入）
+        // - llm：正文不注入；每请求一个 load_skill 加载器
+        // - hybrid（默认）：高置信触发词直接注入正文，长尾仍由模型 load_skill
         const mode = skillRouterMode();
         const loader = createSkillLoader();
-        const sys = buildSystemPrompt(message);
-        // 工具集：内置（名字不变）+ 已连接的 MCP server 工具（不可用时自动降级为空）+ load_skill（keyword 档不注册）
+        const sys = buildSystemPrompt(message, contextPrompt);
+        // 工具集：内置（名字不变）+ 受限档案工具 + 已连接的 MCP + load_skill（keyword 档不注册）
         const tools = [
           ...(await getAgentTools()),
+          PROFILE_TOOL,
           ...(mode !== "keyword" && loader.def ? [loader.def] : []),
         ];
-        send("meta", { sessionId: sid, skills: sys.activeSkills, toolCount: tools.length });
+        // A3：关键词路径已经处理了本轮深度研究时，不再向模型开放 deep_research，
+        // 保证一次请求只有一个触发 owner。名称请求仍可先 search_products 再启动研究。
+        const researchHandled = Boolean(researchTarget);
+        const visibleTools = researchHandled
+          ? tools.filter((t) => t.function.name !== "deep_research")
+          : tools;
+        send("meta", { sessionId: sid, skills: sys.activeSkills, toolCount: visibleTools.length });
 
         // 意图升档（PLAN M4/M5：关键词规则命中 → 真实触发 L2 深度研究）
-        if (INTENT_RE.test(message)) {
-          // 提取标的（见 lib/research-target.ts：6 位 A股优先，美股排除常规缩写）
-          const target = extractResearchTarget(message);
-          if (target) {
-            const { code, type } = target;
-            try {
-              const result = await startResearch(type, code, undefined, sid);
-              if (result.status === "done") {
-                send("intent", {
-                  text: `识别到深度分析意图：${code} 今日研报已完成（评级：${result.report.rating}），已可用 get_research_report 获取。`,
-                });
-              } else if (result.status === "running") {
-                send("intent", {
-                  text: `已启动深度研究（${code}，约 2~5 分钟）。完成后会在此会话推送研报结果；详情页「深度分析」区也可实时查看。`,
-                });
-              } else {
-                send("intent", { text: `深度研究未启动：${result.reason ?? "未知原因"}` });
-              }
-            } catch (e) {
-              send("intent", {
-                text: `深度研究启动失败：${e instanceof Error ? e.message : "unknown"}`,
+        if (researchTarget) {
+          const { code, type } = researchTarget;
+          try {
+            const result = await startResearch(type, code, undefined, sid);
+            if (result.status === "done") {
+              send("task", {
+                kind: "research",
+                status: "done",
+                code,
+                text: `深度研究：${code} 今日研报已完成（评级：${result.report.rating}）`,
+              });
+            } else if (result.status === "running") {
+              send("task", {
+                kind: "research",
+                status: "running",
+                code,
+                text: `深度研究已启动（${code}，约 2~5 分钟），完成后在此会话推送`,
+              });
+            } else {
+              send("task", {
+                kind: "research",
+                status: "failed",
+                code,
+                text: `深度研究未启动：${result.reason ?? "未知原因"}`,
               });
             }
-          } else {
-            send("intent", {
-              text: "识别到深度分析意图：请提供具体标的代码（A股 6 位数字，如 600519；美股如 AAPL），我将自动启动深度研究。",
+          } catch (e) {
+            send("task", {
+              kind: "research",
+              status: "failed",
+              code,
+              text: `深度研究启动失败：${e instanceof Error ? e.message : "unknown"}`,
             });
           }
         }
@@ -166,8 +213,14 @@ export async function POST(req: NextRequest) {
           }
         };
 
-        for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-          if (process.env.LLM_DEBUG === "1") console.log(`[chat] round ${round} start`);
+        let dataRounds = 0;
+        let skillOnlyRounds = 0;
+        // A3：load_skill 不占数据工具轮次；但连续两轮只加载技能会空转，
+        // 第二轮后强制进入无 tools 总结，保证复杂技能仍能取完数据。
+        const MAX_SKILL_ONLY_ROUNDS = 1;
+        while (dataRounds < MAX_TOOL_ROUNDS) {
+          if (process.env.LLM_DEBUG === "1")
+            console.log(`[chat] round data=${dataRounds} skillOnly=${skillOnlyRounds}`);
           let roundText = "";
           const toolCallsThisRound: LlmToolCall[] = [];
 
@@ -177,7 +230,7 @@ export async function POST(req: NextRequest) {
           // → 模型看不到工具输出，多轮 function calling 静默失效。
           for await (const chunk of chatStream({
             messages: trimContext(messages),
-            tools,
+            tools: visibleTools,
             signal: req.signal,
           })) {
             if (chunk.type === "delta") {
@@ -195,11 +248,11 @@ export async function POST(req: NextRequest) {
             await safeAppend("assistant", roundText);
             finishedByNatural = true;
             if (process.env.LLM_DEBUG === "1")
-              console.log(`[chat] round ${round} finished (no tool calls), textLen=${roundText.length}`);
+              console.log(`[chat] round data=${dataRounds} finished (no tool calls), textLen=${roundText.length}`);
             break;
           }
           if (process.env.LLM_DEBUG === "1")
-            console.log(`[chat] round ${round} requested ${toolCallsThisRound.length} tool(s)`);
+            console.log(`[chat] round data=${dataRounds} requested ${toolCallsThisRound.length} tool(s)`);
 
           // 模型请求工具：记录 assistant 消息 → 逐个执行 → 追加 tool 消息 → 继续下一轮
           lastToolCalls = toolCallsThisRound;
@@ -209,6 +262,10 @@ export async function POST(req: NextRequest) {
             tool_calls: toolCallsThisRound,
           });
           await safeAppend("assistant", roundText, { toolCalls: toolCallsThisRound });
+
+          const dataCalls = toolCallsThisRound.filter((tc) => tc.function.name !== "load_skill");
+          if (dataCalls.length === 0) skillOnlyRounds += 1;
+          else dataRounds += 1;
 
           for (const tc of toolCallsThisRound) {
             let args: Record<string, unknown> = {};
@@ -228,7 +285,8 @@ export async function POST(req: NextRequest) {
               ok: result.ok,
               summary: result.summary,
             });
-            const toolContent = JSON.stringify(result).slice(0, 4000); // token 经济
+            // A2：结构化序列化替代裸 slice；超长仍是合法 JSON，风险／缺口／来源优先保留。
+            const toolContent = serializeToolResult(tc.function.name, result);
             messages.push({
               role: "tool",
               content: toolContent,
@@ -239,6 +297,12 @@ export async function POST(req: NextRequest) {
               toolCallId: tc.id,
               name: tc.function.name,
             });
+          }
+
+          if (dataCalls.length === 0 && skillOnlyRounds > MAX_SKILL_ONLY_ROUNDS) {
+            if (process.env.LLM_DEBUG === "1")
+              console.log("[chat] skill-only rounds exhausted, forcing summary");
+            break;
           }
         }
 

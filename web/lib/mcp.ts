@@ -555,10 +555,20 @@ export async function callMcpTool(
           .map((c) => (c.type === "text" ? c.text ?? "" : ""))
           .join("\n")
           .trim();
+        // R22 / A2：MCP 不再只留 600 字符。`text` 保留有界正文，`truncated` 明确
+        // 是否被截断；最终发给 LLM 的那一份还会再经过 serializeToolResult 的字段级限量。
+        const cap = 8_000;
+        const truncated = text.length > cap;
         return {
           ok: !res?.isError,
-          summary: text.slice(0, 600) || "（MCP 工具无文本输出）",
-          data: { server: cfg.name, tool: t.name, isError: Boolean(res?.isError) },
+          summary: text.slice(0, 300) || "（MCP 工具无文本输出）",
+          data: {
+            server: cfg.name,
+            tool: t.name,
+            isError: Boolean(res?.isError),
+            text: truncated ? `${text.slice(0, cap)}\n…（MCP 正文超长已截断）` : text,
+            truncated,
+          },
         };
       } catch (e) {
         return {

@@ -31,7 +31,11 @@ export type FullReport = {
   meta?: {
     llmCalls?: number;
     engine?: string;
+    asOf?: string;
     sources?: string[];
+    dimensions?: string[];
+    missingAnalysts?: string[];
+    gaps?: string[];
     degraded?: boolean;
     note?: string | null;
   };
@@ -265,7 +269,22 @@ export async function ingestResearch(payload: IngestPayload): Promise<ReportRow>
   if (data.status === "done") {
     // 代码审查修复：定向推送（含会话归属）
     const sessionIds = takeWatchers(payload.type, payload.code);
-    const text = `📄 深度研究报告已完成：**${payload.code}** 评级「${data.rating ?? "中性"}」\n\n${data.summary ?? ""}\n\n[查看完整研报 →](/product/${payload.type}/${payload.code}?from=chat#research)`;
+    // R22 / A5：完成卡片补一条主要多方依据、一条主要空方依据、一项关键风险／缺口；
+    // 完整论证仍在详情页，聊天只带回答所需的有界证据。
+    const full = report ?? null;
+    const bull = (full?.debate?.bull ?? []).find((x) => String(x).trim())?.slice(0, 240) ?? null;
+    const bear = (full?.debate?.bear ?? []).find((x) => String(x).trim())?.slice(0, 240) ?? null;
+    const gap = (full?.meta?.gaps ?? []).find((x) => String(x).trim())?.slice(0, 240) ?? null;
+    const risk =
+      (full?.risk ?? []).find((x) => String(x).trim())?.slice(0, 240) ??
+      (full?.meta?.note ? String(full.meta.note).slice(0, 240) : null) ??
+      gap;
+    const extra = [bull ? `- 主要多方依据：${bull}` : "", bear ? `- 主要空方依据：${bear}` : "", risk ? `- 关键风险／缺口：${risk}` : ""]
+      .filter(Boolean)
+      .join("\n");
+    const text = `📄 深度研究报告已完成：**${payload.code}** 评级「${data.rating ?? "中性"}」\n\n${data.summary ?? ""}${
+      extra ? `\n\n${extra}` : ""
+    }\n\n[查看完整研报 →](/product/${payload.type}/${payload.code}?from=chat#research)`;
     // ① 提示落库到发起会话：切走再回来也能看到（PLAN"任务完成后在同一会话推送"）
     for (const sid of sessionIds) {
       try {
@@ -280,6 +299,10 @@ export async function ingestResearch(payload: IngestPayload): Promise<ReportRow>
       code: payload.code,
       rating: data.rating,
       summary: data.summary,
+      bull,
+      bear,
+      risk,
+      asOf: full?.meta?.asOf ?? dateIso,
       sessionIds,
     });
   } else {

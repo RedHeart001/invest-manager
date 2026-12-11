@@ -158,6 +158,10 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           error?: string;
           rating?: string;
           summary?: string;
+          bull?: string | null;
+          bear?: string | null;
+          risk?: string | null;
+          asOf?: string;
           sessionIds?: string[];
         };
         // 只认领自己会话的推送（代码审查修复：跨会话串消息）
@@ -176,11 +180,20 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           ]);
           return;
         }
+        const extra = [
+          data.bull ? `- 主要多方依据：${data.bull}` : "",
+          data.bear ? `- 主要空方依据：${data.bear}` : "",
+          data.risk ? `- 关键风险／缺口：${data.risk}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
         setItems((prev) => [
           ...prev,
           mkMsg(
             "assistant",
-            `📄 深度研究报告已完成：**${data.code}** 评级「${data.rating ?? "中性"}」\n\n${data.summary ?? ""}\n\n[查看完整研报 →](/product/${data.type}/${data.code}?from=chat#research)`,
+            `📄 深度研究报告已完成：**${data.code}** 评级「${data.rating ?? "中性"}」${
+              data.asOf ? `（截至 ${data.asOf}）` : ""
+            }\n\n${data.summary ?? ""}${extra ? `\n\n${extra}` : ""}\n\n[查看完整研报 →](/product/${data.type}/${data.code}?from=chat#research)`,
           ),
         ]);
       } catch {
@@ -374,11 +387,34 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
               }
               return [...prev, mkMsg("tool", "", { chips: [resultText] })];
             });
+          } else if (event === "task") {
+            // A5：深度研究启动改为任务状态行，不占 assistant 正文气泡；
+            // 同一 code+status 只显示一次，避免「系统已启动＋工具已启动＋模型解释」三连。
+            const text = String(data.text ?? "");
+            const code = String(data.code ?? "");
+            const status = String(data.status ?? "");
+            if (!text) return;
+            setItems((prev) => {
+              const chip = `${code}:${status}`;
+              for (let i = prev.length - 1; i >= 0; i--) {
+                const it = prev[i];
+                if (it.role !== "tool" || !it.chips) continue;
+                if (it.chips.some((c) => c.includes("深度研究"))) {
+                  const chips = [...it.chips];
+                  chips[chips.length - 1] = `📌 ${text}`;
+                  return [...prev.slice(0, i), { ...it, chips }, ...prev.slice(i + 1)];
+                }
+                if (it.chips.includes(chip)) return prev;
+              }
+              return [...prev, mkMsg("tool", "", { chips: [`📌 ${text}`] })];
+            });
+          } else if (event === "remember") {
+            // A6：档案写入的轻提示，不新增固定免责声明。
+            const text = String(data.text ?? "");
+            if (text) setItems((prev) => [...prev, mkMsg("assistant", `🧠 ${text}`)]);
           } else if (event === "intent") {
-            setItems((prev) => [
-              ...prev,
-              mkMsg("assistant", `ℹ️ ${String(data.text ?? "")}`),
-            ]);
+            // 兼容旧服务端事件；新路由改用 task。
+            setItems((prev) => [...prev, mkMsg("tool", "", { chips: [`ℹ️ ${String(data.text ?? "")}`] })]);
           } else if (event === "warn") {
             // B3：服务端持久化失败等告警必须对用户可感知（此前该事件被丢弃）
             setItems((prev) => [

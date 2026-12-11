@@ -18,12 +18,70 @@ function msgSize(m: LlmMessage): number {
   return base + tools;
 }
 
-/** 单条消息超预算时的硬截断（保留前 60% 或至少 500 字符） */
+/** 单条消息超预算时的硬截断：优先保证 JSON 工具结果仍可解析，其次保留尾部结论。 */
 function truncateContent(content: string | null | undefined, budget: number): string {
   const text = content ?? "";
   const keep = Math.max(500, Math.floor(budget * 0.6));
   if (text.length <= keep) return text;
-  return `${text.slice(0, keep)}\n\n（本条内容过长，已截断）`;
+
+  // 工具结果多为 JSON。直接 slice 会切出半截 JSON，模型更难读。
+  // 这里保留合法 JSON：先压缩长字符串，再按优先级丢字段，最后才退回纯文本头尾。
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      const important = [
+        "ok",
+        "summary",
+        "rating",
+        "asOf",
+        "degraded",
+        "note",
+        "gaps",
+        "missingAnalysts",
+        "risk",
+        "risks",
+        "debate",
+        "analysts",
+        "sources",
+        "data",
+      ];
+      const compact: Record<string, unknown> = {};
+      for (const k of important) {
+        if (k in obj) compact[k] = obj[k];
+      }
+      for (const [k, v] of Object.entries(obj)) {
+        if (!(k in compact)) compact[k] = v;
+      }
+      let out = JSON.stringify(compact);
+      if (out.length <= keep) return out;
+      // 丢掉 data 之外的尾部字段，data 压缩到摘要级
+      const head: Record<string, unknown> = {
+        ok: obj.ok ?? null,
+        summary: typeof obj.summary === "string" ? obj.summary.slice(0, 500) : null,
+        asOf: obj.asOf ?? null,
+        degraded: obj.degraded ?? null,
+        gaps: Array.isArray(obj.gaps) ? obj.gaps.slice(0, 3) : undefined,
+        risks: Array.isArray(obj.risks) ? obj.risks.slice(0, 3) : undefined,
+        truncated: true,
+        note: "本条工具结果因上下文预算被压缩；风险／缺口／时点已优先保留",
+      };
+      out = JSON.stringify(head);
+      if (out.length <= keep) return out;
+      return JSON.stringify({
+        ok: head.ok,
+        summary: typeof head.summary === "string" ? head.summary.slice(0, Math.max(100, keep - 120)) : "",
+        truncated: true,
+      });
+    }
+  } catch {
+    // 非 JSON：走头尾保留
+  }
+
+  // 非 JSON 文本：保留前 60% + 后 20%，避免只留开头而丢掉句末结论。
+  const head = Math.floor(keep * 0.75);
+  const tail = Math.max(0, keep - head - 24);
+  return `${text.slice(0, head)}\n…（中间内容因长度限制省略）…\n${text.slice(-tail)}`;
 }
 
 /**

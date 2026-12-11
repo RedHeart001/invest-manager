@@ -13,6 +13,7 @@ import { CODE_SET, QUOTE_TYPES, checkSubject } from "./validate";
 import type { LlmToolDef } from "./llm";
 import { beijingToday, beijingShiftDays } from "./time";
 import { fetchEvents, narrowByDates, pickEventDates, type EventsResult } from "./events";
+import { isProfileField, updateInvestorProfile } from "./investor-profile";
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
 
@@ -245,6 +246,43 @@ export const L2_TOOLS: LlmToolDef[] = [
 // Agent 实际暴露给 LLM 的完整工具集（L1 即时 + L2 深度）
 export const AGENT_TOOLS: LlmToolDef[] = [...L1_TOOLS, ...L2_TOOLS];
 
+// R22 / A6：受限档案工具。刻意不放进 AGENT_TOOLS（P4 兼容红线：原有工具名逐项不变），
+// 由聊天路由显式追加。模型提出的修改一律落 pending，用户确认后才生效。
+export const PROFILE_TOOL: LlmToolDef = {
+  type: "function",
+  function: {
+    name: "update_investor_profile",
+    description:
+      "当用户明确要求记住稳定的表达偏好或投资约束时，提出一条待确认的档案修改；不会立即生效。只接受白名单字段，不要根据推测调用。",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["set", "clear"], description: "set=写入建议，clear=建议清除" },
+        field: {
+          type: "string",
+          enum: [
+            "experienceLevel",
+            "explanationStyle",
+            "responseVerbosity",
+            "explainJargon",
+            "investmentHorizon",
+            "riskTolerance",
+            "maxDrawdownPct",
+            "productRestrictions",
+          ],
+          description: "白名单字段",
+        },
+        value: {
+          description: "set 时的值；数字字段传数字，布尔字段传布尔值，其余传字符串",
+          oneOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }],
+        },
+        reason: { type: "string", description: "为什么建议记住（1 句话）" },
+      },
+      required: ["action", "field"],
+    },
+  },
+};
+
 const round2 = (v: number | null | undefined) =>
   v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100;
 
@@ -308,6 +346,9 @@ async function toolGetQuote(args: { type: string; code: string }): Promise<ToolR
       prevClose: numOrNull(q.prevClose),
       volume: numOrNull(q.volume),
       source: q.source ?? null,
+      // R22 / A2：行情时点必须来自上游。没有就返回 null，由模型明说"上游未提供"，
+      // 不能拿服务器当前时间冒充行情时间。
+      asOf: typeof q.asOf === "string" && q.asOf ? q.asOf : null,
     },
   };
 }
@@ -351,9 +392,14 @@ async function toolGetHotspots(): Promise<ToolResult> {
     summary: `${date} 共 ${rows.length} 条热点`,
     data: rows.map((r) => ({
       title: r.title,
+      summary: r.summary,
       boards: r.boardTags,
+      sources: r.newsSources,
+      sourceUrls: r.sourceUrls.slice(0, 3).map((s) => ({ url: s.url, title: s.title })),
+      related: r.related.slice(0, 5).map((p) => ({ type: p.type, code: p.code, name: p.name })),
       engine: r.engine,
       degraded: r.degraded,
+      note: r.note,
     })),
   };
 }
@@ -375,11 +421,15 @@ async function toolGetFundHoldings(args: { code: string }) {
   return {
     ok: true,
     summary: `${data.quarter} 前十大重仓`,
-    data: data.holdings.map((h) => ({
-      name: h.name,
-      code: h.code,
-      weight: h.weight == null ? null : Math.round(h.weight * 100) / 100,
-    })),
+    data: {
+      // R22 / A2：披露期来自结构化字段，不再让模型从摘要里反解析。
+      quarter: data.quarter,
+      holdings: data.holdings.map((h) => ({
+        name: h.name,
+        code: h.code,
+        weight: h.weight == null ? null : Math.round(h.weight * 100) / 100,
+      })),
+    },
   };
 }
 
@@ -503,19 +553,84 @@ async function toolGetResearchReport(args: { type?: string; code: string }): Pro
   if (row.status === "failed") {
     return { ok: false, summary: `最近一次研究失败：${row.error ?? "unknown"}` };
   }
-  const degradedNote =
-    row.fullReport?.meta?.degraded
-      ? `（降级产出：${row.fullReport.meta.note ?? "部分数据源不可用"}）`
-      : "";
+  const full = row.fullReport;
+  const meta = full?.meta;
+  const degraded = Boolean(meta?.degraded);
+  const note = meta?.note ?? null;
+  const asOf = meta?.asOf ?? row.date;
+  const degradedNote = degraded ? `（降级产出：${note ?? "部分数据源不可用"}）` : "";
+
+  // R22 / A1：不是把 fullReport 整份塞回去，而是字段级限量。
+  // 追问「多空分歧是什么」「风险在哪」时，模型需要的是论点和风险本身。
+  const clip = (s: unknown, n: number): string => {
+    const t = String(s ?? "").trim();
+    return t.length > n ? `${t.slice(0, n)}…` : t;
+  };
+  const analysts = (full?.analysts ?? []).slice(0, 5).map((a) => ({
+    role: clip(a.role, 40),
+    view: clip(a.view, 400),
+    points: (a.points ?? []).slice(0, 3).map((p) => clip(p, 240)),
+  }));
+  const debate = {
+    bull: (full?.debate?.bull ?? []).slice(0, 3).map((p) => clip(p, 300)),
+    bear: (full?.debate?.bear ?? []).slice(0, 3).map((p) => clip(p, 300)),
+    note: full?.debate?.note ? clip(full.debate.note, 300) : null,
+  };
+  const risks = (full?.risk ?? []).slice(0, 4).map((r) => clip(r, 300));
+
   return {
     ok: true,
-    summary: `评级：${row.rating}。${row.summary ?? ""}${degradedNote}`,
-    data: { rating: row.rating, 结论: row.summary, 降级说明: degradedNote || undefined },
+    summary: `评级：${row.rating ?? "中性"}（截至 ${asOf}）。${row.summary ?? ""}${
+      degraded ? `（降级产出：${note ?? "部分维度缺失"}）` : ""
+    }`,
+    data: {
+      rating: row.rating,
+      summary: row.summary,
+      asOf,
+      reportDate: row.date,
+      degraded,
+      note,
+      missingAnalysts: (meta?.missingAnalysts ?? []).slice(0, 5),
+      gaps: (meta?.gaps ?? []).slice(0, 6),
+      sources: (meta?.sources ?? []).slice(0, 8),
+      analysts,
+      debate,
+      risks,
+      degradedNote: degradedNote || undefined,
+    },
   };
 }
 
 function normalizeRangeEnd(): string {
   return beijingToday(); // B4：统一走公共 util
+}
+
+async function toolUpdateInvestorProfile(
+  args: Record<string, unknown>,
+  context?: ToolContext,
+): Promise<ToolResult> {
+  const field = String(args.field ?? "");
+  if (!isProfileField(field)) {
+    return { ok: false, summary: `不允许的档案字段：${field || "(空)"}` };
+  }
+  const action = String(args.action ?? "set");
+  const value = action === "clear" ? null : args.value;
+  const r = await updateInvestorProfile([{ field, value }], {
+    source: "model",
+    sessionId: context?.sessionId,
+    reason: String(args.reason ?? "模型提出的档案修改，等待用户确认").slice(0, 300),
+  });
+  if (r.errors.length) {
+    return { ok: false, summary: `档案建议未记录：${r.errors.join("；")}` };
+  }
+  if (r.pending.length === 0) {
+    return { ok: true, summary: "这条偏好与现有档案相同，无需修改", data: { pending: [] } };
+  }
+  return {
+    ok: true,
+    summary: `已记录一条待确认的档案建议（${r.pending.join("、")}）。告诉用户可在聊天里确认或到设置页处理；本轮不生效。`,
+    data: { pending: r.pending },
+  };
 }
 
 export async function executeTool(
@@ -545,6 +660,8 @@ export async function executeTool(
         return await toolDeepResearch(g.args as { type?: string; code: string }, context);
       case "get_research_report":
         return await toolGetResearchReport(g.args as { type?: string; code: string });
+      case "update_investor_profile":
+        return await toolUpdateInvestorProfile(args, context);
       default:
         return { ok: false, summary: `未知工具：${name}` };
     }
