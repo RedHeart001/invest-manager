@@ -93,7 +93,7 @@
 - **R21 补传失败**：`backups/state.json` 最后成功本地备份 `2026-12-10T14:16:18+08:00`，`kept=7`，`dev-20261210-141607.db` 81,063,936 B；计划任务 `InvestManager-B2Upload` 12-11 08:44:47 运行，`LastTaskResult=2`；`backups/upload.log` 显示 12-10、12-11 两次均因 `python.exe` 未找到（Windows Store alias）`EXIT 2`。**上次成功上传为 12-09 09:40，远端在管 6 份；12-10 快照尚未上传**。本轮未触发上传、未改脚本；下次计划 12-12 04:30。
 - **R22 实施（A1–A9）**：研报证据有界返回、`serialize-tool-result.ts` 结构化压缩、深度研究单触发、回答契约、`task` 通知去重；迁移 `20261211090000_r22_investor_memory`（`UserProfile` 单行 `default`＋`ProfileChange`＋`ChatSession.decisionContext`）配 `investor-profile.ts`／`decision-context.ts`／`/api/profile`／`/settings/profile`；A8 固定 12 条 bad-case＋手动评估脚本；A9 默认 `hybrid`＋温度 env 覆盖。逐套读数见 [12-11 实施记录](history/2026-12-11-R22R23实施与离线门禁.md) §2。
 - **R23 实施（B1–B7）**：迁移 `20261211120000_r23_news_subscription`（15 张表，`ThemeSnapshot`／`Scenario` 仅建表）；受控标签种子＋规则分类（模糊词只进 `candidates`）、订阅 ≤10、URL 哈希去重、简报幂等与预算、证据校验与客观降级、90 天清理；BFF `/api/news/*`＋`/news` 页面；DS 截断前事件投影与 ingest／brief 回调，不改热点 25 条契约。逐套读数见实施记录 §3。
-- **门禁**：`node scripts/gate.mjs --offline` 六步全绿，回执 `data-service/runtime/gate1-173-1211-1647.out`；`npx prisma validate`／`generate` 通过。未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传，也未重建／装载容器。
+- **门禁**：`node scripts/gate.mjs --offline` 六步全绿，回执 `data-service/runtime/gate1-173-1211-1647.out`；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同样全绿。`npx prisma validate`／`generate` 通过。未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传，也未重建／装载容器。
 - **提交**：`2beba70`（A1–A5／A8–A9）、`30610b8`（A6–A7＋R22 迁移）、`778a12b`（R23 B1 迁移）、`90053f2`（R23 B2–B7）、`6c28152`（DS 投影与回调）；docs 单列一笔。迁移与代码分开提，未用 `git add -A`。
 - **剩余待定与边界**：R23 阶段 C（7 天周比较、30 天主题快照、条件式情景）需真实历史，当前只建表不产出，禁止合成事件补齐；真实 LLM A/B 与 bad-case 评估只留手动脚本，不进离线 CI。
 

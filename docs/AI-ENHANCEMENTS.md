@@ -605,7 +605,7 @@ type DecisionContext = {
 | R23 B7 | `web/lib/news-retention.ts`：90 天，固定 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序 | `news-retention.test.ts`（3） |
 | DS 事件投影与回调 | `data-service/app/hotspot/news_events.py`、`pipeline.py` 的 `newsEvents` 投影与独立 ingest／brief 回调；不改热点 `items` 25 条契约 | `test_news_projection.py`（15）、`test_news_brief.py`（23）；`test_w1_http_egress.py` 结构锁 61/61 |
 
-**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0。工作树 `6c28152 dirty=7`；本轮未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传。
+**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`；本轮未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传。
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。
 
