@@ -179,3 +179,231 @@ model KlineDaily {
 
   @@unique([type, code, date])
 }
+
+// ============ R23：五领域资讯订阅（B1–B7） ============
+
+// 受控标签字典：domain（领域）/ product_type（产品类型）/ event（主题事件）
+model Tag {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  category  String
+  name      String
+  parentId  String?
+  parent    Tag?     @relation("TagTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Tag[]    @relation("TagTree")
+  status    String   @default("active")
+  aliases   TagAlias[]
+  newsItems NewsItemTag[]
+  products  ProductTag[]
+  subs      SubscriptionTag[]
+  snapshots ThemeSnapshot[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category, status])
+  @@index([parentId])
+}
+
+model TagAlias {
+  id        String   @id @default(cuid())
+  tagId     String
+  alias     String
+  source    String   @default("seed")
+  status    String   @default("active")
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([tagId, alias])
+  @@index([alias])
+}
+
+model NewsSource {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  type      String   @default("news")
+  baseUrl   String?
+  license   String?
+  createdAt DateTime @default(now())
+}
+
+model NewsItem {
+  id           String   @id @default(cuid())
+  canonicalUrl String?
+  urlHash      String   @unique
+  contentHash  String
+  title        String
+  summary      String
+  source       String
+  publishedAt  DateTime?
+  fetchedAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+  observations NewsObservation[]
+  tags         NewsItemTag[]
+  evidence     EvidenceLink[]
+
+  @@index([lastSeenAt])
+  @@index([contentHash])
+  @@index([publishedAt])
+}
+
+model NewsObservation {
+  id              String   @id @default(cuid())
+  newsItemId      String
+  source          String
+  observationKey  String   @unique
+  originalUrl     String?
+  originalTitle   String
+  originalSummary String
+  publishedAt     DateTime?
+  seenAt          DateTime @default(now())
+  newsItem        NewsItem @relation(fields: [newsItemId], references: [id], onDelete: Cascade)
+
+  @@index([newsItemId, seenAt])
+  @@index([source])
+}
+
+model NewsItemTag {
+  id         String   @id @default(cuid())
+  newsItemId String
+  tagId      String
+  confidence Float    @default(0.5)
+  method     String   @default("rule")
+  note       String?
+  createdAt  DateTime @default(now())
+  newsItem   NewsItem @relation(fields: [newsItemId], references: [id], onDelete: Cascade)
+  tag        Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([newsItemId, tagId])
+  @@index([tagId])
+}
+
+model ProductTag {
+  id          String   @id @default(cuid())
+  productType String
+  productCode String
+  tagId       String
+  confidence  Float    @default(0.5)
+  source      String   @default("rule")
+  createdAt   DateTime @default(now())
+  tag         Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([productType, productCode, tagId])
+  @@index([tagId])
+}
+
+model Subscription {
+  id        String   @id @default(cuid())
+  name      String
+  frequency String   @default("daily")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tags      SubscriptionTag[]
+  digests   Digest[]
+
+  @@index([enabled])
+}
+
+model SubscriptionTag {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  tagId          String
+  category       String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  tag            Tag          @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, tagId])
+  @@index([tagId])
+}
+
+model CollectionRun {
+  id          String    @id @default(cuid())
+  taskKey     String    @unique
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  status      String    @default("running")
+  countsJson  String?
+  error       String?
+  budgetJson  String?
+  createdAt   DateTime  @default(now())
+}
+
+model Digest {
+  id              String       @id @default(cuid())
+  subscriptionId  String
+  windowStart     DateTime
+  windowEnd       DateTime
+  summary         String
+  evidenceIdsJson String
+  degraded        Boolean      @default(false)
+  note            String?
+  model           String?
+  createdAt       DateTime     @default(now())
+  subscription    Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, windowEnd])
+  @@index([windowEnd])
+}
+
+model NewsBriefRun {
+  id                String   @id @default(cuid())
+  taskKey           String   @unique
+  windowStart       DateTime
+  windowEnd         DateTime
+  status            String   @default("running")
+  eventCount        Int      @default(0)
+  subscriptionCount Int      @default(0)
+  generatedCount    Int      @default(0)
+  skippedCount      Int      @default(0)
+  llmCalls          Int      @default(0)
+  inputTokens       Int?
+  outputTokens      Int?
+  budgetReason      String?
+  error             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([windowEnd])
+}
+
+model ThemeSnapshot {
+  id          String   @id @default(cuid())
+  tagId       String
+  windowDays  Int
+  metricsJson String
+  summary     String?
+  asOf        DateTime
+  createdAt   DateTime @default(now())
+  tag         Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([tagId, windowDays, asOf])
+  @@index([asOf])
+}
+
+model Scenario {
+  id              String    @id @default(cuid())
+  snapshotId      String?
+  type            String
+  assumption      String
+  indicatorsJson  String
+  trigger         String
+  invalidation    String
+  evidenceIdsJson String
+  reviewAt        DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([snapshotId])
+}
+
+model EvidenceLink {
+  id         String   @id @default(cuid())
+  ownerType  String
+  ownerId    String
+  newsItemId String
+  createdAt  DateTime @default(now())
+  newsItem   NewsItem @relation(fields: [newsItemId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerType, ownerId, newsItemId])
+  @@index([ownerType, ownerId])
+  @@index([createdAt])
+}
