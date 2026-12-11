@@ -54,6 +54,12 @@ const KNOWN_UNGUARDED_POST: Record<string, string> = {
     "ds 回调专用、浏览器不调；另有 `x-ingest-token` 守卫（`route.ts:9-12`，env 未设即放行）",
   "research/ingest/route.ts":
     "同上（`route.ts:8-13`）＝`x-ingest-token` 守着，不是裸的",
+  "news/ingest/route.ts":
+    "R23：ds 事件回调专用、浏览器不调；`x-ingest-token` 同形守卫（env 未设即放行，首期部署与热点一致）",
+  "news/brief/route.ts":
+    "R23：ds 在事件回调后触发共享简报；`x-ingest-token` 守卫，浏览器不直接调用",
+  "news/retention/route.ts":
+    "R23：90 天清理运维入口；`x-ingest-token` 守卫，不在浏览器里暴露",
 };
 
 /** 判据抽成两枚纯函数（`srcOf` 可注入）＝真树与合成件跑的是**同一把尺**，不是两套逻辑 */

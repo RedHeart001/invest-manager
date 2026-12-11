@@ -24,6 +24,7 @@ const ITEMS: { key: FromKey; href: string; label: string }[] = [
   { key: "home", href: "/", label: "首页" },
   { key: "search", href: "/search", label: "搜索" },
   { key: "watchlist", href: "/watchlist", label: "自选" },
+  { key: "news", href: "/news", label: "资讯" },
   { key: "chat", href: "/chat", label: "智能助手" },
 ];
 
@@ -83,6 +84,17 @@ export default function Nav() {
             </Link>
           );
         })}
+        <Link
+          href="/settings/profile"
+          aria-current={pathname.startsWith("/settings/profile") ? "page" : undefined}
+          className={`-mb-px border-b-2 pb-1 text-sm transition ${
+            pathname.startsWith("/settings/profile")
+              ? "border-zinc-900 font-medium text-zinc-900"
+              : "border-transparent text-zinc-500 hover:text-zinc-900"
+          }`}
+        >
+          个人档案
+        </Link>
       </div>
     </nav>
   );

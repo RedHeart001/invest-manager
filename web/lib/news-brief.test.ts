@@ -1,0 +1,308 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => {
+  const runs = new Map<string, any>();
+  const subs: any[] = [];
+  const events: any[] = [];
+  const digests = new Map<string, any>();
+  const links = new Set<string>();
+  let seq = 0;
+  const id = (p: string) => `${p}-${++seq}`;
+  return {
+    runs,
+    subs,
+    events,
+    digests,
+    links,
+    reset() {
+      runs.clear();
+      subs.length = 0;
+      events.length = 0;
+      digests.clear();
+      links.clear();
+      seq = 0;
+    },
+    prisma: {
+      newsBriefRun: {
+        findUnique: async ({ where }: any) => runs.get(where.taskKey) ?? null,
+        upsert: async ({ where, create, update }: any) => {
+          const existing = runs.get(where.taskKey);
+          if (existing) {
+            Object.assign(existing, update, { updatedAt: new Date() });
+            return existing;
+          }
+          const row = { id: id("run"), createdAt: new Date(), updatedAt: new Date(), ...create };
+          runs.set(where.taskKey, row);
+          return row;
+        },
+        update: async ({ where, data }: any) => {
+          const row = runs.get(where.taskKey);
+          if (!row) throw new Error("run not found");
+          Object.assign(row, data, { updatedAt: new Date() });
+          return row;
+        },
+        aggregate: async ({ where }: any) => {
+          let sum = 0;
+          for (const row of runs.values()) {
+            if (!where?.windowEnd?.gte || row.windowEnd >= where.windowEnd.gte) sum += row.llmCalls ?? 0;
+          }
+          return { _sum: { llmCalls: sum } };
+        },
+      },
+      subscription: {
+        findMany: async ({ where }: any) => subs.filter((s) => where?.enabled === undefined || s.enabled === where.enabled),
+      },
+      newsItem: {
+        findMany: async ({ where }: any) =>
+          events.filter((e) => {
+            const gte = where?.lastSeenAt?.gte;
+            const lte = where?.lastSeenAt?.lte;
+            return (!gte || e.lastSeenAt >= gte) && (!lte || e.lastSeenAt <= lte);
+          }),
+      },
+      digest: {
+        create: async ({ data }: any) => {
+          const key = `${data.subscriptionId}:${data.windowEnd.toISOString()}`;
+          if (digests.has(key)) throw { code: "P2002" };
+          const row = { id: id("digest"), ...data };
+          digests.set(key, row);
+          return { id: row.id };
+        },
+      },
+      evidenceLink: {
+        create: async ({ data }: any) => {
+          const key = `${data.ownerType}:${data.ownerId}:${data.newsItemId}`;
+          if (links.has(key)) throw { code: "P2002" };
+          links.add(key);
+          return {};
+        },
+      },
+    },
+  };
+});
+
+vi.mock("./prisma", () => ({ prisma: state.prisma }));
+vi.mock("./sse", () => ({ broadcast: vi.fn() }));
+
+import { briefTaskKey, objectiveSummary, runNewsBriefs, validateGeneratedBrief } from "./news-brief";
+
+const now = new Date("2026-12-11T09:00:00+08:00");
+const windowEnd = new Date("2026-12-11T08:30:00+08:00");
+
+function sub(id: string, name: string, slugs: string[]): any {
+  return {
+    id,
+    name,
+    frequency: "daily",
+    enabled: true,
+    createdAt: new Date("2026-12-01T00:00:00+08:00"),
+    updatedAt: new Date(),
+    tags: slugs.map((slug) => ({
+      tag: { slug, name: slug, category: slug === "semiconductor" || slug === "gold" ? "domain" : "domain" },
+    })),
+  };
+}
+
+function event(id: string, title: string, slugs: string[], day = "2026-12-11T07:30:00+08:00"): any {
+  return {
+    id,
+    title,
+    summary: title,
+    source: "cls",
+    publishedAt: new Date(day),
+    lastSeenAt: new Date(day),
+    tags: slugs.map((slug) => ({ tag: { slug, name: slug } })),
+  };
+}
+
+function valid(id: string, eventIds: string[]) {
+  return {
+    subscriptions: [
+      {
+        id,
+        summary: "本期出现一条值得跟踪的变化",
+        points: [{ text: "晶圆代工涨价", evidenceIds: eventIds }],
+        gaps: ["缺少价格数据"],
+      },
+    ],
+  };
+}
+
+beforeEach(() => state.reset());
+
+describe("R23 / B5 证据校验与降级", () => {
+  it("合法证据通过；未知证据 ID 整条拒绝", () => {
+    const allowed = new Set(["e1", "e2"]);
+    expect(validateGeneratedBrief(valid("s1", ["e1"]).subscriptions[0], allowed).ok).toBe(true);
+    const bad = validateGeneratedBrief(valid("s1", ["e1", "ghost"]).subscriptions[0], allowed);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.reason).toContain("未知证据 ID");
+  });
+
+  it("缺少证据 ID 也拒绝，不能洗掉引用后照常发布", () => {
+    const v = validateGeneratedBrief(
+      { id: "s1", summary: "结论", points: [{ text: "无证据" }] },
+      new Set(["e1"]),
+    );
+    expect(v.ok).toBe(false);
+  });
+
+  it("无新增事件不调用 LLM，只记录 no-new-events", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.status).toBe("done");
+    expect(r.llmCalls).toBe(0);
+    expect(r.budgetReason).toBe("no-new-events");
+    expect(state.digests.size).toBe(0);
+  });
+
+  it("无订阅不调用 LLM", async () => {
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.budgetReason).toBe("no-subscription");
+    expect(r.generatedCount).toBe(0);
+  });
+});
+
+describe("R23 / B5 共享简报与幂等", () => {
+  it("五个订阅共享一次调用，证据回链真实事件", async () => {
+    for (let i = 1; i <= 5; i += 1) {
+      state.subs.push(sub(`s${i}`, `订阅${i}`, ["semiconductor"]));
+      state.events.push(event(`e${i}`, `半导体新闻${i}`, ["foundry"]));
+    }
+    const chat = vi.fn(async () => ({
+      subscriptions: Array.from({ length: 5 }, (_, i) => ({
+        id: `s${i + 1}`,
+        summary: "本期变化",
+        points: [{ text: "晶圆代工涨价", evidenceIds: [`e${i + 1}`] }],
+      })),
+    }));
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(r.generatedCount).toBe(5);
+    expect(r.llmCalls).toBe(1);
+    expect(state.digests.size).toBe(5);
+    expect(state.links.size).toBe(5);
+    for (const d of state.digests.values()) {
+      expect(JSON.parse(d.evidenceIdsJson).length).toBeGreaterThan(0);
+      expect(d.degraded).toBe(false);
+    }
+  });
+
+  it("同一窗口重复回调不重复生成、不重复调用 LLM", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    const chat = vi.fn(async () => valid("s1", ["e1"]));
+    const first = await runNewsBriefs({ now, windowEnd, chat });
+    expect(first.generatedCount).toBe(1);
+    const second = await runNewsBriefs({ now, windowEnd, chat });
+    expect(second.status).toBe("skipped");
+    expect(second.budgetReason).toBe("same-window-already-claimed");
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(state.digests.size).toBe(1);
+  });
+
+  it("模型返回未知证据 → 降级为客观摘录，仍只引用真实事件", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]), event("e2", "设备订单回暖", ["equipment_materials"]));
+    const chat = vi.fn(async () => valid("s1", ["e1", "ghost"]));
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(r.generatedCount).toBe(1);
+    const d = [...state.digests.values()][0];
+    expect(d.degraded).toBe(true);
+    const ids = JSON.parse(d.evidenceIdsJson) as string[];
+    expect(ids).toContain("e1");
+    expect(ids).not.toContain("ghost");
+    expect(d.note).toContain("未知证据 ID");
+    expect(d.summary).toContain("客观摘录");
+  });
+
+  it("同类别 OR：父级订阅能命中子级标签", async () => {
+    state.subs.push(sub("s1", "稀有金属", ["rare_metals"]));
+    state.events.push(event("e1", "稀土出口管制", ["rare_earth"]));
+    const chat = vi.fn(async () => valid("s1", ["e1"]));
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(r.generatedCount).toBe(1);
+  });
+
+  it("跨类别 AND：只命中领域、缺主题事件时不生成", async () => {
+    state.subs.push(sub("s1", "AI供需", ["ai", "supply_demand"]));
+    state.events.push(event("e1", "大模型发布", ["llm"]));
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.generatedCount).toBe(0);
+    expect(r.budgetReason).toBe("no-new-events");
+  });
+});
+
+describe("R23 / B5 预算", () => {
+  it("每日 4 次用尽后不再调用，仍产出客观摘录并标注预算跳过", async () => {
+    for (let i = 0; i < 4; i += 1) {
+      state.runs.set(`old-${i}`, {
+        taskKey: `old-${i}`,
+        windowEnd: new Date(`2026-12-11T0${i}:00:00+08:00`),
+        llmCalls: 1,
+        status: "done",
+        updatedAt: new Date(),
+      });
+    }
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.llmCalls).toBe(0);
+    expect(r.generatedCount).toBe(1);
+    const d = [...state.digests.values()][0];
+    expect(d.degraded).toBe(true);
+    expect(d.note).toContain("预算跳过");
+    expect(r.budgetReason).toBe("daily-budget-exhausted");
+  });
+
+  it("未配置 LLM 时不计费，也不消耗当日预算", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    const chat = vi.fn(async () => null);
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(r.llmCalls).toBe(0);
+    const d = [...state.digests.values()][0];
+    expect(d.degraded).toBe(true);
+    expect(d.note).toContain("LLM 未配置");
+  });
+
+  it("每窗口最多 2 次调用，失败重试不突破上限", async () => {
+    for (let i = 1; i <= 6; i += 1) {
+      state.subs.push(sub(`s${i}`, `订阅${i}`, ["semiconductor"]));
+      state.events.push(event(`e${i}`, `半导体新闻${i}`, ["foundry"]));
+    }
+    const chat = vi.fn(async () => {
+      throw new Error("LLM down");
+    });
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(r.llmCalls).toBe(2);
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(r.generatedCount).toBe(6);
+    expect([...state.digests.values()].every((d) => d.degraded)).toBe(true);
+  });
+});
+
+describe("R23 / B5 客观摘录", () => {
+  it("不虚构趋势或买卖指令，只列标题、来源、时间", () => {
+    const text = objectiveSummary(
+      sub("s1", "黄金资讯", ["gold"]),
+      [event("e1", "金价创新高", ["gold_price"])],
+    );
+    expect(text).toContain("金价创新高");
+    expect(text).not.toMatch(/建议(买入|卖出)/);
+    expect(text).not.toMatch(/趋势正在增强/);
+  });
+
+  it("任务键由窗口结束时间唯一确定", () => {
+    expect(briefTaskKey(windowEnd)).toBe("news-brief:2026-12-11T00:30:00.000Z");
+  });
+});

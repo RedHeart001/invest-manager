@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "note": "R23 / B2 受控标签种子。只允许这里列出的 slug；规则优先，模糊语义只产生候选。",
+  "tags": [
+    {
+      "slug": "semiconductor",
+      "category": "domain",
+      "name": "半导体",
+      "aliases": ["芯片", "集成电路", "半导体产业", "晶圆"],
+      "keywords": ["半导体", "芯片", "晶圆", "封测", "光刻", "EDA", "功率器件", "模拟芯片", "集成电路"]
+    },
+    {
+      "slug": "chip_design",
+      "category": "domain",
+      "name": "芯片设计",
+      "parent": "semiconductor",
+      "aliases": ["IC设计", "芯片设计"],
+      "keywords": ["芯片设计", "IC设计", "EDA", "IP核"]
+    },
+    {
+      "slug": "foundry",
+      "category": "domain",
+      "name": "晶圆制造",
+      "parent": "semiconductor",
+      "aliases": ["晶圆代工", "晶圆厂"],
+      "keywords": ["晶圆代工", "晶圆制造", "台积电", "中芯国际", "华虹"]
+    },
+    {
+      "slug": "packaging",
+      "category": "domain",
+      "name": "封测",
+      "parent": "semiconductor",
+      "aliases": ["封装测试", "先进封装"],
+      "keywords": ["封测", "先进封装", "Chiplet", "长电科技", "通富微电"]
+    },
+    {
+      "slug": "equipment_materials",
+      "category": "domain",
+      "name": "设备材料",
+      "parent": "semiconductor",
+      "aliases": ["半导体设备", "半导体材料"],
+      "keywords": ["光刻机", "刻蚀", "薄膜沉积", "半导体设备", "半导体材料", "大硅片", "光刻胶", "北方华创"]
+    },
+    {
+      "slug": "power_analog",
+      "category": "domain",
+      "name": "功率／模拟",
+      "parent": "semiconductor",
+      "aliases": ["功率半导体", "模拟芯片"],
+      "keywords": ["功率半导体", "IGBT", "SiC", "碳化硅", "模拟芯片", "士兰微"]
+    },
+    {
+      "slug": "gold",
+      "category": "domain",
+      "name": "黄金",
+      "aliases": ["黄金主题"],
+      "keywords": ["黄金", "金价", "金矿", "黄金ETF", "黄金股", "央行购金", "现货黄金"]
+    },
+    {
+      "slug": "gold_price",
+      "category": "domain",
+      "name": "金价",
+      "parent": "gold",
+      "aliases": ["现货黄金", "伦敦金"],
+      "keywords": ["金价", "现货黄金", "COMEX黄金", "伦敦金", "上海金"]
+    },
+    {
+      "slug": "real_rates",
+      "category": "domain",
+      "name": "实际利率",
+      "parent": "gold",
+      "aliases": ["美债实际利率"],
+      "keywords": ["实际利率", "美债收益率", "美联储", "降息预期"]
+    },
+    {
+      "slug": "central_bank_buying",
+      "category": "domain",
+      "name": "央行购金",
+      "parent": "gold",
+      "aliases": ["央行增持黄金"],
+      "keywords": ["央行购金", "增持黄金", "黄金储备", "央行买金"]
+    },
+    {
+      "slug": "gold_stocks",
+      "category": "domain",
+      "name": "黄金股",
+      "parent": "gold",
+      "aliases": ["金矿股"],
+      "keywords": ["黄金股", "金矿股", "山东黄金", "中金黄金", "紫金矿业", "赤峰黄金"]
+    },
+    {
+      "slug": "gold_etf",
+      "category": "domain",
+      "name": "黄金ETF",
+      "parent": "gold",
+      "aliases": ["黄金基金"],
+      "keywords": ["黄金ETF", "黄金基金", "518880", "159934", "159937"]
+    },
+    {
+      "slug": "ai",
+      "category": "domain",
+      "name": "AI",
+      "aliases": ["人工智能", "AI产业"],
+      "keywords": ["人工智能", "AI", "大模型", "算力", "AIGC", "智能体", "机器学习"]
+    },
+    {
+      "slug": "llm",
+      "category": "domain",
+      "name": "大模型",
+      "parent": "ai",
+      "aliases": ["基础模型"],
+      "keywords": ["大模型", "LLM", "GPT", "文心一言", "通义千问", "DeepSeek", "豆包"]
+    },
+    {
+      "slug": "compute",
+      "category": "domain",
+      "name": "算力",
+      "parent": "ai",
+      "aliases": ["AI算力"],
+      "keywords": ["算力", "GPU", "英伟达", "AIDC", "数据中心", "智算中心"]
+    },
+    {
+      "slug": "ai_apps",
+      "category": "domain",
+      "name": "AI应用",
+      "parent": "ai",
+      "aliases": ["AI应用落地"],
+      "keywords": ["AI应用", "智能体", "Agent", "AIGC", "AI+"]
+    },
+    {
+      "slug": "ai_capex",
+      "category": "domain",
+      "name": "资本开支",
+      "parent": "ai",
+      "aliases": ["AI资本开支"],
+      "keywords": ["资本开支", "算力投资", "数据中心投资", "GPU采购"]
+    },
+    {
+      "slug": "ai_regulation",
+      "category": "domain",
+      "name": "AI监管",
+      "parent": "ai",
+      "aliases": ["人工智能监管"],
+      "keywords": ["AI监管", "人工智能法", "算法备案", "生成式人工智能服务管理"]
+    },
+    {
+      "slug": "rare_metals",
+      "category": "domain",
+      "name": "稀有金属",
+      "aliases": ["稀有金属行业"],
+      "keywords": ["稀有金属", "锂矿", "钴价", "钨价", "钼价"]
+    },
+    {
+      "slug": "rare_earth",
+      "category": "domain",
+      "name": "稀土",
+      "parent": "rare_metals",
+      "aliases": ["稀土永磁"],
+      "keywords": ["稀土", "氧化镨钕", "永磁", "北方稀土", "中国稀土"]
+    },
+    {
+      "slug": "lithium",
+      "category": "domain",
+      "name": "锂",
+      "parent": "rare_metals",
+      "aliases": ["锂矿", "碳酸锂"],
+      "keywords": ["锂矿", "碳酸锂", "氢氧化锂", "锂价", "赣锋锂业", "天齐锂业"]
+    },
+    {
+      "slug": "cobalt",
+      "category": "domain",
+      "name": "钴",
+      "parent": "rare_metals",
+      "aliases": ["钴价"],
+      "keywords": ["钴", "钴价", "华友钴业", "洛阳钼业"]
+    },
+    {
+      "slug": "tungsten",
+      "category": "domain",
+      "name": "钨",
+      "parent": "rare_metals",
+      "aliases": ["钨价"],
+      "keywords": ["钨", "钨价", "硬质合金", "厦门钨业"]
+    },
+    {
+      "slug": "molybdenum",
+      "category": "domain",
+      "name": "钼",
+      "parent": "rare_metals",
+      "aliases": ["钼价"],
+      "keywords": ["钼", "钼价", "金钼股份"]
+    },
+    {
+      "slug": "dividend",
+      "category": "domain",
+      "name": "红利",
+      "aliases": ["红利策略", "高分红"],
+      "keywords": ["红利", "高股息", "股息率", "分红率", "红利低波", "央企红利"]
+    },
+    {
+      "slug": "high_dividend",
+      "category": "domain",
+      "name": "高股息",
+      "parent": "dividend",
+      "aliases": ["高分红"],
+      "keywords": ["高股息", "股息率", "高分红", "现金分红"]
+    },
+    {
+      "slug": "dividend_low_vol",
+      "category": "domain",
+      "name": "红利低波",
+      "parent": "dividend",
+      "aliases": ["低波动红利"],
+      "keywords": ["红利低波", "低波动红利", "红利低波指数"]
+    },
+    {
+      "slug": "soe_dividend",
+      "category": "domain",
+      "name": "央企红利",
+      "parent": "dividend",
+      "aliases": ["国企红利"],
+      "keywords": ["央企红利", "国企红利", "中特估", "央企市值管理"]
+    },
+    {
+      "slug": "dividend_policy",
+      "category": "domain",
+      "name": "分红政策",
+      "parent": "dividend",
+      "aliases": ["现金分红政策"],
+      "keywords": ["分红政策", "新国九条", "强制分红", "现金分红", "提高分红"]
+    },
+    {
+      "slug": "dividend_fund",
+      "category": "domain",
+      "name": "红利基金",
+      "parent": "dividend",
+      "aliases": ["红利ETF"],
+      "keywords": ["红利基金", "红利ETF", "510880", "512890", "515180"]
+    },
+    {
+      "slug": "a_stock",
+      "category": "product_type",
+      "name": "A股股票",
+      "aliases": ["A股", "沪深股票"],
+      "keywords": []
+    },
+    {
+      "slug": "etf",
+      "category": "product_type",
+      "name": "场内ETF",
+      "aliases": ["ETF", "交易型开放式指数基金"],
+      "keywords": []
+    },
+    {
+      "slug": "equity_fund",
+      "category": "product_type",
+      "name": "股票型基金",
+      "aliases": ["股票基金"],
+      "keywords": []
+    },
+    {
+      "slug": "mixed_fund",
+      "category": "product_type",
+      "name": "混合型基金",
+      "aliases": ["混合基金"],
+      "keywords": []
+    },
+    {
+      "slug": "monetary_policy",
+      "category": "event",
+      "name": "货币政策",
+      "aliases": ["央行政策"],
+      "keywords": ["货币政策", "降准", "降息", "MLF", "LPR", "公开市场操作"]
+    },
+    {
+      "slug": "interest_rate",
+      "category": "event",
+      "name": "利率",
+      "aliases": ["利率变化"],
+      "keywords": ["利率", "美债收益率", "联邦基金利率", "国债收益率"]
+    },
+    {
+      "slug": "regulation",
+      "category": "event",
+      "name": "监管",
+      "aliases": ["监管政策"],
+      "keywords": ["监管", "处罚", "立案", "合规", "问询函"]
+    },
+    {
+      "slug": "supply_demand",
+      "category": "event",
+      "name": "供需",
+      "aliases": ["供需变化"],
+      "keywords": ["供需", "涨价", "减产", "库存", "出口管制", "扩产"]
+    },
+    {
+      "slug": "earnings",
+      "category": "event",
+      "name": "财报",
+      "aliases": ["业绩"],
+      "keywords": ["财报", "业绩预告", "净利润", "营收", "季报", "年报"]
+    },
+    {
+      "slug": "geopolitics",
+      "category": "event",
+      "name": "地缘",
+      "aliases": ["地缘政治"],
+      "keywords": ["地缘", "制裁", "关税", "冲突", "出口限制"]
+    }
+  ],
+  "candidates": [
+    { "slug": "gold", "keyword": "贵金属", "reason": "贵金属包含白银、铂金，不能直接等同黄金" },
+    { "slug": "rare_metals", "keyword": "金属", "reason": "金属范围过宽，需要结合价格与供给语境" },
+    { "slug": "dividend", "keyword": "分红", "reason": "单家公司分红公告不等于红利风格整体增强" },
+    { "slug": "semiconductor", "keyword": "科技", "reason": "科技是宽泛板块，不能直接等同半导体" },
+    { "slug": "ai", "keyword": "智能化", "reason": "智能化可能指制造升级，需要结合业务语境" }
+  ],
+  "unsupported": {
+    "bond_fund": "债券基金不在首期覆盖范围",
+    "crypto": "加密资产不在首期覆盖范围",
+    "hk_stock": "港股不在首期覆盖范围",
+    "us_stock": "美股不在首期覆盖范围"
+  }
+}
