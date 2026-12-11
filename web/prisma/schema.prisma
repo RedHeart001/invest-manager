@@ -76,8 +76,52 @@ model ResearchReport {
 model ChatSession {
   id        String        @id @default(cuid())
   title     String?
+  // R22 / A7：会话级决策上下文（JSON）。只保存用户明确提供或确认的期限、风险、
+  // 成本、仓位、约束与上次结论；普通行情查询不写。随会话结束失效。
+  decisionContext String?
   createdAt DateTime      @default(now())
   messages  ChatMessage[]
+}
+
+// R22 / A6：全局个人档案（固定 id "default" 的单行记录）
+model UserProfile {
+  id                     String   @id @default("default")
+  experienceLevel        String   @default("beginner")
+  explanationStyle       String   @default("plain_language")
+  responseVerbosity      String   @default("balanced")
+  preferredLanguage      String   @default("zh-CN")
+  explainJargon          Boolean  @default(true)
+  showEvidence           Boolean  @default(true)
+  showCounterEvidence    Boolean  @default(true)
+  investmentHorizon      String?
+  riskTolerance          String?
+  maxDrawdownPct         Float?
+  communicationPrefsJson String?
+  productRestrictionsJson String?
+  version                Int      @default(1)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  changes                ProfileChange[]
+}
+
+// R22 / A6：档案修改审计、待确认建议与来源回溯
+model ProfileChange {
+  id              String   @id @default(cuid())
+  profileId       String   @default("default")
+  field           String
+  oldValue        String?
+  newValue        String?
+  source          String // explicit | model | web | system
+  status          String   @default("applied") // applied | pending | rejected
+  sourceSessionId String?
+  sourceMessageId String?
+  reason          String?
+  createdAt       DateTime @default(now())
+  appliedAt       DateTime?
+  profile         UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@index([status])
 }
 
 model ChatMessage {
