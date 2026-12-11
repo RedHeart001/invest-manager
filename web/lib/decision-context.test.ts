@@ -64,6 +64,61 @@ describe("抽取", () => {
     expect(ctx?.missing).not.toContain("投资期限");
   });
 
+  // 2026-12-11 装载后真实链路第一条对话即复现：用户在同一句里给出了
+  // 「成本 1500 元／仓位两成／至少拿三年」，旧实现只认阿拉伯数字与「已经持有」，
+  // 三项全漏 → 又被写进 missing 反问用户已经答过的内容。
+  it("中文数字与成数同样抽取：『拿三年』『仓位两成』『我持有』", () => {
+    const ctx = extractDecisionContext(
+      "我持有贵州茅台600519，成本1500元，仓位两成，打算至少拿三年，帮我评估一下",
+      null,
+      { profile: { riskTolerance: "balanced" } },
+    );
+    expect(ctx?.subjects.map((s) => s.code)).toContain("600519");
+    expect(ctx?.horizon).toBe("3y");
+    expect(ctx?.position?.cost).toBe(1500);
+    expect(ctx?.position?.weightPct).toBe(20);
+    expect(ctx?.position?.held).toBe(true);
+    // 用户已经答过的（期限／仓位／持有）与档案里已有的（风险）都不能再作为缺失项反问。
+    expect(ctx?.missing).toEqual([]);
+  });
+
+  it("档案为空时仍会问风险承受（不能把缺失项一律抹掉）", () => {
+    const ctx = extractDecisionContext(
+      "我持有600519，成本1500元，仓位两成，打算至少拿三年，帮我评估一下",
+    );
+    expect(ctx?.missing).toContain("风险承受或最大回撤");
+    expect(ctx?.missing).not.toContain("投资期限");
+    expect(ctx?.missing).not.toContain("组合权重／仓位");
+  });
+
+  it("『十年』『两成仓位』这类语序与两位数中文也对", () => {
+    const ctx = extractDecisionContext("打算拿十年，两成仓位，帮我看看要不要继续拿 600519");
+    expect(ctx?.horizon).toBe("10y");
+    expect(ctx?.position?.weightPct).toBe(20);
+  });
+
+  it("『买了点』仍不推断成本与仓位（口语放宽不等于乱猜）", () => {
+    const ctx = extractDecisionContext("我买了点 600519，该不该加仓");
+    expect(ctx?.position?.held).toBeUndefined();
+    expect(ctx?.position?.cost).toBeUndefined();
+    expect(ctx?.position?.weightPct).toBeUndefined();
+  });
+
+  // 同一条真实对话里另一个假阳性：「要不要继续拿」被子串「不要」命中，
+  // 于是用户的**提问**被记成他给出的**约束**，并原样注入 prompt。
+  it("疑问短语里的否定词不是约束：『要不要继续拿』『能不能补仓』", () => {
+    const ctx = extractDecisionContext(
+      "我持有600519，成本1500元，仓位两成，打算至少拿三年，帮我评估一下要不要继续拿",
+    );
+    expect(ctx?.constraints).toEqual([]);
+  });
+
+  it("真约束仍要记录：陈述句里的『不要』『不超过』", () => {
+    const ctx = extractDecisionContext("不要买 ST 股，单只不超过 20%，该不该加仓 600519");
+    expect(ctx?.constraints.some((c) => c.includes("不要买 ST 股"))).toBe(true);
+    expect(ctx?.constraints.some((c) => c.includes("不超过 20%"))).toBe(true);
+  });
+
   it("普通查询在已有上下文上不新增字段", () => {
     const older = extractDecisionContext("该不该买 600519，长期持有");
     const next = extractDecisionContext("600519 现价多少", older);

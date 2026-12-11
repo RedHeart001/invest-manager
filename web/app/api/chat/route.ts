@@ -75,7 +75,15 @@ export async function POST(req: NextRequest) {
 
   // R22 / A7：决策上下文只从用户明确提供的信息抽取；普通行情查询不触发。
   const researchTarget = INTENT_RE.test(message) ? extractResearchTarget(message) : null;
-  const extracted = extractDecisionContext(message, existingDecisionContext, researchTarget ?? {});
+  const extracted = extractDecisionContext(message, existingDecisionContext, {
+    ...(researchTarget ?? {}),
+    // 档案里已有的期限／风险不再作为缺失项反问用户。
+    profile: {
+      investmentHorizon: profile.investmentHorizon,
+      riskTolerance: profile.riskTolerance,
+      maxDrawdownPct: profile.maxDrawdownPct,
+    },
+  });
   const decisionContext = mergeDecisionContext(existingDecisionContext, extracted);
   if (decisionContext) {
     if (profile.version) decisionContext.profileVersion = profile.version;

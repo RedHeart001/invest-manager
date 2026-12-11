@@ -109,14 +109,62 @@ function clip(s: string, n = 240): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
+const CN_DIGITS: Record<string, number> = {
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+/**
+ * 解析 1..99 的阿拉伯数字或中文数字（「三」「两」「十五」「二十五」）。
+ *
+ * 为什么需要它：真实链路的第一条对话是"我持有贵州茅台 600519，成本 1500 元，
+ * 仓位两成，打算至少拿三年"。旧实现只认阿拉伯数字，于是用户在**同一句话里
+ * 已经给出**的期限与仓位被漏抽，随后又被写进 `missing` 反问用户一遍——这与
+ * A7「只问真正缺的信息」直接冲突。中文口语是中文用户的主要表达方式，
+ * 「三年」「两成」不是边缘写法。
+ */
+function smallNumber(raw: string): number | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s);
+  const m = s.match(/^([一二两三四五六七八九])?十([一二三四五六七八九])?$/);
+  if (m) {
+    const tens = m[1] ? CN_DIGITS[m[1]] : 1;
+    const ones = m[2] ? CN_DIGITS[m[2]] : 0;
+    return tens * 10 + ones;
+  }
+  if (s.length === 1 && CN_DIGITS[s] !== undefined) return CN_DIGITS[s];
+  return null;
+}
+
 /**
  * 从本轮消息抽取决策上下文。只做规则抽取，不调用 LLM。
  * `existing` 中的信息保留；本轮明确提供的新信息覆盖。
+ *
+ * `opts.profile` 传入全局档案里**用户已明确提供**的约束：档案里已有的项不再进入
+ * `missing`，避免同一件事既在档案里又在缺失项里被反复追问（A6 与 A7 的交界）。
  */
 export function extractDecisionContext(
   message: string,
   existing?: DecisionContext | null,
-  opts: { type?: string; code?: string; name?: string } = {},
+  opts: {
+    type?: string;
+    code?: string;
+    name?: string;
+    profile?: {
+      investmentHorizon?: string | null;
+      riskTolerance?: string | null;
+      maxDrawdownPct?: number | null;
+    } | null;
+  } = {},
 ): DecisionContext | null {
   const text = String(message ?? "").trim();
   if (!text || !isDecisionRequest(text)) return existing ?? null;
@@ -142,8 +190,12 @@ export function extractDecisionContext(
   if (/长期持有|长期投资|长期/.test(text)) base.horizon = "long_term";
   else if (/中期/.test(text)) base.horizon = "medium_term";
   else if (/短期|短线/.test(text)) base.horizon = "short_term";
-  const years = text.match(/(\d{1,2})\s*年(?:以上|左右|持有|投资)?/);
-  if (years) base.horizon = `${years[1]}y`;
+  // 「至少拿三年」「持有 3 年」「五年以上」都要抽；中文数字同样有效。
+  const years = text.match(/([一二两三四五六七八九十]{1,3}|\d{1,2})\s*年(?:以上|左右|持有|投资)?/);
+  if (years) {
+    const n = smallNumber(years[1]);
+    if (n != null) base.horizon = `${n}y`;
+  }
 
   if (/稳健|保守|低风险/.test(text)) base.riskTolerance = "conservative";
   else if (/激进|高风险|进取/.test(text)) base.riskTolerance = "aggressive";
@@ -158,8 +210,13 @@ export function extractDecisionContext(
 
   // 成本 / 仓位 / 持有状态：只有明确数字或明确「持有」才写。
   const cost = text.match(/成本(?:价)?\s*(?:是|为|在)?\s*(\d+(?:\.\d+)?)/);
-  const weight = text.match(/(?:仓位|持仓(?:占比)?)\s*(?:是|为|在)?\s*(\d{1,3}(?:\.\d+)?)\s*%/);
-  const held = /已经?持有|目前持有|手里有|已经?买入|已经?买了(?!点)/.test(text);
+  // 「仓位 20%」「仓位两成」「两成仓位」都算明确仓位；「成」= 10%。
+  const weightPct = text.match(/(?:仓位|持仓(?:占比)?)\s*(?:是|为|在)?\s*(\d{1,3}(?:\.\d+)?)\s*%/);
+  const weightCn = text.match(/(?:仓位|持仓(?:占比)?)\s*(?:是|为|在)?\s*([一二两三四五六七八九]|十[一二三四五六七八九]?)\s*成/) ??
+    text.match(/([一二两三四五六七八九]|十[一二三四五六七八九]?)\s*成\s*(?:仓位|持仓)/);
+  const weight = weightPct ?? (weightCn ? [weightCn[0], String((smallNumber(weightCn[1]) ?? 0) * 10)] : null);
+  // 「我持有」「手里有」「拿三年」这类口语是主要表达方式；「买了点」仍不推断数量。
+  const held = /已经?持有|目前持有|手里有|手上有|已经?买入|已经?买了(?!点)|我持有|持有(?:着)?\s*\d{6}/.test(text);
   if (cost || weight || held) {
     base.position = { ...(base.position ?? {}) };
     if (cost) base.position.cost = Number(cost[1]);
@@ -167,10 +224,20 @@ export function extractDecisionContext(
     if (held) base.position.held = true;
   }
 
-  // 约束：明确说「不要／只／必须／不能」的短句，最多 5 条。
+  // 约束：明确说「不要／只／必须／不能」的陈述句，最多 8 条。
+  //
+  // 两个必须排除的假阳性（2026-12-11 装载后真实链路一轮就撞上）：
+  // - 疑问短语里的否定词：「要不要继续拿」「能不能补仓」「该不该卖」——
+  //   「要不要」含子串「不要」、「能不能」含「不能」，旧实现会把整句用户的
+  //   **提问**当成他给出的**约束**记下来。
+  // - 问句本身：「我该买点什么吗？」不是约束。
+  const QUESTION_HINTS = /要不要|该不该|能不能|会不会|是不是|好不好|可不可以|有没有必要|能否|要不要/g;
   const sentences = text.split(/[。；;\n]/).map((s) => s.trim()).filter(Boolean);
   for (const s of sentences) {
-    if (/(不要|不能|只买|只做|必须|不超过|不考虑)/.test(s) && s.length <= 120) {
+    const interrogative = /[？?]|吗$|呢$/.test(s);
+    const stripped = s.replace(QUESTION_HINTS, "");
+    if (interrogative) continue;
+    if (/(不要|不能|只买|只做|必须|不超过|不考虑)/.test(stripped) && s.length <= 120) {
       const c = clip(s, 120);
       if (!base.constraints.includes(c)) base.constraints.push(c);
     }
@@ -202,10 +269,14 @@ export function extractDecisionContext(
     base.lastConclusion.invalidatedBy = [clip(invalid[1], 200)];
   }
 
-  // 缺失项：只列会改变结论的项目。
+  // 缺失项：只列会改变结论的项目，且必须「本轮没说 + 档案里也没有」。
+  // 档案里已有的约束由 profileToContext 注入，这里再问一遍就是重复追问。
+  const pf = opts.profile ?? null;
+  const hasHorizon = Boolean(base.horizon || pf?.investmentHorizon || pf?.maxDrawdownPct != null);
+  const hasRisk = Boolean(base.riskTolerance || base.maxDrawdownPct != null || pf?.riskTolerance || pf?.maxDrawdownPct != null);
   const missing: string[] = [];
-  if (!base.horizon && !base.position?.held) missing.push("投资期限");
-  if (!base.riskTolerance && base.maxDrawdownPct == null) missing.push("风险承受或最大回撤");
+  if (!hasHorizon && !base.position?.held) missing.push("投资期限");
+  if (!hasRisk) missing.push("风险承受或最大回撤");
   if ((base.task === "buy_candidate" || base.task === "hold_review" || base.task === "sell_review") && base.position?.weightPct == null) {
     missing.push("组合权重／仓位");
   }
@@ -214,6 +285,9 @@ export function extractDecisionContext(
 }
 
 function labelHorizon(v: string): string {
+  // 「3y」这类按年给出的期限直接读作「3 年」，不要输出「3y（3y）」这种重复。
+  const years = v.match(/^(\d{1,2})y$/);
+  if (years) return `${years[1]} 年`;
   const map: Record<string, string> = {
     short_term: "短期",
     medium_term: "中期",
@@ -242,7 +316,10 @@ export function decisionContextToPrompt(ctx: DecisionContext | null): string {
       `标的：${ctx.subjects.map((s) => `${s.name ?? ""}${s.code}(${s.type})`).join("、")}`,
     );
   }
-  if (ctx.horizon) parts.push(`期限：${labelHorizon(ctx.horizon)}（${ctx.horizon}）`);
+  if (ctx.horizon) {
+    const label = labelHorizon(ctx.horizon);
+    parts.push(label === ctx.horizon ? `期限：${label}` : `期限：${label}（${ctx.horizon}）`);
+  }
   if (ctx.riskTolerance) parts.push(`风险承受：${labelRisk(ctx.riskTolerance)}（${ctx.riskTolerance}）`);
   if (ctx.maxDrawdownPct != null) parts.push(`最大回撤：${ctx.maxDrawdownPct}%`);
   const needsWeight =
