@@ -237,6 +237,37 @@ describe("R23 / B5 共享简报与幂等", () => {
     expect(r.generatedCount).toBe(0);
     expect(r.budgetReason).toBe("no-new-events");
   });
+
+  // 2026-12-11 装载后真实链路一轮复现：16:47 手动触发，DS 给出的 windowEnd 被
+  // 向下取整到 16:30，而同一批事件由本轮 ingest 以 16:47 落库 ⇒ 旧实现在
+  // `lte: windowEnd` 上把它们全排除，`eventCount=0` 且被记成“本窗口没有新增”。
+  // 这条用真实先后关系锁住“本轮刚落库的事件必须进入本期简报”。
+  it("窗口结束后才落库的本轮事件必须计入（windowEnd 早于 now）", async () => {
+    const lateNow = new Date("2026-12-11T16:47:00+08:00");
+    const truncatedEnd = new Date("2026-12-11T16:30:00+08:00");
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"], "2026-12-11T16:47:00+08:00"));
+    const chat = vi.fn(async () => valid("s1", ["e1"]));
+    const r = await runNewsBriefs({ now: lateNow, windowEnd: truncatedEnd, chat });
+    expect(r.eventCount).toBe(1);
+    expect(r.generatedCount).toBe(1);
+    expect(r.budgetReason).toBeNull();
+    expect(chat).toHaveBeenCalledTimes(1);
+    // 幂等键仍按 windowEnd（不能因为放宽查询上界而让重放键漂移）。
+    expect(r.taskKey).toBe(briefTaskKey(truncatedEnd));
+  });
+
+  it("窗口起点之前的事件仍不计入（放宽上界不得连带放宽下界）", async () => {
+    const lateNow = new Date("2026-12-11T16:47:00+08:00");
+    const truncatedEnd = new Date("2026-12-11T16:30:00+08:00");
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("old", "昨天的旧闻", ["foundry"], "2026-12-10T16:00:00+08:00"));
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now: lateNow, windowEnd: truncatedEnd, chat });
+    expect(r.eventCount).toBe(0);
+    expect(r.budgetReason).toBe("no-new-events");
+    expect(chat).not.toHaveBeenCalled();
+  });
 });
 
 describe("R23 / B5 预算", () => {

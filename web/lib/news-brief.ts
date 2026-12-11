@@ -109,13 +109,13 @@ export function subscriptionMatchesEvents(sub: SubRow, events: EventRow[]): Even
   return events.filter((e) => matchesSubscription(selected, eventTagSlugs(e)));
 }
 
-async function eventsForSub(sub: SubRow, start: Date, end: Date): Promise<EventRow[]> {
+async function eventsForSub(sub: SubRow, start: Date, upper: Date): Promise<EventRow[]> {
   const selected = tagsOf(sub).filter((s) => tagBySlug(s)?.category !== "product_type");
   if (selected.length === 0) return [];
   const expanded = [...new Set(selected.flatMap((s) => [s, ...descendantSlugs(s)]))];
   const rows = (await prisma.newsItem.findMany({
     where: {
-      lastSeenAt: { gte: start, lte: end },
+      lastSeenAt: { gte: start, lte: upper },
       tags: { some: { tag: { slug: { in: expanded } } } },
     },
     include: { tags: { include: { tag: true } } },
@@ -123,6 +123,28 @@ async function eventsForSub(sub: SubRow, start: Date, end: Date): Promise<EventR
     take: NEWS_BUDGET.eventsPerDomain,
   })) as unknown as EventRow[];
   return subscriptionMatchesEvents(sub, rows);
+}
+
+/**
+ * 事件查询的实际上界：**不得早于本轮落库时刻**。
+ *
+ * 简报是热点 pipeline 的最后一个阶段：DS 先 `POST /api/news/ingest`（Web 以
+ * `lastSeenAt = new Date()` 落库），再 `POST /api/news/brief`。而窗口结束时刻
+ * 由 DS 的 `_brief_window_end` 给出——定时轮固定 08:30／16:30、手动轮按 30 分钟
+ * **向下取整**。于是同一轮的 `lastSeenAt` 系统性晚于 `windowEnd`：
+ *
+ * - 16:47 手动触发 ⇒ `windowEnd=16:30`，`lastSeenAt=16:47`（晚 17 分钟）；
+ * - 08:30 定时轮跑完 pipeline 才落库 ⇒ `lastSeenAt≈08:31`（晚 1 分钟）。
+ *
+ * 若查询直接用 `lte: windowEnd`，本轮自己写入的事件永远被排除在外，每轮都落到
+ * `no-new-events` 分支——简报不会产出，而运行账本会把这次假阴性记成"本窗口确实
+ * 没有新增"。2026-12-11 装载后的真实链路一轮就复现了（25 条已入库、`eventCount=0`）。
+ *
+ * 上界取 `max(windowEnd, now)`：幂等键仍用 `windowEnd`（重放不漂移），
+ * 但事件匹配覆盖本轮刚落库的记录。窗口起点不变。
+ */
+function eventsUpperBound(windowEnd: Date, now: Date): Date {
+  return windowEnd.getTime() >= now.getTime() ? windowEnd : now;
 }
 
 function formatTime(d: Date | null): string {
@@ -360,8 +382,9 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
     }
 
     const withEvents: BatchItem[] = [];
+    const upper = eventsUpperBound(end, now);
     for (const sub of subs) {
-      const events = await eventsForSub(sub, start, end);
+      const events = await eventsForSub(sub, start, upper);
       if (events.length === 0) {
         base.skippedCount += 1;
         continue;
