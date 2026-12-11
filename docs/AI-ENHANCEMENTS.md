@@ -1,7 +1,7 @@
 # AI 对话质量与五领域资讯助手（方案定稿，2026-12-11）
 
 > **身份**：R22／R23 的展开设计稿，需求口径以 [PLAN.md](PLAN.md) 为准，逐项状态只在 [FIX-LEDGER.md](FIX-LEDGER.md) 维护。
-> **状态**：**R22 A1–A9 与 R23 B1–B7 已实施（2026-12-11）**；离线全量门禁 `gate1-173-1211-1647.out` 全绿（Web 908/908、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与真实采集未进入离线 CI；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
+> **状态**：**R22 A1–A9 与 R23 B1–B7 已实施、已装载、已真实链路验证（2026-12-11）**。正式 DS／Web 均为 `r22r23-1211-cand`，迁移 12→14；隔离 35/35、冒烟 8/8。装载后真实链路暴露并修掉 **2 个真实缺陷**（简报窗口错位导致每期 `no-new-events`；决策上下文漏抽「三年／两成／我持有」并把「要不要」误当约束），修复后真实 LLM 一轮生成 4 条带 18 条证据回链的简报、对话按「3 年期限」作答。全量离线门禁 `gate1-177-1211-1838.out` 全绿（Web 916/916、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与 bad-case 评估不进离线 CI；本次真实链路是一次手动触发，不替代定时窗口自然证据；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
 > **已确认**：首批五个领域为半导体、黄金、AI、稀有金属、红利；默认个人档案为投资新手；采用全局个人档案＋会话决策上下文。其余预算与留存默认值按本文建议登记。
 > **结论**：两项增强均已在现有 Agent／热点链路上落地，未重做五角色研究引擎，也未改变个人单机部署边界。
 > **行号口径**：本文引用的代码行号是设计期快照（`HEAD=9eead73`）；A1–A9／B1–B7 实施后行号已变化，当前以代码与测试文件为准，不把旧行号当现值。
@@ -601,13 +601,24 @@ type DecisionContext = {
 | R22 A6–A7 | 迁移 `20261211090000_r22_investor_memory`；`web/lib/investor-profile.ts`、`web/lib/decision-context.ts`；`/api/profile`、`/settings/profile`；`ChatSession.decisionContext` | `investor-profile.test.ts`、`decision-context.test.ts`、`profile/route.test.ts`、`route.test.ts` |
 | R22 A8–A9 | `web/quality/bad-cases.json`（12 条固定 case）、`web/lib/quality-cases.test.ts`、`web/scripts/eval-answer-quality.mjs`（手动真实 LLM，不进 CI）；技能默认 `hybrid`、`CHAT_TEMPERATURE` 可覆盖 | `quality-cases.test.ts`（13）、`skills.test.ts`；离线门禁不调用真实 LLM |
 | R23 B1–B2 | 迁移 `20261211120000_r23_news_subscription`；`web/lib/news-tags.seed.json` 单一数据源；`web/lib/news-tags.ts` 五领域、子标签、别名、规则命中与模糊候选 | `news-tags.test.ts`（8） |
-| R23 B3–B6 | `web/lib/news-subscriptions.ts`、`news-ingest.ts`、`news-brief.ts`、`news-feed.ts`；BFF `/api/news/{tags,subscriptions,ingest,brief,feed,retention}`；`web/app/news/NewsFeed.tsx` 与 `/news` 页面 | `news-subscriptions.test.ts`（7）、`news-ingest.test.ts`（8）、`news-brief.test.ts`（14）、`routes.test.ts`（5）、`NewsFeed.test.tsx`（9） |
+| R23 B3–B6 | `web/lib/news-subscriptions.ts`、`news-ingest.ts`、`news-brief.ts`、`news-feed.ts`；BFF `/api/news/{tags,subscriptions,ingest,brief,feed,retention}`；`web/app/news/NewsFeed.tsx` 与 `/news` 页面 | `news-subscriptions.test.ts`（7）、`news-ingest.test.ts`（8）、`news-brief.test.ts`（16，装载后新增 2 条窗口回归）、`routes.test.ts`（5）、`NewsFeed.test.tsx`（9） |
 | R23 B7 | `web/lib/news-retention.ts`：90 天，固定 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序 | `news-retention.test.ts`（3） |
 | DS 事件投影与回调 | `data-service/app/hotspot/news_events.py`、`pipeline.py` 的 `newsEvents` 投影与独立 ingest／brief 回调；不改热点 `items` 25 条契约 | `test_news_projection.py`（15）、`test_news_brief.py`（23）；`test_w1_http_egress.py` 结构锁 61/61 |
 
-**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`；本轮未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传。
+**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`。**装载后补记**：真实链路修掉 2 个缺陷后回执 `gate1-177-1211-1838.out` 全绿（Vitest **916/916**）。
 
-**边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。
+### 6.2 装载与真实链路验证（2026-12-11）
+
+装载到 DS／Web `r22r23-1211-cand`（迁移 12→14），隔离 35/35、冒烟 8/8，装载后 `Product=45,972` 与六类行数未变。**真实链路跑通后暴露并修掉 2 个离线测试没覆盖的真实缺陷**：
+
+| 缺陷 | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| 简报窗口错位 | 25 条事件已入库，简报却 `eventCount=0` 且记成 `no-new-events` | 简报是 pipeline 最后一阶段，`lastSeenAt`（落库时刻）系统性晚于 `_brief_window_end` 给出的 `windowEnd`；旧实现 `lte: windowEnd` 把本轮自写事件全排除，**每期必然发作** | `eventsUpperBound()` 上界取 `max(windowEnd, now)`；幂等键仍用 `windowEnd`，窗口起点不变 |
+| 决策上下文漏抽＋误抽 | 「三年／仓位两成／我持有」全漏并被写进 `missing` 反问；「要不要继续拿」被记成约束 | 期限只认阿拉伯数字、仓位只认 `%`、持有只认「已经持有」；约束用子串匹配，疑问短语里的「不要／不能」被当成用户约束 | 新增 `smallNumber()` 支持中文数字与成数、口语持有；剔除疑问短语与问句；`missing` 只列「本轮没说且档案里也没有」的项 |
+
+修复后真实链路：`eventCount=19／generatedCount=4／llmCalls=1`，4 条简报 `degraded=false`、`model=deepseek-flash`、18 条 `EvidenceLink` 与 `evidenceIdsJson` 完全一致；红利订阅因该窗口无红利事件而跳过（数据事实，不是缺陷）。`/news` SSR 渲染真实摘要正文；`/api/profile` 读写与白名单／枚举校验通过；决策对话落库 `horizon=3y`／`weightPct=20`／`held=true`／`constraints=[]`／`missing=[]`，助手 2,130 字回复按 3 年期限给结论。两条缺陷均有回归测试并做过反向验证（回退修复后精确翻红、还原后通过）。详见 [装载与真实链路验证](history/2026-12-11-R22R23装载与真实链路验证.md)。
+
+**边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
 ## 7. 端到端验收样例
 
