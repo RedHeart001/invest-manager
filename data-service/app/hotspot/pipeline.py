@@ -29,6 +29,7 @@ from ..utils.limiter import get_limiter
 from ..utils.timeout import run_with_timeout
 from ..utils.timeutil import beijing_today
 from . import llm_client
+from .news_events import EVENT_PROJECTION_LIMIT, project_news_events
 
 load_env()  # 读取 data-service/.env 与 ../web/.env（TAVILY_API_KEY 别名已统一）
 
@@ -429,6 +430,12 @@ def merge_news(attempts: list[dict], limit: int = NEWS_LIMIT) -> dict:
         note = None
     return {
         "items": items,
+        # R23 / B4：截断前的有界投影。`items` 仍受 NEWS_LIMIT 约束，热点行为不变；
+        # 订阅阶段用 `events`，避免小众领域在 25 条汇总前就被挤掉。
+        "events": [
+            {k: g[k] for k in ("title", "summary", "url", "time", "via")}
+            for g in kept[:EVENT_PROJECTION_LIMIT]
+        ],
         "sources": arrived,
         "source": arrived[0] if arrived else "none",
         "missing": missing,
@@ -1050,19 +1057,80 @@ def build_items(
     return items, notes, {**_board_path_stats(forms), "legs": _board_leg_stats(legs)}
 
 
-def emit_ingest(payload: dict) -> dict:
+def _ingest_headers() -> dict:
     headers = {"Content-Type": "application/json"}
     if INGEST_TOKEN:
         headers["x-ingest-token"] = INGEST_TOKEN
+    return headers
+
+
+def _brief_window_end(trigger: str) -> str:
+    """与 Web 的简报幂等键对齐：定时轮用 08:30／16:30，手动轮按 30 分钟取整。"""
+    now = datetime.now(TZ)
+    if trigger == "pre-market":
+        target = now.replace(hour=8, minute=30, second=0, microsecond=0)
+    elif trigger == "post-market":
+        target = now.replace(hour=16, minute=30, second=0, microsecond=0)
+    else:
+        target = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+    return target.isoformat(timespec="seconds")
+
+
+def _emit_news_stage(items: list[dict], trigger: str, window_end: str) -> dict:
+    """事件投影 → Web 落库 → 共享简报。任何失败都只写进 `news` 状态，不改热点结局。"""
+    out: dict = {"ingested": 0, "brief": None, "error": None}
+    if not items:
+        out["error"] = "no-events"
+        return out
+    try:
+        r = requests.post(
+            f"{WEB_BASE_URL}/api/news/ingest",
+            json={"items": items, "trigger": trigger, "windowEnd": window_end},
+            headers=_ingest_headers(),
+            timeout=30,
+            proxies=direct_proxies(),
+        )
+        r.raise_for_status()
+        body = r.json() or {}
+        out["ingested"] = int(body.get("inserted", 0) or 0)
+        out["skipped"] = int(body.get("skipped", 0) or 0)
+        out["byDomain"] = body.get("byDomain") or {}
+    except Exception as e:  # noqa: BLE001
+        out["error"] = f"{type(e).__name__}: {str(e)[:120]}"
+        return out
+    try:
+        r = requests.post(
+            f"{WEB_BASE_URL}/api/news/brief",
+            json={"windowEnd": window_end, "trigger": trigger},
+            headers=_ingest_headers(),
+            timeout=120,
+            proxies=direct_proxies(),
+        )
+        r.raise_for_status()
+        out["brief"] = r.json()
+    except Exception as e:  # noqa: BLE001
+        out["briefError"] = f"{type(e).__name__}: {str(e)[:120]}"
+    return out
+
+
+def emit_ingest(payload: dict) -> dict:
+    # R23：`newsEvents` 是 data-service 的截断前投影，不属于热点 digest 落库契约；
+    # 从热点回调体里剥掉，再由 `_emit_news_stage` 走独立事件／简报端点。
+    news_events = payload.get("newsEvents") if isinstance(payload.get("newsEvents"), list) else []
+    news_window = str(payload.get("newsWindowEnd") or _brief_window_end(str(payload.get("trigger") or "manual")))
+    hotspot_payload = {k: v for k, v in payload.items() if k not in ("newsEvents", "newsWindowEnd")}
     r = requests.post(
         f"{WEB_BASE_URL}/api/hotspots/ingest",
-        json=payload,
-        headers=headers,
+        json=hotspot_payload,
+        headers=_ingest_headers(),
         timeout=30,
         proxies=direct_proxies(),
     )
     r.raise_for_status()
-    return r.json()
+    body = r.json()
+    if news_events:
+        body["news"] = _emit_news_stage(news_events, str(payload.get("trigger") or "manual"), news_window)
+    return body
 
 
 def run_pipeline(trigger: str = "manual") -> dict:
@@ -1075,6 +1143,8 @@ def run_pipeline(trigger: str = "manual") -> dict:
         timeout_s = 300.0
     deadline = time.monotonic() + timeout_s
     news = fetch_news(deadline=deadline)
+    # R23 / B4：在 TOPIC_LIMIT 之前留一份有界事件投影；不改变现有热点 `items` 契约。
+    projected = project_news_events(news)
     struct = structure_topics(news["items"], deadline=deadline)
     items, board_notes, board_paths = build_items(struct["topics"], news, deadline=deadline)
     # CR8-1：旧实现把三件不相干的事 OR 成一个 `degraded`、再把三类 note 拼成一条
@@ -1107,6 +1177,9 @@ def run_pipeline(trigger: str = "manual") -> dict:
         "note": "；".join(dict.fromkeys(shown))[:500] or None,
         "items": items,
     }
+    if projected:
+        payload["newsEvents"] = projected
+        payload["newsWindowEnd"] = _brief_window_end(trigger)
     result = {
         "date": payload["date"],
         "trigger": trigger,
@@ -1130,10 +1203,12 @@ def run_pipeline(trigger: str = "manual") -> dict:
         "reasons": reasons,
         "tookMs": int((time.time() - started) * 1000),
     }
-    if items:
+    if items or projected:
         try:
             resp = emit_ingest(payload)
             result["ingested"] = resp.get("inserted", 0)
+            if resp.get("news"):
+                result["news"] = resp["news"]
         except Exception as e:  # noqa: BLE001
             result["ingested"] = 0
             result["note"] = ((result["note"] + "；") if result["note"] else "") + (
@@ -1141,5 +1216,6 @@ def run_pipeline(trigger: str = "manual") -> dict:
             )
     else:
         result["ingested"] = 0
+    result["newsEvents"] = len(projected)
     result["finishedAt"] = datetime.now(TZ).isoformat(timespec="seconds")
     return result
