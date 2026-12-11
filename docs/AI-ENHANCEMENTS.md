@@ -1,10 +1,10 @@
 # AI 对话质量与五领域资讯助手（方案定稿，2026-12-11）
 
 > **身份**：R22／R23 的展开设计稿，需求口径以 [PLAN.md](PLAN.md) 为准，逐项状态只在 [FIX-LEDGER.md](FIX-LEDGER.md) 维护。
-> **状态**：范围与落地计划已定稿，**未实施**。本轮只做代码与上游资料只读复核，未改代码、未跑真实采集或真实 LLM、未写业务数据。
+> **状态**：**R22 A1–A9 与 R23 B1–B7 已实施（2026-12-11）**；离线全量门禁 `gate1-173-1211-1647.out` 全绿（Web 908/908、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与真实采集未进入离线 CI；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
 > **已确认**：首批五个领域为半导体、黄金、AI、稀有金属、红利；默认个人档案为投资新手；采用全局个人档案＋会话决策上下文。其余预算与留存默认值按本文建议登记。
-> **结论**：两项增强都可行，不需要重做现有 Agent。先做「对话证据链＋个人档案」，再做「五领域资讯订阅最小闭环」，跨期趋势等有历史快照后再上。
-> **行号口径**：本文引用的代码行号按 `HEAD=9eead73` 现查；该提交只改文档，代码与 `47b1b4a` 相同。代码改动后必须重查，不把旧行号当现值。
+> **结论**：两项增强均已在现有 Agent／热点链路上落地，未重做五角色研究引擎，也未改变个人单机部署边界。
+> **行号口径**：本文引用的代码行号是设计期快照（`HEAD=9eead73`）；A1–A9／B1–B7 实施后行号已变化，当前以代码与测试文件为准，不把旧行号当现值。
 
 ## 1. 本轮定稿与边界
 
@@ -479,7 +479,7 @@ type DecisionContext = {
 - 历史：按日期查看当时快照，不用新信息回写旧结论。
 - 降级：来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。
 - 覆盖：显示本期覆盖的资产类型与来源，未覆盖的资产不冒充「没有消息」。
-- 首期可直接在现有热点页增加「我的领域」区块，或新建 `/news`；无论哪种，必须复用同一 BFF 与 SSE，不新建第二套采集入口。
+- 首期界面取**新建 `/news` 一级页**（已实施）；复用同一 BFF 与 SSE，不新建第二套采集入口。
 
 ### 5.7 安全与隐私
 
@@ -588,10 +588,26 @@ type DecisionContext = {
 | A8–A9 | 评估脚本与固定 fixture；技能路由与模型配置 | bad-case 套件；`web/lib/skills.test.ts`；真实 LLM A/B 不进入离线 CI |
 | B1–B2 | `web/prisma/migrations/<实施日>_r23_news_subscription/`、`web/lib/news-tags.ts`、种子脚本 | `web/lib/news-tags.test.ts`、迁移副本演练 |
 | B3–B6 | `data-service/app/hotspot/` 事件投影与简报阶段、`web/lib/news*.ts`、BFF 路由、`web/app/news/` 或热点页区块 | `data-service/tests/test_news_projection.py`、`test_news_brief.py`、`web/lib/news-ingest.test.ts`、`web/app/HotspotFeed.test.tsx` 或 `web/app/news/NewsFeed.test.tsx` |
-| B7 | 90 天清理任务与验收脚本 | `data-service/tests/test_news_retention.py`、跨领域去重端到端 |
+| B7 | 90 天清理任务与验收脚本 | `web/lib/news-retention.test.ts`、跨领域去重端到端 |
 | C1–C4 | `web/lib/theme-snapshot.ts`、`web/lib/scenario.ts`、快照与情景 API | 指标重算、证据校验、历史回看不回写 |
 
 **提交边界**：每一步单独提交；A6／A7 的迁移单独一笔，不与聊天路由改动混提；B1 的迁移单独一笔；不把 `.env`、数据库、备份、锁文件或真实采集产物带入提交。
+
+### 6.1 实施记录（2026-12-11）
+
+| 项 | 已落地 | 离线验收 |
+|---|---|---|
+| R22 A1–A5 | `web/lib/tools.ts` 研报证据与热点／持仓／行情时点；`web/lib/serialize-tool-result.ts`；`web/lib/context-budget.ts`；聊天路由单触发与 `task` 事件；`web/lib/gateway.ts` 回答契约；`web/app/chat/ChatUI.tsx` 任务状态去重与完成卡片 | `serialize-tool-result.test.ts`、`tools-research.test.ts`、`route.test.ts`、`ChatUI.test.tsx`、`context-budget` 既有套件 |
+| R22 A6–A7 | 迁移 `20261211090000_r22_investor_memory`；`web/lib/investor-profile.ts`、`web/lib/decision-context.ts`；`/api/profile`、`/settings/profile`；`ChatSession.decisionContext` | `investor-profile.test.ts`、`decision-context.test.ts`、`profile/route.test.ts`、`route.test.ts` |
+| R22 A8–A9 | `web/quality/bad-cases.json`（12 条固定 case）、`web/lib/quality-cases.test.ts`、`web/scripts/eval-answer-quality.mjs`（手动真实 LLM，不进 CI）；技能默认 `hybrid`、`CHAT_TEMPERATURE` 可覆盖 | `quality-cases.test.ts`（13）、`skills.test.ts`；离线门禁不调用真实 LLM |
+| R23 B1–B2 | 迁移 `20261211120000_r23_news_subscription`；`web/lib/news-tags.seed.json` 单一数据源；`web/lib/news-tags.ts` 五领域、子标签、别名、规则命中与模糊候选 | `news-tags.test.ts`（8） |
+| R23 B3–B6 | `web/lib/news-subscriptions.ts`、`news-ingest.ts`、`news-brief.ts`、`news-feed.ts`；BFF `/api/news/{tags,subscriptions,ingest,brief,feed,retention}`；`web/app/news/NewsFeed.tsx` 与 `/news` 页面 | `news-subscriptions.test.ts`（7）、`news-ingest.test.ts`（8）、`news-brief.test.ts`（14）、`routes.test.ts`（5）、`NewsFeed.test.tsx`（9） |
+| R23 B7 | `web/lib/news-retention.ts`：90 天，固定 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序 | `news-retention.test.ts`（3） |
+| DS 事件投影与回调 | `data-service/app/hotspot/news_events.py`、`pipeline.py` 的 `newsEvents` 投影与独立 ingest／brief 回调；不改热点 `items` 25 条契约 | `test_news_projection.py`（15）、`test_news_brief.py`（23）；`test_w1_http_egress.py` 结构锁 61/61 |
+
+**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0。工作树 `6c28152 dirty=7`；本轮未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传。
+
+**边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。
 
 ## 7. 端到端验收样例
 
@@ -694,16 +710,15 @@ type DecisionContext = {
 
 ### 9.3 仍需主人决定
 
-1. **实施启动时间**：是否按本计划直接开工，先做 A1，还是先做 A6 个人档案。
-2. **界面位置**：五领域资讯放在现有热点页的「我的领域」区块，还是新建 `/news` 一级页。
-3. **是否保留现有五角色研报引擎**：本方案默认保留，只改聊天证据返回与通知，不重做研究引擎。
+1. **是否保留现有五角色研报引擎**：本方案默认保留，只改聊天证据返回与通知，不重做研究引擎。
+2. **R23 阶段 C 的启动时间**：需至少 7 天（周窗口比较）与 30 天（主题快照）真实历史，当前只建表不产出。
 
-如果主人没有额外偏好，建议按「A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 → B1」顺序开工；A6 个人档案与 A7 会话上下文合并一次迁移。
+已决：实施已在 2026-12-11 按「A1 → … → A9 → B1 → … → B7」完成，资讯界面取**新建 `/news` 一级页**（与热点页复用同一 BFF 与 SSE，不新建第二套采集入口）；A6 个人档案与 A7 会话上下文合并为一次迁移。
 
 ## 10. 本轮未做
 
-- 未修改代码、未新增数据库迁移、未运行测试或构建。
-- 未触发真实采集、真实 LLM、研报、热点、备份或恢复。
-- 未写业务数据或运行状态；未改 `.env`、数据库、B2 凭据或锁文件。
-- 未安装任何 GitHub skill；本文只做复用评估与设计。
+- 未跑真实采集、真实 LLM、研报、热点、备份或恢复；未构建／装载容器，正式服务仍是 `cr1056-1209-cand`。
+- 未写生产业务数据或运行状态；未改 `.env`、数据库、B2 凭据或锁文件。
+- 未安装任何 GitHub skill。
+- R23 阶段 C（跨期趋势与条件式情景）未做，`ThemeSnapshot`／`Scenario` 只有表结构，不伪造历史。
 - 未改变现有热点、研报、会话与个人单机部署边界。

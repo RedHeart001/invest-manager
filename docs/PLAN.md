@@ -37,10 +37,10 @@
 | R19 | **热点「去分析」携带上下文**：热点卡的「去分析」此前只跳 `related[0]` 详情页的 `#research` 锚点，不触发分析、不带这条热点的上下文（CR8-2 2026-09-30 定档＝只改名、接口与跳转一律不动）。需求变更：改跳 `/chat?prompt=<热点标题＋摘要>`（URL 编码），chat 页读到后**只预填输入框、不自动发送**，发送仍由用户确认、走现有流式链路 ⇒ 零新增 LLM 调用点、不触 C32。按钮字面「去分析 <标的>」**一字不改**（屏上文案归主人，且 `test-p3.mjs` 的「去分析入口」断言保持绿） | **2026-11-02 主人定档**（BACKLOG-PLAN §2.7 P3；推翻 CR8-2 旧拍板的「跳转一律不动」半句——旧拍板原文不回改，本行即更正位） | `web/app/HotspotFeed.tsx`（href 改 `/chat?prompt=`）、`web/app/chat/page.tsx`（`searchParams` 取 `prompt` 传 prop）、`web/app/chat/ChatUI.tsx`（`initialInput` 预填） |
 | R20 | **详情页股票 PE 历史分位（近似口径）**：`stock` 详情页现状区在 PE(TTM) 之后加「PE分位(近N年·近似)」槽位＋一行口径说明。**数学口径**＝假设盈利（TTM）不变，`histPE_i = peTtm × close_i/priceNow` ⇒ peTtm>0 时 PE 分位恒等于价格分位，实现只比价格；分位＝`round(100×count(close_i<priceNow)/N)`（严格小于、含末根）。**一律 null**（C4）：peTtm≤0/非有限（亏损股）、现价无效、有效日线 <120 根；窗口标签按**实得跨度**说（请求 3 年只拿到 8 个月就写「近8个月」，不谎称）。**签名＝三参** `computePePercentile(peTtm, priceNow, history)`（BACKLOG 底稿的两参缺现价算不出）。取数＝详情页 SSR 第 7 腿 `getKlineRange`（−1095 天，沿用 kline.ts 45s 预算与 30 分钟复查窗口），既有 6 腿与 ProductCharts 一字不动（C32 不受影响）；代价＝冷缓存首访某股 2 发东财 K 线（并发不叠 TTFB）、暖缓存 0 发 | **2026-11-12 主人拍板「接受近似并如实标注」**（BACKLOG-PLAN §2.5 P5；屏上标签带「近似」＋整行口径说明：盈利不变假设／财报季失真／实得 bar 数与起止） | `web/lib/metrics.ts`（新，纯函数）＋`web/lib/metrics.test.ts`（24 枚，含 peTtm 无关性牙齿）＋`web/app/product/[type]/[code]/page.tsx`（第 7 腿＋stats 槽位＋口径行）＋`web/lib/kline.ts`（`isoAddDays` 改 export）；实机两臂已验（600519 显示 51%·近3年·726 根；亏损股 601111 两处皆不出现） |
 | R21 | **异机／异地加密备份的可复现调用层**：当前 B2 加密备份已手工跑通（2026-12-05 实测：上传 50s／31.2 MiB，取回 7m44s，隔离卷恢复逐表行数全等），但**调用逻辑没有一处入库**——仓库地址、密码文件路径约定、前置校验、失败处理全部只存在于一次性命令里。要求：新增**宿主机侧**脚本固化"读 `backups/state.json` → 确认 `ok=true` 且 `outcome=completed` → 只挑本轮新产生且 `integrity_check=ok` 的快照 → restic 上传 → 记录结果"这条链，使半年后可按仓库内容重建整套备份。<br>**硬边界（全部不得违反）**：①密钥与仓库密码**只写路径约定、值一律不入库**（实际值在 `C:\Users\admin\.config\restic\`）；②**不做远端 `forget`／`prune`**，第一期只增不删（`deleteFiles` 权限与保留策略错误会毁掉唯一副本）；③**不做自动恢复演练**，仅保留手动抽查；④**不动 DS 容器内 `SCHEDULERS_ENABLED` 与 03:30 备份调度**，宿主机任务独立；⑤**失败只记状态、不无限重试、不影响本机备份**；⑥脚本不打包进任何镜像（根 `scripts/` 不在 `data-service/Dockerfile:36,38` 与 `web/Dockerfile` 的 COPY 范围内，需在验收中实证） | **2026-12-05 主人选定方案 B**（B2 + restic 演练已通过，A5 八条判据成立；本条只做"调用层入库"，不含首次备份与首次恢复） | 根 `scripts/backup-upload.ps1`（新建，宿主机调用）＋`docs/CONSTRAINTS.md` 追加部署约束＋`docs/FIX-LEDGER.md` 登记状态；**`backups/`、`.env`、密钥文件一律不入库** |
-| R22 | **AI 对话升级为证据化决策助手＋全局个人档案**：当前聊天只拿到研报评级与摘要，工具结果又整体截到 4000 字符，回答容易模板化。要求：① `get_research_report` 有界返回分析师、多空、风险、缺口、`asOf`；② 工具结果结构化压缩，始终合法 JSON，保留来源／时点／风险；③ 回答先直接结论，再给关键证据、主要反证／风险、条件式行动、数据缺口；简单查询不套模板；④ 全局个人档案 `UserProfile`／`ProfileChange`，默认新手，只保存用户明确提供或确认的表达偏好与投资约束；⑤ 会话级保存期限、风险、成本、仓位、约束与缺失项，长历史裁剪后仍可用；⑥ 深度研究只保留一个触发 owner，`intent` 改任务状态。**不做**确定性买卖指令、未经校准的概率、自动交易；新手不等于保守型。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 主人确认五领域、默认新手与全局档案；设计完成，未实施** | `web/lib/tools.ts`、`web/app/api/chat/route.ts`、`web/lib/gateway.ts`、`web/lib/context-budget.ts`、`web/lib/investor-profile.ts`、`web/app/api/profile/route.ts`、`web/app/settings/profile/`、`web/prisma/schema.prisma`（档案＋决策上下文迁移）、对应测试与评估集 |
-| R23 | **按产品类型／领域标签的五领域资讯订阅与情景助手**：现有热点 fusion／摘要／调度可复用，但原始资讯未持久化、标签不受控、无跨期快照。要求：① 受控产品类型／领域／事件主题标签，标签别名与父子层级，产品多对多；② 原始资讯、来源观察、订阅、采集运行、简报、证据关系落库；③ 每窗口共享采集、URL／内容哈希去重、一次摘要，不按订阅重复购买；④ 复用热点调度窗口，独立阶段与预算；⑤ 有历史后输出「后续情景与观察点」，含假设、观察指标、触发、失效、证据 ID，服务端校验；初版不输出精确概率。首期五领域＝半导体、黄金、AI、稀有金属、红利；只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；预算与 90 天留存按设计稿默认值。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 主人确认五领域与资产范围；设计完成，未实施** | `web/prisma/schema.prisma`（新表与迁移）、`data-service/app/hotspot/`（事件投影与简报阶段）、`web/lib/news*.ts`、`web/app/news/`、BFF 路由与 SSE |
+| R22 | **AI 对话升级为证据化决策助手＋全局个人档案**：当前聊天只拿到研报评级与摘要，工具结果又整体截到 4000 字符，回答容易模板化。要求：① `get_research_report` 有界返回分析师、多空、风险、缺口、`asOf`；② 工具结果结构化压缩，始终合法 JSON，保留来源／时点／风险；③ 回答先直接结论，再给关键证据、主要反证／风险、条件式行动、数据缺口；简单查询不套模板；④ 全局个人档案 `UserProfile`／`ProfileChange`，默认新手，只保存用户明确提供或确认的表达偏好与投资约束；⑤ 会话级保存期限、风险、成本、仓位、约束与缺失项，长历史裁剪后仍可用；⑥ 深度研究只保留一个触发 owner，`intent` 改任务状态。**不做**确定性买卖指令、未经校准的概率、自动交易；新手不等于保守型。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 已实施：A1–A9 代码与离线测试通过；真实 LLM A/B 仅手动脚本** | `web/lib/tools.ts`、`web/app/api/chat/route.ts`、`web/lib/gateway.ts`、`web/lib/context-budget.ts`、`web/lib/investor-profile.ts`、`web/app/api/profile/route.ts`、`web/app/settings/profile/`、`web/prisma/schema.prisma`（档案＋决策上下文迁移）、对应测试与评估集 |
+| R23 | **按产品类型／领域标签的五领域资讯订阅与情景助手**：现有热点 fusion／摘要／调度可复用，但原始资讯未持久化、标签不受控、无跨期快照。要求：① 受控产品类型／领域／事件主题标签，标签别名与父子层级，产品多对多；② 原始资讯、来源观察、订阅、采集运行、简报、证据关系落库；③ 每窗口共享采集、URL／内容哈希去重、一次摘要，不按订阅重复购买；④ 复用热点调度窗口，独立阶段与预算；⑤ 有历史后输出「后续情景与观察点」，含假设、观察指标、触发、失效、证据 ID，服务端校验；初版不输出精确概率。首期五领域＝半导体、黄金、AI、稀有金属、红利；只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；预算与 90 天留存按设计稿默认值。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 已实施 B1–B7；C 等 7／30 天真实历史** | `web/prisma/schema.prisma`（新表与迁移）、`data-service/app/hotspot/`（事件投影与简报阶段）、`web/lib/news*.ts`、`web/app/news/`、BFF 路由与 SSE |
 
-> **R22／R23 的口径**：2026-12-11 主人确认首批五领域（半导体、黄金、AI、稀有金属、红利）、A 股／股票与权益类基金范围、受控标签、全局个人档案＋默认新手，以及预算与留存默认值；当前只有设计稿，**未写代码、未新增迁移、未排期**。实施启动时间与资讯界面位置仍待定；两项都不得破坏现有热点、研报、会话与个人单机部署边界。
+> **R22／R23 的口径**：2026-12-11 主人确认首批五领域（半导体、黄金、AI、稀有金属、红利）、A 股／股票与权益类基金范围、受控标签、全局个人档案＋默认新手，以及预算与留存默认值；同日完成 R22 A1–A9 与 R23 B1–B7，离线门禁 `gate1-173-1211-1647.out` 全绿。R23 阶段 C（7／30 天趋势与情景）等真实历史后再开；两项都不得破坏现有热点、研报、会话与个人单机部署边界。
 
 > R16/R17 是 R5（加载反馈）的收尾对应项：R5 管"等待开始时必须有反馈"，R16/R17 管"等待结束时必须如实、且有出口"。三条共同构成完整的加载/等待体验约定。
 
@@ -110,8 +110,8 @@
 - `HotspotDigest`：热点摘要（id, date, title, summary, sourceUrls JSON, relatedCodes JSON）
 - `ResearchReport`：深度研报（id, **type**, code, date, rating, summary, fullReport JSON, status[running/done/failed]）——按 **type+code+date** 去重（C26）
 - `ChatSession` / `ChatMessage`：统一 Agent 对话历史（含工具调用记录）
-- **R22 计划（未迁移）**：`UserProfile` 单行全局档案＋`ProfileChange` 修改审计；`ChatSession.decisionContext` 会话决策上下文。新模块 `web/lib/investor-profile.ts`，不覆盖现有产品画像 `web/lib/profile.ts`。
-- **R23 计划（未迁移）**：`NewsSource`、`NewsItem`、`NewsObservation`、`Tag`、`TagAlias`、`NewsItemTag`、`ProductTag`、`Subscription`、`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink`；资讯索引独立于 `Product_fts`。
+- **R22（迁移 `20261211090000_r22_investor_memory`）**：`UserProfile` 单行全局档案＋`ProfileChange` 修改审计；`ChatSession.decisionContext` 会话决策上下文。新模块 `web/lib/investor-profile.ts`，不覆盖现有产品画像 `web/lib/profile.ts`。
+- **R23（迁移 `20261211120000_r23_news_subscription`）**：`NewsSource`、`NewsItem`、`NewsObservation`、`Tag`、`TagAlias`、`NewsItemTag`、`ProductTag`、`Subscription`、`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink`；资讯索引独立于 `Product_fts`。B1–B7 已实施，`ThemeSnapshot`／`Scenario` 仅建表，C 阶段等 7／30 天真实历史后再产出。
 - `Watchlist`：自选产品（搜索排序加权）
 - `SearchClickLog`：搜索点击日志（query, code, ts）——点击率进入搜索排序分
 - `KlineDaily`：日 K 增量缓存（code, date, ohlcv, source）——由 Next.js BFF 维护（miss 时回源 data-service 再 upsert），历史日 K 不变只拉增量，详情页秒开；分钟级实时数据仍走内存缓存，不落库。data-service 不写业务库（**不是完全不落盘**：限速计数、热点状态、同步 marker、美股采集检查点与刷新摘要都在它自己的 `runtime/`／`/data/runtime/` 下，随 `.gitignore` 或卷隔离；见「总体架构」与 CONSTRAINTS §D）
@@ -405,7 +405,7 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
   - **一致性哨兵常驻**：**原**「双源核对」按钮的人工比对改由该链每轮自动做，结论常驻显示（按钮与 BFF `/api/quote/verify` 已于 10-17 CR9-115 撤除，不再是当前入口；DS `/quote/verified` 保留但零调用方）；**过不了可信度门的源（格式对、值是空壳，如转债 `今开0.000/成交量0`）不参与取值，但仍出现在 `sources` 里**（R16：不藏）。
   - **跨源拼字段禁止**：现价取 A、量取 B、分时取 C 一律不做——同源内口径都要显式对齐（腾讯分时量额是**累计**、东财是**每分钟增量**即为一例），跨源拼出来的数"看着对、其实错"。
 
-### M9 对话证据链、个人档案与决策上下文（R22，后续增强；设计稿，未实施）
+### M9 对话证据链、个人档案与决策上下文（R22，已实施 A1–A9）
 
 - **问题**：聊天只拿研报评级与摘要，工具结果整体截断，会话不保存期限／风险／成本／仓位约束；模型只能在压缩证据上生成通用表述。
 - **证据链**：`get_research_report` 有界返回分析师、多空、风险、缺口与 `asOf`；热点、基金持仓、行情补齐来源、披露期与时点；工具结果按字段优先级压缩为合法 JSON，标 `truncated`。
@@ -414,9 +414,10 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 - **会话决策上下文**：`ChatSession.decisionContext` 保存任务、标的、期限、风险、成本、仓位、约束、缺失项与上次结论；只保存用户明确提供的信息，未知仓位不编造，普通查询不触发。
 - **输出契约**：先直接结论，再给关键证据、主要反证／风险、条件式行动与数据缺口；简单查询不套模板；不做确定性买卖指令。
 - **编排**：深度研究单触发 owner；`load_skill` 不占数据工具轮次；`intent` 改任务状态；研报完成卡片补一条多／空／风险。
-- **落地顺序**：A1–A5（信息链、序列化、编排、契约、通知）→ A6 全局档案 → A7 会话决策上下文 → A8 评估集 → A9 温度 A/B。A6／A7 建议合并一次迁移。完整方案见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
+- **落地顺序**：A1–A5（信息链、序列化、编排、契约、通知）→ A6 全局档案 → A7 会话决策上下文 → A8 评估集 → A9 温度 A/B。A6／A7 合并一次迁移。完整方案见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
+- **实施状态（2026-12-11）**：A1–A9 代码与离线测试已完成；`UserProfile`／`ProfileChange`／`ChatSession.decisionContext` 随 `20261211090000_r22_investor_memory` 落地。A8 固定 12 条 bad-case，真实 LLM 评估只留 `web/scripts/eval-answer-quality.mjs` 手动入口；A9 默认 `hybrid`，不把真实 A/B 放进离线 CI。
 
-### M10 五领域标签资讯订阅与情景（R23，后续增强；设计稿，未实施）
+### M10 五领域标签资讯订阅与情景（R23，已实施 B1–B7；C 等历史）
 
 - **复用**：现有东财／财联社／Tavily fusion、标题去重、LLM 摘要、热点调度、BFF ingest、SSE 与热点 UI；不另起按订阅运行的采集系统。
 - **首批领域**：半导体、黄金、AI、稀有金属、红利，共五个；黄金覆盖黄金股、黄金 ETF／基金及影响判断的金价与宏观资讯，但不承诺全球黄金市场完整覆盖。
@@ -425,6 +426,7 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 - **调度与预算**：复用热点 08:30／16:30 窗口，资讯阶段独立状态与预算；首期活跃订阅 ≤10（五领域各一个）、每窗口新增简报 LLM ≤2、每日新增 ≤4；无新事件不调用；每领域 ≤20 条事件、单次批量输入 ≤60 条；留存 90 天。
 - **输出**：至少 7 天后做周窗口比较，至少 30 天后给「后续情景与观察点」；每条摘要、情景、行动绑定本次输入集合内的证据 ID；服务端校验，引用不合法整条拒绝；初版不输出精确概率，不输出买卖指令。
 - **覆盖**：首期只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；债券、加密、港股、美股标为实验覆盖或暂不支持。完整方案与验收矩阵见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
+- **实施状态（2026-12-11）**：B1–B7 已落地；迁移 `20261211120000_r23_news_subscription`，`web/lib/news*.ts`、`/api/news/*`、`/news` 页面与 DS 截断前事件投影／回调均已接线。预算、去重、证据校验与 90 天清理有单测；阶段 C 只在有 7／30 天真实历史后做，当前不产出趋势或情景。
 
 ## 界面与交互约定（贯穿所有页面，P1 期间新增）
 
@@ -589,16 +591,17 @@ US_LIST_PAGES=950                # 美股页预算上限；按稳定声明建立
 
 **G6 追加记录（2026-09-20）**：排查确认 akshare `stock_hk_spot_em` **硬编码的 `72.push2` 节点不可达**（同族 `push2delay` / `7.push2` 返回 200 真实数据）——根因非"港股被封"。据此重写 `hk_provider` 为直连 + 多 host 降级并补腾讯备源，hk 形成「东财多 host 主源 + 腾讯备源」双层防线。详细约束见 [CONSTRAINTS.md §C-3](CONSTRAINTS.md)。
 
-### 后续增强设计登记（2026-12-11，设计稿，未实施）
+### 后续增强实施登记（2026-12-11，R22／R23 已实施）
 
 | 项 | 结论 |
 |---|---|
 | R22 对话 | 先修信息链，再调表达：研报证据有界返回、工具结果结构化压缩、决策型回答契约、全局个人档案、会话级决策上下文、深度研究单触发。单独提高 temperature 不能补回已丢失证据。 |
 | R23 资讯 | 复用现有采集、fusion、去重、摘要、调度与回调；新增原始资讯／来源观察、受控标签、订阅、运行账本、跨期快照与证据回链。首批五个领域＝半导体、黄金、AI、稀有金属、红利；不把 `HotspotDigest` 扩成订阅系统。 |
 | 已确认 | 五领域、A 股／股票与权益类基金范围、受控标签＋别名＋父子层级、全局档案＋默认新手、预算与 90 天留存、7／30 天趋势门槛。 |
-| 剩余待定 | 实施启动时间；资讯界面放现有热点页还是新建 `/news`；是否保留现有五角色研报引擎（默认保留，只改聊天证据与通知）。 |
+| 已落地 | R22 A1–A9、R23 B1–B7；资讯界面新建 `/news`，个人档案 `/settings/profile`；离线门禁 `gate1-173-1211-1647.out` 全绿。 |
+| 剩余待定 | 是否调整五角色研报引擎（默认保留，只改聊天证据与通知）；R23 阶段 C 的启动时间。 |
 | 共同边界 | 不输出确定性买卖指令、未经校准的概率或自动交易；不改变个人单机与 Tailscale 访问模式；不制造自然事件、不为验收重复购买上游／LLM。 |
-| 阶段 | A 对话证据链与档案 → B 五领域资讯订阅最小闭环 → C 跨期趋势与情景；C 等有数周历史后再排。 |
+| 阶段 | A 对话证据链与档案 ✅ → B 五领域资讯订阅最小闭环 ✅ → C 跨期趋势与情景（等 7／30 天真实历史）。 |
 | 依据 | 代码与 skill 复用评估、现状证据、数据模型、验收样例与成本边界见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。 |
 
 ### 其他已定稿决策

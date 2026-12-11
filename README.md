@@ -27,6 +27,8 @@ data-service/  Python FastAPI（AkShare/OpenBB 数据适配层，不写业务库
 scripts/       冒烟、离线门禁、docs 扫描、隔离 Compose 验证与 B2 上传脚本
 ```
 
+主要页面：`/`（热点）、`/search`、`/product/[type]/[code]`（详情）、`/watchlist`、`/chat`、`/news`（五领域资讯订阅）、`/settings/profile`（全局个人档案）。资讯与档案的边界见 [docs/AI-ENHANCEMENTS.md](docs/AI-ENHANCEMENTS.md) §6.1：`/news` 只展示已入库事件与简报，`/settings/profile` 只保存你明确提供或确认的信息。
+
 ## 本地启动
 
 > **顺序是「先 web、后 ds」**：ds 启动约 5s 后热点补跑要 `GET` web 的 `/api/hotspots/ingest`，**web 不在**时当天热点补跑直接跳过，且该进程不再重试（当天热点就丢了）。
