@@ -464,7 +464,7 @@ type DecisionContext = {
 - 不为每条事件重新请求板块成分，避免把订阅功能放大成新的东财请求扇出。
 - 不制造自然事件，不为验收重复购买上游或 LLM 请求。
 - LLM 用量账本的目标是记录模型、调用次数、耗时、输入／输出 token 与错误；没有 usage 或单价时费用记 `null`，不能记成 0。**当前落地只可靠记录调用次数、预算原因与错误，成功 `Digest` 另记模型；token、耗时、费用字段尚未接线**，见 §6.3。
-- 首期留存 **90 天**：原始资讯、来源观察、简报、情景与证据关系同一口径；清理按「先证据关系、再简报、再资讯、最后来源观察」顺序，避免悬空引用。
+- 首期留存 **90 天**：原始资讯、来源观察、简报、情景与证据关系同一口径；清理按「先证据关系、再简报、再资讯、最后来源观察」顺序，避免悬空引用。**2026-12-12 批 2 起自动触发**：DS 在 16:30 热点轮收尾调 `POST /api/news/retention`（`_emit_retention_stage`，只在 `post-market` 触发；手动／盘前轮不清理），失败只写 `result["retention"].error`、不改热点结局。仍保留带 token 的手动入口。
 
 ### 5.5 趋势与条件式情景
 
@@ -485,7 +485,7 @@ type DecisionContext = {
 - 每日／每半日摘要：先给本期变化，再给证据和条件式情景；不堆无限信息流。
 - 证据抽屉：点击结论查看对应新闻标题、来源、时间、原文链接与冲突来源。
 - 历史：目标按日期查看当时快照，不用新信息回写旧结论。**当前实现按日期读取当天 16:30 的简报，运行状态仍取最新一轮，不能回看 08:30 或其他实际窗口的状态**；见 §6.3。
-- 降级：目标把来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。**当前可区分无新事件、预算／生成降级和 Web 简报失败；采集级或分来源失败没有独立上屏状态**，见 §6.3。
+- 降级：目标把来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。**当前可区分无新事件、预算／生成降级、Web 简报失败与分来源失败（2026-12-12 批 2 起：DS 把 `merge_news` 的失败逐条随 ingest 回调送出，Web 落进 `CollectionRun` 并在 `/news` 的「本期来源失败」独立成段）**；标签未命中仍无独立上屏状态，见 §6.3。
 - 覆盖：显示本期覆盖的资产类型与来源，未覆盖的资产不冒充「没有消息」。
 - 首期界面取**新建 `/news` 一级页**（已实施）；复用同一 BFF 与 SSE，不新建第二套采集入口。
 
@@ -502,7 +502,7 @@ type DecisionContext = {
 - 浏览器只访问 Web BFF：标签、订阅 CRUD、当前窗口简报、运行状态与 SSE。**当前 feed 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；已移除全局事件流与 `limit`／`cursor` 分页，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
 - **R24（已落地 2026-12-12 批 1）**：原始资讯流作为独立区块另立端点 `GET /api/news/latest?page=&limit=`，只读 `NewsItem`，排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`（`publishedAt` 可空，单按它排会让无发布时间的新条目翻不到），offset 分页＋`total`，非法入参 400。**不把字段回填进 `/api/news/feed`**；不新增表、不加迁移、不改 data-service。视图映射与简报证据链同源（`web/lib/news-items.ts`）。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
-- data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。
+- data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。**2026-12-12 批 2 起** `POST /api/news/ingest` 的 body 多了两个**可选**诊断字段 `sourceFailures`／`startedAt`（供采集账落库与上屏）：非数组／非法时间一律**丢弃不 400**——把「诊断字段坏了」升级成「整批资讯没落库」是拿主链陪葬；缺省时账本明写 `startedAtSource: "unknown"`，不编造采集起点。
 - SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传**；在途请求 `AbortController` 自 2026-12-12 批 1 起已补（`NewsFeed` 与 `LatestNews` 都是 `AbortController`＋请求序号双保险，卸载时取消），残余差异只剩「无 `id:`／`Last-Event-ID` 续传」，见 §6.3。R24 的资讯流区块**只在第 1 页自动刷新**，第 N 页只提示「有新资讯」。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
@@ -623,7 +623,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
-### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批3「决策结构化回答」已更新）
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批2「采集账与来源失败」、批3「决策结构化回答」已更新）
 
 以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
 
@@ -636,7 +636,8 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
 | SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；**没有游标续传**（`NewsFeed` 与 `LatestNews` 的在途请求 `AbortController` 已于 2026-12-12 批 1 补齐，与请求序号构成双保险）。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx`、`web/app/news/LatestNews.tsx`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
-| 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
+| 分来源失败上屏 | **已落地（2026-12-12 批 2）**：`merge_news` 除给人看的 `missing` 文案外另出结构形 `failures: [{source, reason}]`（同源同处、用途不同），`run_pipeline` 把它与采集起点随**现有** `POST /api/news/ingest` 的 body 送出（可选字段 `sourceFailures`／`startedAt`），Web 落进 `CollectionRun.countsJson`，`/news` 的「本期来源失败」独立成段逐条列出。硬口径：**无账本时不写「本期来源无异常」**，只写「来源状态未知」——「不知道」与「没有」是两件事。**残余差异**：失败只记**最近一轮还挂着谁**（不累计历史）；标签未命中仍无独立上屏状态 | §5.6 已按现值改写；证据 `data-service/app/hotspot/pipeline.py`（`merge_news`／`_emit_news_stage`）、`web/lib/news-collection.ts`、`web/app/news/NewsFeed.tsx` |
+| 采集运行账本 | **已落地（2026-12-12 批 2）**：`CollectionRun` 由 `web/lib/news-ingest.ts` 自写（ingest 回调本身就是采集落地点，零迁移、零新端点）；`taskKey = news-collect:<windowEnd>`，同窗口多轮**先读再累加**（`rounds`／`totalInserted`），`countsJson` 记计数／分领域／来源失败／`startedAtSource`。DS 送来真实采集起点，缺省时 `startedAt` 退化且标 `unknown`（拿「Web 处理回调的时刻」冒充采集区间会让读的人以为整轮只花几十毫秒）。**残余差异**：记不到 DS 侧各源抓取耗时与重试次数；无历史列表页；`NewsSource.baseUrl` 仍是「首篇文章 origin」（零读取方，未改） | §5.4 的「运行账本」已兑现到计数层；证据 `web/lib/news-ingest.ts`、`web/lib/news-collection.ts`、`web/lib/news-feed.ts` |
 | feed 参数与体积 | 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；确认仓库外无消费者后移除全局 `events` 与 `limit`／`cursor`，响应只含订阅、当前窗口简报、运行状态与覆盖说明；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-38`、`web/lib/news-feed.ts:44-54,107-180` |
 | 最新资讯区块 | **已落地（2026-12-12 批 1）**：`GET /api/news/latest?page=&limit=` 读 `NewsItem` 原始流，排序 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`、offset 分页＋`total`、越界返回空页不回落第 1 页；SSE 仅第 1 页自动刷新，第 N 页只提示「有新资讯」。**残余差异**：① `COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序（当前 52 行量级可接受）② offset 分页在深页有位移风险，数据量不设上限时需换游标 ③ 无按日期回看／领域筛选／无限滚动／已读收藏／全文检索／LLM 摘要 | §5.8 新增 R24 段已按现值写；证据 `web/lib/news-latest.ts`、`web/app/api/news/latest/route.ts`、`web/app/news/LatestNews.tsx`、`web/lib/news-items.ts` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |

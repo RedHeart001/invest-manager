@@ -142,6 +142,22 @@
 - **验证**：定向新增 `lib/news-items.test.ts`（8）、`lib/news-latest.test.ts`（10）、`app/api/news/latest/route.test.ts`（8）、`app/news/LatestNews.test.tsx`（16）、`app/news/page.test.tsx`（5），扩展 `app/news/NewsFeed.test.tsx`（+2）。`tsc --noEmit` 0；全量离线门禁 `gate1-200-1212-1933.out` 六步全绿（Vitest **1055/1055**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
 - **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`。`COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序——当前 52 行可接受，涨一个量级需手写表达式索引（Prisma schema 表达不了）。未在真实浏览器验证，资讯流只有 jsdom 与注入桩证据；`web/prisma/dev.db` 仍只有 12 迁移，本地无法起真实资讯页。
 
+### 2026-12-12 采集账与来源失败上屏（批2，源码，未装载）
+
+- **范围**：补齐 R23 需求 ② 的「采集运行落库」（`CollectionRun` 建了表、0 行、零写入点）、§5.6 的「来源失败单独说明」（`/news` 写着这句话但没有那个状态）、以及 B7 的 90 天留存自动触发（`cleanupNewsRetention` 只有手动 POST 入口）。方案见 [采集账与来源失败上屏方案](history/2026-12-12-采集账与来源失败上屏方案.md)。**零迁移、零新端点**。
+- **账本写入方**：`web/lib/news-ingest.ts` 的 `writeCollectionRun`。ingest 回调本身就是采集落地点，`inserted`／`skipped`／`byDomain` 正好是账本要的全部字段，另立「采集回调」只是把同一份数据再传一遍。`taskKey = news-collect:<windowEnd>`（schema 上 `@unique`）⇒ 同窗口多轮**先读再改写**累加 `rounds`／`totalInserted`（`upsert` 的 update 读不到旧值，累加只能靠先读；DS 侧单飞保证不并发，不加锁）。
+- **失败只降级**：账本写失败**不**让整批 ingest 500——那会把「记账失败」升级成「采集失败」，DS 看到 5xx 会认为是自己的问题。结果单独报 `collectionRun: {ok, taskKey, reason?}`。旧账 `countsJson` 坏了不阻塞新账，本轮从空白重新累加。
+- **`startedAt` 必须由 DS 送**（拍板时没提，实施时发现必须补）：`CollectionRun.startedAt` 若只写「Web 开始处理回调的时刻」，记的是几十毫秒的落库耗时，而真实采集要跑几分钟——任何读这两列的人都会得出「这一轮采集只花了 40ms」。DS 起点现成（`run_pipeline` 的 `started`），随同一个 POST body 送。**缺失时不编造**：`startedAt` 退化为 `finishedAt`，`countsJson.startedAtSource = "unknown"`，读侧据此不展示耗时。
+- **DS 侧**：`merge_news` 返回体加结构形 `failures: [{source, reason}]`（与给人看的 `missing` 文案**同源同处**，`note` 继续用 `missing`）；`run_pipeline` 把 `newsSourceFailures`／`newsStartedAt` 塞进 payload；`emit_ingest` 把这两枚与会 `newsEvents`／`newsWindowEnd` 一起从热点落库体里剔除；`_emit_news_stage` 收下并随 ingest body 送出。
+- **90 天清理自动触发**（决策 0 选 A）：新增 `_emit_retention_stage`，**只在 `post-market` 轮**发 `POST /api/news/retention`，其它轮返回 `{skipped: true, reason: "not-post-market"}` 且零写库（手动轮是排障动作，不该顺手写库；留存按天不按轮，盘前跑无增量）。失败只写 `result["retention"].error`，不改热点结局。热点轮顶层异常时走不到这里＝少删一天，这是刻意取舍：**少删一天不产生任何错误数据，删错一次证据链断开不可逆**。
+- **Web 上屏**：`/news` 的「覆盖与来源」区新增「本期采集」与「本期来源失败」两段。硬口径：**无账本时不写「本期来源无异常」**，只写「来源状态未知」——「不知道」和「没有」是两件事（R16）。原 `NewsFeed.tsx` 那句「来源失败与无新增资讯分开显示」在本次之前是假话，现已闭环。账本与屏上窗口**同源**（`taskKey` 由同一 `windowEnd` 派生，不做「全局最新」回落，否则切到 12-10 会显示今天的采集数）；不同源时不拿它解释这一屏。
+- **诊断字段不 400**：`POST /api/news/ingest` 对 `sourceFailures`／`startedAt` 收形状不对就丢弃（丢空 `source`、只留两个字符串字段、封顶 20 条），照常处理事件。把「来源失败字段坏了」升级成「整批资讯没落库」是拿主链陪葬。
+- **验证**：DS 三套 —— `test_news_brief.py` 23→**35/35**（ingest body 带 `sourceFailures`／`startedAt`、`emit_ingest` 剥键、清理只在盘后、清理失败隔离）、`test_opt2_news_fusion.py` 99→**100/100**（钉住真 `merge_news` 的 `failures` 形状）、`test_w1_http_egress.py` 61→**62/62**（`_emit_retention_stage` 进「国内源族直连」表）。
+- **Web 实测**：新增 `lib/news-collection.test.ts`（5），扩展 `lib/news-ingest.test.ts`（+7）、`lib/news-feed.test.ts`（+5）、`app/api/news/routes.test.ts`（+4）、`app/news/NewsFeed.test.tsx`（+5）；`tsc --noEmit` 0。
+- **门禁**：全量离线 `gate1-201-1212-1951.out` 六步全绿（Vitest **1081/1081**、DS 48 套 **1838/1838**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
+- **附带决定**：`NewsSource.baseUrl` 仍是「首次见到该来源的首篇文章 origin」（`cls → finance.eastmoney.com`、`tavily → ifnews.com`，有误导性）——**不改**，全仓 `baseUrl` 零读取方，改它没有可见收益也无从验证；等真需要按来源展示站点或做许可台账时一并改，已登记 §6.3。
+- **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`。retention 的调度证据只有「post-market 分支会发这条 POST」的注入桩证据，**不等于**某天 16:30 真的跑过——真实生效要等下一次 16:30 热点轮，不冒充自然轮。
+
 ### 2026-12-12 聊天结构化摘要卡（批3，源码，未装载）
 
 - **范围**：兑现 `AI-ENHANCEMENTS` §4.3.2 的输出结构（结构化结果 + 失败回退）。方案见 [12-12 摘要卡方案](history/2026-12-12-聊天结构化摘要卡方案.md)。只做这一个批次，不并入 LLM 用量账本（另立批4）。
