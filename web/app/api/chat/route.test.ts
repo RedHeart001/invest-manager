@@ -23,10 +23,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROUTE_SRC = readFileSync(path.join(HERE, "route.ts"), "utf-8");
 
 const appendMessage = vi.fn().mockResolvedValue(undefined);
+const attachMessageSummary = vi.fn().mockResolvedValue(true);
 const createSession = vi.fn().mockResolvedValue({ id: "s-1" });
 const getMessages = vi.fn().mockResolvedValue([]);
 const startResearch = vi.fn().mockResolvedValue({ status: "queued" });
 const chatStream = vi.fn();
+const chatJson = vi.fn().mockResolvedValue(null);
 const chatStreamCalls: unknown[] = [];
 
 const hoisted = vi.hoisted(() => ({
@@ -38,6 +40,7 @@ vi.mock("@/lib/llm", () => ({
   LlmNotConfiguredError: class LlmNotConfiguredError extends Error {
     constructor(message = "LLM not configured") { super(message); }
   },
+  chatJson: (...a: unknown[]) => chatJson(...a),
   chatStream: (arg: unknown) => {
     chatStreamCalls.push(arg);
     return chatStream();
@@ -57,6 +60,7 @@ vi.mock("@/lib/skills", () => ({
 }));
 vi.mock("@/lib/chat", () => ({
   appendMessage: (...a: unknown[]) => appendMessage(...a),
+  attachMessageSummary: (...a: unknown[]) => attachMessageSummary(...a),
   createSession: (...a: unknown[]) => createSession(...a),
   getMessages: (...a: unknown[]) => getMessages(...a),
 }));
@@ -93,6 +97,11 @@ beforeEach(() => {
   hoisted.researchTarget = null;
   hoisted.systemPromptArgs.length = 0;
   appendMessage.mockClear();
+  appendMessage.mockResolvedValue(undefined);
+  attachMessageSummary.mockClear();
+  attachMessageSummary.mockResolvedValue(true);
+  chatJson.mockClear();
+  chatJson.mockResolvedValue(null);
   createSession.mockClear();
   startResearch.mockClear();
   startResearch.mockResolvedValue({ status: "queued" });
@@ -295,5 +304,160 @@ describe("R22：证据链、单触发与档案上下文", () => {
     const parsed = JSON.parse(content) as { data?: { asOf?: string; source?: string } };
     expect(parsed.data?.asOf).toBe("2026-12-11T14:30:00+08:00");
     expect(parsed.data?.source).toBe("tencent");
+  });
+});
+
+describe("批3：结构化摘要卡接线", () => {
+  const DECISION_MSG = "600519 该不该买";
+  const GOOD_CARD = {
+    conclusion: "不建议现在满仓买入",
+    fit: "三到五年期限",
+    known: ["成本 1500 元"],
+    missing: ["组合权重"],
+    evidence: ["2026-12-11 收盘 1500 元"],
+    alternatives: ["分批建仓"],
+    risks: ["需求下滑"],
+    invalidatedBy: ["跌破成本 20%"],
+    nextSteps: ["补齐仓位"],
+  };
+  const LONG = "这是一段足够长的分析正文，用来通过最短长度门禁并让模型有东西可提炼。".repeat(4);
+
+  /** 一轮无工具调用即自然结束，正文由参数给出。 */
+  function streamOnce(text: string) {
+    chatStream.mockImplementationOnce(() =>
+      (async function* finalRound() {
+        yield { type: "delta", content: text };
+      })(),
+    );
+  }
+
+  it("决策类 ⇒ 发 summary_pending + summary{ok:true}，且两者都排在 done 之前", async () => {
+    appendMessage.mockResolvedValue("m-assistant");
+    streamOnce(LONG);
+    chatJson.mockResolvedValue(GOOD_CARD);
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(text).toContain("event: summary_pending");
+    expect(text).toContain('"ok":true');
+    expect(chatJson).toHaveBeenCalledTimes(1);
+    const iPending = text.indexOf("event: summary_pending");
+    const iSummary = text.indexOf('\nevent: summary\n');
+    const iDone = text.indexOf("event: done");
+    expect(iPending).toBeGreaterThan(-1);
+    expect(iSummary).toBeGreaterThan(iPending);
+    expect(iDone).toBeGreaterThan(iSummary);
+  });
+
+  it("卡片成功后挂到那条 assistant 消息上（finalMessageId）", async () => {
+    appendMessage.mockResolvedValue("m-assistant");
+    streamOnce(LONG);
+    chatJson.mockResolvedValue(GOOD_CARD);
+
+    await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(attachMessageSummary).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(attachMessageSummary).mock.calls[0][0]).toBe("m-assistant");
+  });
+
+  it("落库失败（appendMessage 解析为 undefined）⇒ 不挂卡片，但也不炸", async () => {
+    appendMessage.mockResolvedValue(undefined);
+    streamOnce(LONG);
+    chatJson.mockResolvedValue(GOOD_CARD);
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(attachMessageSummary).not.toHaveBeenCalled();
+    expect(text).toContain("event: done");
+  });
+
+  it("模型返回 null ⇒ summary{ok:false}，done 照常", async () => {
+    appendMessage.mockResolvedValue("m-1");
+    streamOnce(LONG);
+    chatJson.mockResolvedValue(null);
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(text).toContain('"ok":false');
+    expect(text).toContain("event: done");
+    expect(attachMessageSummary).not.toHaveBeenCalled();
+  });
+
+  it("卡片阶段抛异常 ⇒ 仍有 summary{ok:false} 与 done（绝不吃掉 done）", async () => {
+    appendMessage.mockResolvedValue("m-1");
+    streamOnce(LONG);
+    chatJson.mockRejectedValue(new Error("llm down"));
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(text).toContain("event: summary");
+    expect(text).toContain('"ok":false');
+    expect(text).toContain("event: done");
+  });
+
+  it("非决策类 ⇒ 无 summary_pending、无 summary，且一次卡片 LLM 都不调", async () => {
+    appendMessage.mockResolvedValue("m-1");
+    streamOnce("现价 1500 元。");
+
+    const text = await (await POST(req({ message: "600519 现价多少" }))).text();
+
+    expect(text).not.toContain("event: summary_pending");
+    expect(text).not.toContain("event: summary");
+    expect(chatJson).not.toHaveBeenCalled();
+    expect(text).toContain("event: done");
+  });
+
+  it("正文过短 ⇒ 卡片走 skipped，一条 summary 都不发", async () => {
+    appendMessage.mockResolvedValue("m-1");
+    streamOnce("好的。");
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(text).not.toContain("\nevent: summary\n");
+    expect(chatJson).not.toHaveBeenCalled();
+    expect(text).toContain("event: done");
+  });
+
+  it("工具轮跑满后的强制总结路径也记 finalMessageId（坑 2）", async () => {
+    // 每轮都请求工具 ⇒ 永不自然结束，走收尾 tail 分支。
+    const toolRound = () =>
+      (async function* toolRoundGen() {
+        yield {
+          type: "tool_calls",
+          toolCalls: [
+            {
+              id: "c-1",
+              type: "function",
+              function: { name: "get_quote", arguments: '{"type":"stock","code":"600519"}' },
+            },
+          ],
+        };
+      })();
+    for (let i = 0; i < 4; i += 1) chatStream.mockImplementationOnce(toolRound);
+    chatStream.mockImplementationOnce(() =>
+      (async function* tailGen() {
+        yield { type: "delta", content: LONG };
+      })(),
+    );
+    appendMessage.mockResolvedValue("m-tail");
+    chatJson.mockResolvedValue(GOOD_CARD);
+
+    const text = await (await POST(req({ message: DECISION_MSG }))).text();
+
+    expect(text).toContain("event: done");
+    expect(attachMessageSummary).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(attachMessageSummary).mock.calls[0][0]).toBe("m-tail");
+  });
+
+  it("🔁 排除面：组装 LlmMessage 的映射不得 spread（summary 不许进 LLM 历史）", () => {
+    // 一旦有人把 `{ role: m.role, content: m.content }` 改写成 `{ ...m }`，
+    // summary 会静默进上下文，多烧 token 且模型可能复述卡片。
+    const historyBlock = ROUTE_SRC.slice(
+      ROUTE_SRC.indexOf("const history = repairToolPairing"),
+      ROUTE_SRC.indexOf("// M1：按字符预算裁剪历史"),
+    );
+    expect(historyBlock).toContain("role: m.role, content: m.content");
+    expect(historyBlock).not.toContain("...m");
+    expect(historyBlock).not.toContain("summary");
   });
 });

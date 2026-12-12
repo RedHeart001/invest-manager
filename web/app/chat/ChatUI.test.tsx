@@ -556,3 +556,151 @@ describe("R22 / A5：任务状态、完成卡片与记忆提示", () => {
     expect(screen.getAllByText(/已记住：简洁回答/)).toHaveLength(1);
   });
 });
+
+describe("批3：结构化摘要卡", () => {
+  const CARD = {
+    conclusion: "不建议现在满仓买入",
+    fit: "三到五年期限，可承受 20% 回撤",
+    known: ["成本 1500 元"],
+    missing: ["组合权重"],
+    evidence: ["2026-12-11 收盘 1500 元，来源 tencent"],
+    alternatives: ["分批建仓"],
+    risks: ["白酒需求下滑"],
+    invalidatedBy: ["跌破成本 20%"],
+    nextSteps: ["补齐仓位后再评估"],
+  };
+  const ENVELOPE = {
+    v: 1,
+    kind: "decision",
+    asOf: "2026-12-12T10:30:00.000Z",
+    card: CARD,
+  };
+
+  /** 装好一次发送所需的 fetch：会话列表 + 历史 + 可控 SSE 流。 */
+  function mountStreaming(history: unknown[] = []) {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+      if (url === "/api/chat/sessions/s1") return Promise.resolve(response({ messages: history }));
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+    return { get: () => stream! };
+  }
+
+  async function send() {
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "600519 该不该买" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+  }
+
+  it("summary_pending 显示可见加载态（不允许空白等待）", async () => {
+    const s = mountStreaming();
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+    await send();
+
+    await act(async () => {
+      s.get().push('event: summary_pending\ndata: {"kinds":["decision"]}\n\n');
+    });
+    expect(screen.getByText("正在生成结构化摘要…")).toBeTruthy();
+  });
+
+  it("summary{ok:true} 渲染九分区，并与正文同时存在", async () => {
+    const s = mountStreaming();
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+    await send();
+
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"这是完整正文。"}\n\n');
+      s.get().push('event: summary_pending\ndata: {"kinds":["decision"]}\n\n');
+      s.get().push(`event: summary\ndata: ${JSON.stringify({ ok: true, kind: "decision", summary: ENVELOPE })}\n\n`);
+    });
+
+    expect(screen.getByLabelText("结构化摘要")).toBeTruthy();
+    expect(screen.getByText("结论")).toBeTruthy();
+    expect(screen.getByText("下一步")).toBeTruthy();
+    expect(screen.getByText("不建议现在满仓买入")).toBeTruthy();
+    expect(screen.getByText("补齐仓位后再评估")).toBeTruthy();
+    // 正文不能因为卡片出现而消失
+    expect(screen.getByText("这是完整正文。")).toBeTruthy();
+    expect(screen.queryByText("正在生成结构化摘要…")).toBeNull();
+  });
+
+  it("空分区不渲染（正文没给风险就不出这一格）", async () => {
+    const s = mountStreaming();
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+    await send();
+
+    await act(async () => {
+      s.get().push('event: summary_pending\ndata: {"kinds":["decision"]}\n\n');
+      s.get().push(
+        `event: summary\ndata: ${JSON.stringify({
+          ok: true,
+          kind: "decision",
+          summary: { ...ENVELOPE, card: { ...CARD, risks: [], alternatives: [] } },
+        })}\n\n`,
+      );
+    });
+
+    expect(screen.getByText("结论")).toBeTruthy();
+    expect(screen.queryByText("主要风险")).toBeNull();
+    expect(screen.queryByText("备选方案")).toBeNull();
+  });
+
+  it("summary{ok:false} 上屏弱提示且保留正文，不假装成功", async () => {
+    const s = mountStreaming();
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+    await send();
+
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"这是完整正文。"}\n\n');
+      s.get().push('event: summary_pending\ndata: {"kinds":["decision"]}\n\n');
+      s.get().push(
+        `event: summary\ndata: ${JSON.stringify({ ok: false, kind: "decision", reason: "模型未配置或返回空" })}\n\n`,
+      );
+    });
+
+    expect(screen.getByText(/结构化摘要卡未生成（模型未配置或返回空）/)).toBeTruthy();
+    expect(screen.getByText(/上方正文为完整回答/)).toBeTruthy();
+    expect(screen.getByText("这是完整正文。")).toBeTruthy();
+    expect(screen.queryByLabelText("结构化摘要")).toBeNull();
+  });
+
+  it("打开历史会话时重放卡片（落库的 summaryJson 生效）", async () => {
+    mountStreaming([
+      { role: "assistant", content: "历史回答正文", summary: ENVELOPE },
+    ]);
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+
+    expect(await screen.findByText("历史回答正文")).toBeTruthy();
+    expect(screen.getByLabelText("结构化摘要")).toBeTruthy();
+    expect(screen.getByText("不建议现在满仓买入")).toBeTruthy();
+  });
+
+  it("历史里的未知 kind／未来版本不渲染、不报错", async () => {
+    mountStreaming([
+      { role: "assistant", content: "A 回答", summary: { v: 1, kind: "roadmap", data: {} } },
+      { role: "assistant", content: "B 回答", summary: { v: 99, kind: "decision", card: CARD } },
+      { role: "assistant", content: "C 回答", summary: "{坏 JSON" },
+    ]);
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+
+    expect(await screen.findByText("A 回答")).toBeTruthy();
+    expect(screen.getByText("B 回答")).toBeTruthy();
+    expect(screen.getByText("C 回答")).toBeTruthy();
+    expect(screen.queryByLabelText("结构化摘要")).toBeNull();
+    expect(screen.queryByText(/摘要卡/)).toBeNull();
+  });
+});

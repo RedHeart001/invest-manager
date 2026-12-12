@@ -75,14 +75,19 @@ export function chatTemperature(): number {
 /**
  * 非流式 JSON 调用（G4 兜底召回用）。
  * 未配置/请求失败/解析失败一律返回 null（调用方降级），不抛异常。
+ *
+ * `signal`（批3 新增，可选）：调用方传自己的中止信号（如聊天路由的 `req.signal`），
+ * 客户端断开后不再白烧 token。不传时行为与旧版逐字节一致。
  */
 export async function chatJson(
   system: string,
   user: string,
   timeoutMs = 20_000,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const cfg = llmConfig();
   if (!cfg) return null;
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const res = await fetch(`${cfg.base}/chat/completions`, {
       method: "POST",
@@ -100,7 +105,7 @@ export async function chatJson(
         response_format: { type: "json_object" },
       }),
       cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!res.ok) return null;
     const body = (await res.json()) as {

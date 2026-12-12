@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { LlmNotConfiguredError, type LlmMessage, type LlmToolCall, chatStream } from "@/lib/llm";
+import { LlmNotConfiguredError, type LlmMessage, type LlmToolCall, chatJson, chatStream } from "@/lib/llm";
 import { buildSystemPrompt, executeAgentTool, getAgentTools } from "@/lib/gateway";
 import { createSkillLoader, skillRouterMode } from "@/lib/skills";
-import { appendMessage, createSession, getMessages } from "@/lib/chat";
+import { appendMessage, attachMessageSummary, createSession, getMessages } from "@/lib/chat";
 import { repairToolPairing } from "@/lib/chat-history";
 import { startResearch } from "@/lib/research";
 import { extractResearchTarget } from "@/lib/research-target";
@@ -20,6 +20,7 @@ import {
   parseDecisionContext,
   saveDecisionContext,
 } from "@/lib/decision-context";
+import { buildSummaries, wantedSummaries } from "@/lib/chat-summary";
 
 // 统一 Agent 会话端点（PLAN M4）：SSE 流式输出 + function calling + 会话持久化
 // 事件：meta / status（工具状态，R5 透明化）/ delta（正文增量）/ error / done
@@ -199,15 +200,21 @@ export async function POST(req: NextRequest) {
 
         let lastToolCalls: LlmToolCall[] | undefined;
         let finishedByNatural = false; // CR4（P2-1）：自然结束（某轮无工具调用）与否
+        // 批3：跨轮累加用户实际看到的正文（客户端把全部轮次 delta 拼进同一个气泡，
+        // 见 ChatUI 的 assistantStarted），摘要卡要提炼这整段而不是最后一轮。
+        const answerStartedAt = Date.now();
+        let answerText = "";
+        // 摘要卡要挂到**那条 assistant 消息**上，故记录它的 id；两个产出点都要记（见下）。
+        let finalMessageId: string | null = null;
 
         // 持久化容错：单条消息写库失败不阻塞对话主流程（R10），但记录诊断
         const safeAppend = async (
           role: "user" | "assistant" | "tool",
           content: string,
           extra?: { toolCalls?: unknown; toolCallId?: string; name?: string },
-        ) => {
+        ): Promise<string | null> => {
           try {
-            await appendMessage(sid, role, content, extra);
+            return await appendMessage(sid, role, content, extra);
           } catch (e) {
             const sessionExists = await prisma.chatSession.findUnique({
               where: { id: sid },
@@ -218,6 +225,7 @@ export async function POST(req: NextRequest) {
             );
             // B3：持久化失败对用户可感知（前端显示"该条可能未保存"），不再静默
             send("warn", { message: "消息保存失败（本条可能不会在历史中出现）", role });
+            return null;
           }
         };
 
@@ -243,6 +251,7 @@ export async function POST(req: NextRequest) {
           })) {
             if (chunk.type === "delta") {
               roundText += chunk.content;
+              answerText += chunk.content;
               send("delta", { content: chunk.content });
             } else if (chunk.type === "tool_calls") {
               toolCallsThisRound.push(...chunk.toolCalls);
@@ -253,7 +262,7 @@ export async function POST(req: NextRequest) {
             // CR4（P2-2）：最终答案只在此处落库一次——此前循环结束又 write
             // 历轮累加的 assistantText，导致中间轮文本在 DB 存两遍。此处
             // 无工具调用，整段 roundText 即最终回答。
-            await safeAppend("assistant", roundText);
+            finalMessageId = await safeAppend("assistant", roundText);
             finishedByNatural = true;
             if (process.env.LLM_DEBUG === "1")
               console.log(`[chat] round data=${dataRounds} finished (no tool calls), textLen=${roundText.length}`);
@@ -327,13 +336,54 @@ export async function POST(req: NextRequest) {
           })) {
             if (chunk.type === "delta") {
               tail += chunk.content;
+              answerText += chunk.content;
               send("delta", { content: chunk.content });
             }
           }
+          // 批3 坑 2：这是 `finalMessageId` 的第二个产出点。漏掉这里，
+          // 「工具轮跑满后强制总结」的长回答就永远拿不到摘要卡——而那正是最需要它的一类。
           if (tail.trim()) {
-            await safeAppend("assistant", tail);
+            finalMessageId = await safeAppend("assistant", tail);
           } else {
             send("warn", { message: "已达工具调用上限且未生成最终回答，部分结果可能不完整" });
+          }
+        }
+        // 批3（R22 §4.3.2）：结构化摘要卡。顺序硬约束 ——
+        // `summary_pending` → `summary` → `done`；`done` 之后客户端就退出事件循环。
+        // 整段包在自己的 try/catch 里：卡片是增强项，任何异常都不得吃掉 `done`。
+        if (wantedSummaries(message).length > 0 && answerText.trim()) {
+          try {
+            send("summary_pending", { kinds: wantedSummaries(message) });
+            const cardStarted = Date.now();
+            const outcomes = await buildSummaries({
+              message,
+              answer: answerText,
+              ctx: decisionContext,
+              elapsedMs: cardStarted - answerStartedAt,
+              chat: chatJson,
+              signal: req.signal,
+            });
+            for (const o of outcomes) {
+              if (o.status === "skipped") continue; // 没打算出卡：静默，不打扰
+              if (o.status === "ok") {
+                send("summary", {
+                  ok: true,
+                  kind: o.kind,
+                  summary: o.summary,
+                  tookMs: Date.now() - cardStarted,
+                });
+                // 坑 1：`finalMessageId` 可能为 null（落库失败）或 undefined（测试替身）。
+                if (finalMessageId) await attachMessageSummary(finalMessageId, o.summary);
+              } else {
+                // 失败必须上屏，不假装成功（R16）；正文照旧完整，不阻断 done。
+                send("summary", { ok: false, kind: o.kind, reason: o.reason });
+              }
+            }
+          } catch (e) {
+            console.error(
+              `[chat] summary card failed: ${e instanceof Error ? e.message : String(e)}`,
+            );
+            send("summary", { ok: false, kind: "decision", reason: "摘要卡生成异常" });
           }
         }
         // 实际激活的技能：keyword 档在 meta 已汇报；llm/hybrid 档由 loader 在此汇报

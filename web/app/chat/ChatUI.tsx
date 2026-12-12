@@ -7,17 +7,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { classifyStreamExit } from "@/lib/chat-stream-exit";
+import { parseStoredSummary, DECISION_CARD_KEYS, type StoredSummary } from "@/lib/chat-summary-view";
 
 type ChatItem = {
   id: number;
-  role: "user" | "assistant" | "tool";
+  // 批3：`card` 是纯前端形态（摘要卡），DB 的 role 仍只有 user|assistant|tool。
+  role: "user" | "assistant" | "tool" | "card";
   content: string;
   chips?: string[];
+  // 卡片项专用：成功时有 summary；失败时有 summaryError（正文照旧完整）。
+  summary?: StoredSummary;
+  summaryError?: string;
+  pending?: boolean;
 };
 
 // B5：稳定 key——每条消息创建时分配递增 id，流式追加不再靠数组下标定位
 let msgSeq = 0;
-function mkMsg(role: ChatItem["role"], content: string, extra?: { chips?: string[] }): ChatItem {
+function mkMsg(
+  role: ChatItem["role"],
+  content: string,
+  extra?: Omit<ChatItem, "id" | "role" | "content">,
+): ChatItem {
   return { id: msgSeq++, role, content, ...extra };
 }
 
@@ -87,6 +97,67 @@ const mdComponents = {
     />
   ),
 };
+
+// 批3：结构化摘要卡九分区的中文标签。顺序即渲染顺序（结论 → 下一步）。
+const CARD_LABELS: Record<(typeof DECISION_CARD_KEYS)[number], string> = {
+  conclusion: "结论",
+  fit: "用户适配",
+  known: "已知信息",
+  missing: "缺失信息",
+  evidence: "关键证据",
+  alternatives: "备选方案",
+  risks: "主要风险",
+  invalidatedBy: "失效条件",
+  nextSteps: "下一步",
+};
+
+/**
+ * 结构化摘要卡（批3）。纯 div，**不复用 react-markdown**——
+ * 卡片内容是模型输出的结构化字段，再当 markdown 渲染一遍只会引入新的注入面。
+ * 空分区不渲染：用户关掉「展示反证／风险」时正文本来就没有风险段，卡片自动一致。
+ */
+function SummaryCard({ summary }: { summary: StoredSummary }) {
+  const asOf = typeof summary.asOf === "string" ? summary.asOf : "";
+  const card = (summary.card ?? {}) as unknown as Record<string, unknown>;
+  const sections = DECISION_CARD_KEYS.map((k) => {
+    const v = card[k as string];
+    const items = Array.isArray(v) ? (v as string[]) : typeof v === "string" && v.trim() ? [v] : [];
+    return { key: k, label: CARD_LABELS[k], items };
+  }).filter((s) => s.items.length > 0);
+  if (sections.length === 0) return null;
+  return (
+    <section
+      aria-label="结构化摘要"
+      className="max-w-[92%] rounded-xl border border-blue-100 bg-blue-50/40 px-4 py-3 text-[13px] text-zinc-700"
+    >
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-[11px] font-medium tracking-wide text-blue-700">结构化摘要</span>
+        {asOf && (
+          <span className="text-[11px] text-zinc-400">{asOf.slice(0, 16).replace("T", " ")}</span>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {sections.map((s) => (
+          <div key={s.key} className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}>
+            <p className="text-[11px] font-medium text-zinc-500">{s.label}</p>
+            {s.items.length === 1 ? (
+              <p className="mt-0.5 leading-relaxed">{s.items[0]}</p>
+            ) : (
+              <ul className="mt-0.5 list-disc space-y-0.5 pl-4 leading-relaxed">
+                {s.items.map((it, i) => (
+                  <li key={i}>{it}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 border-t border-blue-100 pt-1.5 text-[11px] text-zinc-400">
+        按上方正文提炼，不新增事实
+      </p>
+    </section>
+  );
+}
 
 export default function ChatUI({ initialInput }: { initialInput?: string }) {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -241,6 +312,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         role: string;
         content: string;
         name?: string;
+        summary?: unknown;
       }[];
       const view: ChatItem[] = [];
       for (const m of msgs) {
@@ -249,6 +321,12 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           view.push(mkMsg("tool", "", { chips: [`${label} 完成`] }));
         } else {
           view.push(mkMsg(m.role as "user" | "assistant", m.content));
+          // 批3：重放摘要卡。坏 JSON／未知 kind／更高版本一律 `null` ⇒ 不渲染、不报错
+          // （卡片是派生视图，历史里没有它也不影响正文可读）。
+          if (m.role === "assistant") {
+            const s = parseStoredSummary(m.summary);
+            if (s) view.push(mkMsg("card", "", { summary: s }));
+          }
         }
       }
       setItems(view);
@@ -412,6 +490,41 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             // A6：档案写入的轻提示，不新增固定免责声明。
             const text = String(data.text ?? "");
             if (text) setItems((prev) => [...prev, mkMsg("assistant", `🧠 ${text}`)]);
+          } else if (event === "summary_pending") {
+            // 批3：卡片生成中必须有可见加载态（PLAN「加载反馈」约定：不允许空白等待）。
+            setItems((prev) => [...prev, mkMsg("card", "", { pending: true })]);
+          } else if (event === "summary") {
+            // 批3：失败不能假装成功，也不能把正文顶掉——只换掉卡片占位项。
+            const ok = Boolean(data.ok);
+            const parsed = ok ? parseStoredSummary(data.summary) : null;
+            const errText = ok
+              ? parsed
+                ? ""
+                : "摘要卡格式无法识别"
+              : `结构化摘要卡未生成（${String(data.reason ?? "未知原因")}）；上方正文为完整回答`;
+            setItems((prev) => {
+              const next = [...prev];
+              for (let i = next.length - 1; i >= 0; i--) {
+                if (next[i].role === "card") {
+                  next[i] = {
+                    ...next[i],
+                    pending: false,
+                    ...(parsed ? { summary: parsed } : {}),
+                    ...(errText ? { summaryError: errText } : {}),
+                  };
+                  return next;
+                }
+              }
+              // 时序异常（没收到 pending）：直接补一条，不吞掉结果。
+              return [
+                ...next,
+                mkMsg("card", "", {
+                  pending: false,
+                  ...(parsed ? { summary: parsed } : {}),
+                  ...(errText ? { summaryError: errText } : {}),
+                }),
+              ];
+            });
           } else if (event === "intent") {
             // 兼容旧服务端事件；新路由改用 task。
             setItems((prev) => [...prev, mkMsg("tool", "", { chips: [`ℹ️ ${String(data.text ?? "")}`] })]);
@@ -623,6 +736,21 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                 <div className="max-w-[75%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-4 py-2.5 text-sm leading-relaxed text-white">
                   {m.content}
                 </div>
+              </div>
+            ) : m.role === "card" ? (
+              <div key={m.id} className="flex">
+                {m.pending ? (
+                  <p className="pl-1 text-xs text-zinc-400">正在生成结构化摘要…</p>
+                ) : m.summaryError ? (
+                  <div
+                    role="alert"
+                    className="max-w-[92%] rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700"
+                  >
+                    ⚠️ {m.summaryError}
+                  </div>
+                ) : m.summary ? (
+                  <SummaryCard summary={m.summary} />
+                ) : null}
               </div>
             ) : (
               <div key={m.id} className="flex">

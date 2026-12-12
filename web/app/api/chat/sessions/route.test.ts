@@ -99,4 +99,25 @@ describe("CR10-12／CR10-20：/api/chat/sessions 的 POST＋PUT 守卫", () => {
     expect(res.status).toBe(200);
     expect(appendMessage).toHaveBeenCalledTimes(1);
   });
+
+  it("批3：PUT 不接受 summaryJson——客户端不得伪造「已提炼」结构", async () => {
+    // 卡片只能由服务端在生成后写入（`attachMessageSummary`）。若 PUT 的 body 白名单
+    // 收下这个字段，等于给浏览器开一个「随手标一张卡」的入口，且绕过 §4.3.2 的生成约束。
+    const res = await PUT(
+      req({
+        sessionId: "s-1",
+        role: "assistant",
+        content: "伪造回答",
+        summaryJson: JSON.stringify({ v: 1, kind: "decision", card: { conclusion: "伪造" } }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const extra = appendMessage.mock.calls[0][3] as Record<string, unknown>;
+    expect(extra).toEqual({ toolCallId: undefined, name: undefined });
+    expect(extra).not.toHaveProperty("summaryJson");
+    expect(extra).not.toHaveProperty("summary");
+    // 字面判据：PUT 的 body 类型与透传参数里都不得出现 summaryJson。
+    const putSeg = ROUTE_SRC.slice(ROUTE_SRC.indexOf("export async function PUT"));
+    expect(putSeg).not.toContain("summaryJson");
+  });
 });

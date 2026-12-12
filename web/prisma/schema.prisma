@@ -132,6 +132,9 @@ model ChatMessage {
   toolCalls String? // JSON：assistant 的 tool_calls（模型请求的工具调用）
   toolCallId String? // tool 消息对应的 tool_call_id（function calling 配对）
   name      String? // tool 消息的工具名
+  // 批3（R22 §4.3.2）：聊天结构化摘要卡，JSON 信封 {v,kind,...}。只写成功卡；
+  // 是正文的派生视图，缺失不影响正文；不参与 LLM 历史（getMessages 的映射不取此列）。
+  summaryJson String?
   // CR6-P2-6：真实时间戳——此前无此列，getMessages 用 cuid 主键冒充 createdAt；
   // cuid 大致时间有序但不保证字典序等价于插入序，极端并发下会错序，
   // 影响送进 LLM 的历史顺序与 UI 展示。
