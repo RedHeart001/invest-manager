@@ -85,8 +85,54 @@ export async function chatJson(
   timeoutMs = 20_000,
   signal?: AbortSignal,
 ): Promise<unknown> {
+  // 批4：薄壳。旧签名与旧语义逐字节保留（`search.ts`／`chat-summary.ts`／
+  // `chat/route.ts` 三个调用点零改动），用量由 `chatJsonWithUsage` 另开出口。
+  return (await chatJsonWithUsage(system, user, timeoutMs, signal)).data;
+}
+
+/** 上游用量。拿不到就是 `null`，**不补 0**：0 与「不知道」在账本里必须是两件事。 */
+export type LlmUsage = { inputTokens: number | null; outputTokens: number | null };
+
+export type LlmJsonResult = {
+  /** 与旧 `chatJson` 的返回值逐字节相同：未配置／请求失败／解析失败一律 null。 */
+  data: unknown;
+  usage: LlmUsage;
+  /** 未配置时为 null（此时请求根本没发出）。 */
+  model: string | null;
+  /** 这一次 HTTP 调用的墙钟耗时，供调用方自用；本批不落库（见 §2.1）。 */
+  tookMs: number;
+};
+
+/** 只认正整数；负数／非数字／缺失一律 `null`，不用 `Math.max(0, …)` 硬掰成 0。 */
+function tokenCount(x: unknown): number | null {
+  // `null`／`undefined`／空串必须先摘掉：`Number(null)` 与 `Number("")` 都是 0，
+  // 直接转数字会把「上游没给」读成「明确给了 0」——那两件事在账本里不能合并。
+  if (x === null || x === undefined || x === "") return null;
+  const n = typeof x === "number" ? x : Number(x);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+/**
+ * 带用量的非流式 JSON 调用（批4：LLM 用量账本）。
+ *
+ * 与 `chatJson` 的唯一区别是多返回 `usage`／`model`／`tookMs`——请求体、解析规则、
+ * 失败降级全部逐字节不变。这保证「只为了记账」的改造不会改变任何既有行为。
+ */
+export async function chatJsonWithUsage(
+  system: string,
+  user: string,
+  timeoutMs = 20_000,
+  signal?: AbortSignal,
+): Promise<LlmJsonResult> {
+  const empty: LlmJsonResult = {
+    data: null,
+    usage: { inputTokens: null, outputTokens: null },
+    model: null,
+    tookMs: 0,
+  };
   const cfg = llmConfig();
-  if (!cfg) return null;
+  if (!cfg) return empty;
+  const t0 = Date.now();
   const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const res = await fetch(`${cfg.base}/chat/completions`, {
@@ -107,20 +153,28 @@ export async function chatJson(
       cache: "no-store",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { ...empty, model: cfg.model, tookMs: Date.now() - t0 };
     const body = (await res.json()) as {
       choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+    };
+    const tookMs = Date.now() - t0;
+    // 用量独立于内容解析：HTTP 成功了但内容不是 JSON 时，账不该跟着丢
+    // （钱是真花了，只是产物没用上）。
+    const usage: LlmUsage = {
+      inputTokens: tokenCount(body.usage?.prompt_tokens),
+      outputTokens: tokenCount(body.usage?.completion_tokens),
     };
     const content = body.choices?.[0]?.message?.content ?? "";
     const m = content.match(/\{[^]*\}/) ?? content.match(/\[[^]*\]/);
-    if (!m) return null;
+    if (!m) return { data: null, usage, model: cfg.model, tookMs };
     try {
-      return JSON.parse(m[0]);
+      return { data: JSON.parse(m[0]), usage, model: cfg.model, tookMs };
     } catch {
-      return null;
+      return { data: null, usage, model: cfg.model, tookMs };
     }
   } catch {
-    return null;
+    return { ...empty, model: cfg.model, tookMs: Date.now() - t0 };
   }
 }
 

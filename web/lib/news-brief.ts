@@ -8,7 +8,7 @@
 // - 证据 ID 必须属于本次输入集合，未知 ID 整条拒绝并降级为客观摘录；
 // - 简报幂等键是 (subscriptionId, windowEnd)，重放不重复生成。
 
-import { chatJson } from "./llm";
+import { chatJsonWithUsage } from "./llm";
 import { prisma } from "./prisma";
 import { broadcast } from "./sse";
 import {
@@ -255,6 +255,29 @@ function pickGenerated(raw: unknown, subId: string): unknown {
 }
 
 type BatchItem = { sub: SubRow; events: EventRow[] };
+
+/**
+ * 批4：LLM 用量累加器。只由**真实 LLM 调用**贡献。
+ *
+ * `unknown` 是「全有或全无」的闸：任一次真实调用没拿到 `usage`，本轮整列写 `null`，
+ * 不写「部分和」。理由——第二批缺 usage 而第一批有时，累加出来的是**半个真相**，
+ * 而偏小的数比「不知道」更危险（读的人会拿它核算成本）。
+ */
+type TokenTally = { input: number; output: number; calls: number; unknown: boolean };
+
+/** 从 `chatJsonWithUsage` 的结果里取用量；路径写死一条，别处不再各自猜形状。 */
+function tallyTokens(tally: TokenTally, r: unknown): void {
+  const usage = (r as { usage?: { inputTokens?: unknown; outputTokens?: unknown } } | null)?.usage;
+  const i = usage?.inputTokens;
+  const o = usage?.outputTokens;
+  if (typeof i === "number" && typeof o === "number") {
+    tally.input += i;
+    tally.output += o;
+  } else {
+    tally.unknown = true;
+  }
+}
+
 type BatchOutcome = {
   calls: number;
   results: Map<string, { ok: true; summary: string; evidenceIds: string[] } | { ok: false; reason: string }>;
@@ -338,7 +361,18 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
   const now = opts.now ?? new Date();
   const { start, end } = briefWindow(now, opts.windowEnd);
   const taskKey = briefTaskKey(end);
-  const chat = opts.chat ?? chatJson;
+  // 批4：用量累加器。**只有默认路径（真 LLM）贡献**——注入的 `opts.chat` 替身没有
+  // usage 契约，编不出用量，也不该让离线测试看起来花过 token。
+  const tally: TokenTally = { input: 0, output: 0, calls: 0, unknown: false };
+  const chat: BriefChatFn = opts.chat ?? (async (system, user, timeoutMs) => {
+    const r = await chatJsonWithUsage(system, user, timeoutMs);
+    // 未配置 LLM（`model` 为 null）＝请求根本没发出：不算一次调用，不进 token 账。
+    if (r.model !== null) {
+      tally.calls += 1;
+      tallyTokens(tally, r);
+    }
+    return r.data;
+  });
   const base: BriefResult = {
     status: "done",
     taskKey,
@@ -499,6 +533,14 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
       }
     }
 
+    // 批4：token 账。全有或全无——`tally.unknown` 时整列写 `null`，不写「部分和」。
+    // 零真实调用（预算跳过／未配置）同样写 `null`：那几支本来就没花 token，
+    // 「没花」与「不知道」在 R16 口径下都是「不能报一个数」。
+    const tokenData =
+      tally.calls > 0 && !tally.unknown
+        ? { inputTokens: tally.input, outputTokens: tally.output }
+        : { inputTokens: null, outputTokens: null };
+
     await prisma.newsBriefRun.update({
       where: { taskKey },
       data: {
@@ -510,6 +552,7 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
         llmCalls: base.llmCalls,
         budgetReason: base.budgetReason,
         error: null,
+        ...tokenData,
       },
     });
     if (base.generatedCount > 0) {

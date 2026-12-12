@@ -83,6 +83,16 @@ const state = vi.hoisted(() => {
 
 vi.mock("./prisma", () => ({ prisma: state.prisma }));
 vi.mock("./sse", () => ({ broadcast: vi.fn() }));
+// 批4：默认 `chat` 走 `chatJsonWithUsage`。离线不触真实 LLM，把它换成受控替身，
+// 这样「默认路径（真 LLM）如何记账」才可测；注入 `opts.chat` 的既有用例不受影响
+// （它们显式传 chat，根本走不到这个替身）。
+const llm = vi.hoisted(() => ({ impl: null as null | ((s: string, u: string) => Promise<unknown>) }));
+vi.mock("./llm", () => ({
+  chatJsonWithUsage: async (system: string, user: string, _timeoutMs?: number) => {
+    if (!llm.impl) throw new Error("llm.usage 未设置");
+    return llm.impl(system, user);
+  },
+}));
 
 import { briefTaskKey, objectiveSummary, runNewsBriefs, validateGeneratedBrief } from "./news-brief";
 
@@ -128,7 +138,10 @@ function valid(id: string, eventIds: string[]) {
   };
 }
 
-beforeEach(() => state.reset());
+beforeEach(() => {
+  state.reset();
+  llm.impl = null;
+});
 
 describe("R23 / B5 证据校验与降级", () => {
   it("合法证据通过；未知证据 ID 整条拒绝", () => {
@@ -319,6 +332,118 @@ describe("R23 / B5 预算", () => {
     expect(chat).toHaveBeenCalledTimes(2);
     expect(r.generatedCount).toBe(6);
     expect([...state.digests.values()].every((d) => d.degraded)).toBe(true);
+  });
+});
+
+describe("批4：LLM 用量账本（token 落库）", () => {
+  /** 设默认路径的 LLM 替身：返回一组按调用次序消费的结果。 */
+  function defaultChat(results: Array<{ data: unknown; usage: { inputTokens: number | null; outputTokens: number | null }; model?: string | null }>) {
+    let i = 0;
+    llm.impl = async () => results[Math.min(i++, results.length - 1)];
+  }
+
+  it("⑦ 一轮真实 usage ⇒ 两列写累加和", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    defaultChat([{ data: valid("s1", ["e1"]), usage: { inputTokens: 1200, outputTokens: 340 } }]);
+
+    const r = await runNewsBriefs({ now, windowEnd });
+    expect(r.llmCalls).toBe(1);
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(row.inputTokens).toBe(1200);
+    expect(row.outputTokens).toBe(340);
+  });
+
+  it("⑦b 两批各一次调用 ⇒ token 累加（不是取最后一次）", async () => {
+    // 6 个订阅、每批最多 5 个 ⇒ 两批。
+    for (let i = 1; i <= 6; i += 1) {
+      state.subs.push(sub(`s${i}`, `订阅${i}`, ["semiconductor"]));
+      state.events.push(event(`e${i}`, `半导体新闻${i}`, ["foundry"]));
+      state.events[state.events.length - 1].tags = [{ tag: { slug: "foundry", name: "foundry" } }];
+    }
+    llm.impl = async () => ({
+      data: {
+        subscriptions: Array.from({ length: 6 }, (_, i) => ({
+          id: `s${i + 1}`,
+          summary: "本期变化",
+          points: [{ text: "晶圆代工涨价", evidenceIds: [`e${i + 1}`] }],
+        })),
+      },
+      usage: { inputTokens: 100, outputTokens: 10 },
+      model: "test-model",
+    });
+
+    const r = await runNewsBriefs({ now, windowEnd });
+    expect(r.llmCalls).toBe(2);
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(row.inputTokens).toBe(200);
+    expect(row.outputTokens).toBe(20);
+  });
+
+  it("⑧ 第二批缺 usage ⇒ 整列 null，不写「部分和」", async () => {
+    for (let i = 1; i <= 6; i += 1) {
+      state.subs.push(sub(`s${i}`, `订阅${i}`, ["semiconductor"]));
+      state.events.push(event(`e${i}`, `半导体新闻${i}`, ["foundry"]));
+    }
+    const reply = {
+      subscriptions: Array.from({ length: 6 }, (_, i) => ({
+        id: `s${i + 1}`,
+        summary: "本期变化",
+        points: [{ text: "晶圆代工涨价", evidenceIds: [`e${i + 1}`] }],
+      })),
+    };
+    defaultChat([
+      { data: reply, usage: { inputTokens: 100, outputTokens: 10 }, model: "test-model" },
+      { data: reply, usage: { inputTokens: null, outputTokens: null }, model: "test-model" },
+    ]);
+
+    await runNewsBriefs({ now, windowEnd });
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    // 100 是「第一批的真值」但只是半个真相 ⇒ 必须整列写 null。
+    expect(row.inputTokens).toBeNull();
+    expect(row.outputTokens).toBeNull();
+  });
+
+  it("⑨ 注入 opts.chat 替身 ⇒ token 列 null（替身没有 usage，不编）", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    const chat = vi.fn(async () => valid("s1", ["e1"]));
+
+    await runNewsBriefs({ now, windowEnd, chat });
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(row.inputTokens).toBeNull();
+    expect(row.outputTokens).toBeNull();
+  });
+
+  it("⑩ no-new-events 早退 ⇒ token 列未写入（库中即 NULL），且 LLM 从未被调用", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    let called = 0;
+    llm.impl = async () => {
+      called += 1;
+      return { data: null, usage: { inputTokens: null, outputTokens: null }, model: "test-model" };
+    };
+
+    const r = await runNewsBriefs({ now, windowEnd });
+    expect(r.budgetReason).toBe("no-new-events");
+    expect(called).toBe(0);
+    // 早退分支不写这两列：真实库里就是 NULL（Prisma 未传字段 ⇒ 建行时的默认 NULL）。
+    // 替身行里表现为 undefined，故断言「不是数字」而不是「严格 === null」。
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(typeof row.inputTokens).not.toBe("number");
+    expect(typeof row.outputTokens).not.toBe("number");
+  });
+
+  it("⑪ 未配置 LLM（model 为 null）⇒ 不算一次真实调用，token 列 null", async () => {
+    state.subs.push(sub("s1", "半导体资讯", ["semiconductor"]));
+    state.events.push(event("e1", "晶圆代工涨价", ["foundry"]));
+    llm.impl = async () => ({ data: null, usage: { inputTokens: null, outputTokens: null }, model: null });
+
+    const r = await runNewsBriefs({ now, windowEnd });
+    // 未配置不扣预算（既有口径不变）
+    expect(r.llmCalls).toBe(0);
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(row.inputTokens).toBeNull();
+    expect(row.outputTokens).toBeNull();
   });
 });
 
