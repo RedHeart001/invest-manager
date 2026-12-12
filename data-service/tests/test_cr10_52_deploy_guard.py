@@ -245,6 +245,8 @@ def _baseline():
         "sync": {"retry": None, "runs": 0, "lastRefreshSource": "web-progress",
                  "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
         "refreshState": {"exists": False, "bytes": 0},
+        # C3：镜像内迁移目录数，与 db.migrations 交叉校验。夹具里两者相等。
+        "webMigrations": {"count": 12},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
             DS: {"image": "img-old", "startedAt": "T0", "health": "healthy",
@@ -413,55 +415,198 @@ def test_compare_asserts_image_identity_and_no_new_round():
                                                expected_image_id="sha256:cand")["failed"]))
 
 
-def test_compare_asserts_expected_legacy_recovery():
-    """§6 第 11 条的判据方向与其余各条相反：不是"什么都没变"，是"兼容路径还活着"。
+def test_compare_asserts_refresh_state_invariant():
+    """§6 第 11 条（2026-12-12 改判）：判前后**不变**，不判某个历史瞬间。
 
-    三条反例各自对应一种"为了让回执好看而动过状态"的做法：
-      - 预置摘要文件 → `lastRefreshSource` 变成 `disk`；
-      - 拿 Web 侧 `outcome=completed` 覆盖 → `weakTypes` 被清空；
-      - 摘要文件存在性读不出 → 缺读数却仍想算通过。
-    任一成立都必须红，否则装载夜会把一次伪造记成全绿。
+    原判据把 11-30 那一轮的三条业务读数写成永久断言（`weakTypes == ["fund","hk"]`、
+    `lastRefreshSource == "web-progress"`、摘要文件不存在），只在 CR10-52 那次装载成立；
+    此后 12-04、12-06×2、12-11、12-12 连续 5 次误报。
+
+    改判后判：`refreshState.exists`／`bytes` 前后相同、`lastRefreshOutcome`／`weakTypes`
+    前后相同。**刻意不判 `lastRefreshSource`**——它是 `sync_scheduler.status()` 的派生量，
+    DS 一重启必然 `null → disk` 翻转，判它等于把「进程重启过」误报成「有人伪造」。
+
+    反例各自对应一种「为了让回执好看而动过状态」：
+      - 摘要字节变了 → 覆盖成新内容去凑 `disk`；
+      - 摘要被删了 → 抹掉痕迹；
+      - `weakTypes` 与 `outcome` 被抹平 → 拿 Web 侧 `completed` 覆盖真实缺口；
+      - 缺读数／`exists=null` → 没读到却仍想算通过。
     """
     before = _baseline()
     after = json.loads(json.dumps(before))
-    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy"}
-    clean = guard.compare_baselines(before, after)
-    check("第 11 条：原样兼容读数不产生失败项",
+    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy",
+                               "imageId": "sha256:cand"}
+    clean = guard.compare_baselines(before, after, expected_image_id="sha256:cand")
+    check("第 11 条：原样读数不产生失败项",
           not any("第 11 条" in c["name"] for c in clean["failed"]))
 
-    fake_disk = json.loads(json.dumps(after))
-    fake_disk["refreshState"] = {"exists": True, "bytes": 412}
-    fake_disk["sync"]["lastRefreshSource"] = "disk"
-    check("第 11 条：预置摘要伪造 disk 判失败",
+    # 12-12 的真实形状：摘要前后同字节，`lastRefreshSource` 由 null 变 disk。
+    # 这条是修 bug 的本体——旧判据在此必红，改判后必须绿。
+    before_present = json.loads(json.dumps(before))
+    before_present["refreshState"] = {"exists": True, "bytes": 6340}
+    before_present["sync"]["lastRefreshSource"] = None
+    after_present = json.loads(json.dumps(after))
+    after_present["refreshState"] = {"exists": True, "bytes": 6340}
+    after_present["sync"]["lastRefreshSource"] = "disk"
+    check("第 11 条：已有摘要 + 重启把 source 从 null 变 disk ⇒ 不算改写",
+          not any("第 11 条" in c["name"]
+                  for c in guard.compare_baselines(before_present, after_present,
+                                                   expected_image_id="sha256:cand")["failed"]))
+
+    grew = json.loads(json.dumps(after_present))
+    grew["refreshState"] = {"exists": True, "bytes": 7000}
+    check("第 11 条：摘要文件在装载期间被改写（字节变化）判失败",
           any("第 11 条" in c["name"]
-              for c in guard.compare_baselines(before, fake_disk)["failed"]))
+              for c in guard.compare_baselines(before_present, grew,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    deleted = json.loads(json.dumps(after_present))
+    deleted["refreshState"] = {"exists": False, "bytes": 0}
+    check("第 11 条：摘要文件被删掉判失败",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before_present, deleted,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    appeared = json.loads(json.dumps(after))
+    appeared["refreshState"] = {"exists": True, "bytes": 412}
+    appeared["sync"]["lastRefreshSource"] = "disk"
+    check("第 11 条：凭空冒出摘要判失败",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before, appeared,
+                                               expected_image_id="sha256:cand")["failed"]))
 
     wiped = json.loads(json.dumps(after))
     wiped["sync"]["weakTypes"] = []
     wiped["sync"]["lastRefreshOutcome"] = "completed"
-    detail = [c for c in guard.compare_baselines(before, wiped)["failed"]
+    detail = [c for c in guard.compare_baselines(before, wiped,
+                                                 expected_image_id="sha256:cand")["failed"]
               if "第 11 条" in c["name"]]
     check("第 11 条：抹平 fund/hk 缺口判失败", bool(detail))
     check("第 11 条：抹平后明细同时点出 weakTypes 与 outcome",
-          bool(detail) and "weakTypes" in detail[0]["detail"] and "partial_failed" in detail[0]["detail"])
+          bool(detail) and "weakTypes" in detail[0]["detail"]
+          and "partial_failed" in detail[0]["detail"])
 
     unreadable = json.loads(json.dumps(after))
     unreadable["readErrors"] = ["refreshState"]
     check("第 11 条：摘要文件存在性读不出判失败",
           any("第 11 条" in c["name"]
-              for c in guard.compare_baselines(before, unreadable)["failed"]))
+              for c in guard.compare_baselines(before, unreadable,
+                                               expected_image_id="sha256:cand")["failed"]))
 
     missing = json.loads(json.dumps(after))
     missing.pop("refreshState")
     check("第 11 条：refreshState 整个缺失判失败（不当 absent 放行）",
           any("第 11 条" in c["name"]
-              for c in guard.compare_baselines(before, missing)["failed"]))
+              for c in guard.compare_baselines(before, missing,
+                                               expected_image_id="sha256:cand")["failed"]))
 
     null_exists = json.loads(json.dumps(after))
     null_exists["refreshState"] = {"exists": None, "error": "探针失败"}
     check("第 11 条：exists=null 判失败（没读到 ≠ 不存在）",
           any("第 11 条" in c["name"]
-              for c in guard.compare_baselines(before, null_exists)["failed"]))
+              for c in guard.compare_baselines(before, null_exists,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    # 基线不完整：before 缺 refreshState，无从比对 ⇒ 不许当「没变」放行。
+    before_missing = json.loads(json.dumps(before))
+    before_missing.pop("refreshState")
+    check("第 11 条：before 缺 refreshState 判失败（基线不完整）",
+          any("第 11 条" in c["name"]
+              for c in guard.compare_baselines(before_missing, after,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+
+def test_compare_declares_web_rebuild_and_migrations():
+    """C2／C3：把「本窗有意重建 Web／有意落迁移」从人工归因变成显式声明。
+
+    两条都只放宽**一条**判据，且都要求声明与事实相符：
+      - C2：声明重建但镜像与 StartedAt 都没变 ⇒ 声明是假的，仍判失败；
+      - C3：要求 after==N 且 before!=N，双向都验；库内数与镜像目录数还要交叉校验
+        （12-12 当场踩过 `ls prisma/migrations` 把 `migration_lock.toml` 数进去、恒差 1）。
+    """
+    before = _baseline()
+    after = json.loads(json.dumps(before))
+    after["containers"][DS] = {"image": "img-new", "startedAt": "T9", "health": "healthy",
+                              "imageId": "sha256:cand"}
+
+    # 反例先立：不声明时 Web 变了仍拦。
+    web_moved = json.loads(json.dumps(after))
+    web_moved["containers"][WEB]["startedAt"] = "W9"
+    check("C2：不声明重建时 Web 变了仍判失败",
+          any("Web 镜像与启动时刻未变" in c["name"]
+              for c in guard.compare_baselines(before, web_moved,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    declared = guard.compare_baselines(before, web_moved,
+                                       expected_image_id="sha256:cand",
+                                       expect_web_rebuilt=True)
+    check("C2：显式声明重建 Web ⇒ 记预期差异、不判失败",
+          not any("Web 镜像与启动时刻未变" in c["name"] for c in declared["failed"]))
+    check("C2：预期差异里点名 Web 重建",
+          any("Web 镜像与启动时刻已变" in e for e in declared["expectedDifferences"]))
+
+    check("C2：声明重建但 Web 没动 ⇒ 判失败（声明与事实不符）",
+          any("声明与事实不符" in c["name"]
+              for c in guard.compare_baselines(before, after,
+                                               expected_image_id="sha256:cand",
+                                               expect_web_rebuilt=True)["failed"]))
+
+    web_unhealthy = json.loads(json.dumps(web_moved))
+    web_unhealthy["containers"][WEB]["health"] = "starting"
+    check("C2：声明重建但 Web 未 healthy ⇒ 判失败",
+          any("Web 已按声明重建且 healthy" in c["name"]
+              for c in guard.compare_baselines(before, web_unhealthy,
+                                               expected_image_id="sha256:cand",
+                                               expect_web_rebuilt=True)["failed"]))
+
+    # --- C3 ---
+    mig_ok = json.loads(json.dumps(after))
+    mig_ok["db"]["migrations"] = 13
+    mig_ok["webMigrations"] = {"count": 13}
+    check("C3：不声明迁移时迁移数变了仍判失败",
+          any("基线不变：migrations" in c["name"]
+              for c in guard.compare_baselines(before, mig_ok,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    declared_mig = guard.compare_baselines(before, mig_ok,
+                                           expected_image_id="sha256:cand",
+                                           expect_migrations=13)
+    check("C3：声明迁移 13 且库与镜像目录都是 13 ⇒ 记预期差异、不判失败",
+          not declared_mig["failed"])
+    check("C3：预期差异里点名迁移数变化",
+          any("迁移数按声明变化" in e for e in declared_mig["expectedDifferences"]))
+
+    mig_off = json.loads(json.dumps(mig_ok))
+    mig_off["webMigrations"] = {"count": 12}
+    check("C3：库内已应用与镜像目录数不一致 ⇒ 判失败",
+          any("迁移数" in c["name"]
+              for c in guard.compare_baselines(before, mig_off,
+                                               expected_image_id="sha256:cand",
+                                               expect_migrations=13)["failed"]))
+
+    check("C3：声明迁移 13 但库里仍是 12 ⇒ 判失败（声明是假的）",
+          any("未按声明变化" in c["name"]
+              for c in guard.compare_baselines(before, after,
+                                               expected_image_id="sha256:cand",
+                                               expect_migrations=13)["failed"]))
+
+    unreadable = json.loads(json.dumps(after))
+    unreadable["webMigrations"] = {"error": "读不出"}
+    check("C3：镜像迁移目录读不出 ⇒ 判失败（缺读数不当通过）",
+          any("迁移数" in c["name"]
+              for c in guard.compare_baselines(before, unreadable,
+                                               expected_image_id="sha256:cand")["failed"]))
+
+    # 12-12 回执采于本判据之前，没有 `webMigrations` 键 ⇒ 交叉校验无从执行。
+    # 仍按缺读数判不通过，但明细必须写「未采集」——否则会把「没采」误读成「数不对」。
+    nokey = json.loads(json.dumps(after))
+    nokey.pop("webMigrations")
+    nokey_detail = [c for c in guard.compare_baselines(before, nokey,
+                                                       expected_image_id="sha256:cand")["failed"]
+                    if "迁移数" in c["name"]]
+    check("C3：回执未采 webMigrations ⇒ 判失败", bool(nokey_detail))
+    check("C3：未采集时明细写「未采集」而非「不一致」",
+          bool(nokey_detail) and "未采集" in nokey_detail[0]["detail"])
 
 
 def test_preflight_never_passes_on_missing_readings():
@@ -582,7 +727,8 @@ def main() -> int:
     test_next_run_parsing()
     test_compare_catches_real_regressions_only()
     test_compare_asserts_image_identity_and_no_new_round()
-    test_compare_asserts_expected_legacy_recovery()
+    test_compare_asserts_refresh_state_invariant()
+    test_compare_declares_web_rebuild_and_migrations()
     test_preflight_never_passes_on_missing_readings()
     test_preflight_window_is_d_minus_one()
     test_switch_scope_blocks_web_recreate()

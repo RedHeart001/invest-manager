@@ -278,55 +278,72 @@ def judge_container_unchanged(before: dict, after: dict, container: str) -> dict
     }
 
 
-def judge_expected_refresh_recovery(after: dict) -> dict:
-    """§6 第 11 条：装载**之后**该读到什么，方向与其余判据相反。
+def judge_refresh_state_invariant(before: dict, after: dict) -> dict:
+    """§6 第 11 条（2026-12-12 改判）：刷新态读数**不得被装载改写**。
 
-    任务书写的是"预期未就绪读数"，所以断言不是"没变化"，而是三个具体形状：
+    原判据把 11-30 那一轮的三条具体业务读数写成了永久断言：
+    `weakTypes == ["fund", "hk"]`、`lastRefreshSource == "web-progress"`、
+    「摘要文件不存在」。它只在 CR10-52 那次装载（第一次引入摘要机制）成立；
+    此后任何一次真实同步都会合法改写这些值，于是 12-04、12-06×2、12-11、12-12
+    连续 5 次装载全部误报，每次都要人工归因"前提不成立"。
+    `history/2026-12-04-CR10-53装载记录.md:110` 早已建议"按窗口参数化或显式豁免"，
+    一直没落地。
 
-    1. **摘要文件仍不存在**。第 11 条的前提是"旧轮没有摘要"——11-30 的 02:00 那轮跑在
-       装载前的旧代码上，从未写过 `sync-refresh-state.json`。装载后若这个文件突然出现，
-       只可能是有人为了让 `lastRefreshSource` 变成 `disk` 而预置/补造，任务书明令禁止。
-    2. **`lastRefreshSource == "web-progress"`**。这是旧版本兼容路径仍在生效的证据；
-       读到 `disk` 与第 1 点互为印证（同一个伪造痕迹的两面）。
-    3. **`weakTypes` 与 `lastRefreshOutcome` 没被抹平**。11-30 那轮 `fund`／`hk` 有
-       部分失败，Web 侧 `done[]` 的 `failedBatches` 分别是 3 与 10，恢复路径据此导出
-       `partial_failed`。如果装载后读成 `completed` 或 `weakTypes` 空了，说明有人拿
-       "Web 说 completed" 覆盖了真实的分类缺口——那是把业务失败伪装成成功。
+    改判沿用本文件其余各条的口径——**判前后不变，不判某个历史瞬间**：
 
-    `readErrors` 里若含 `refreshState`，说明这个文件的存在性根本没读到；缺读数一律不通过。
+    1. `refreshState.exists` 与 `bytes` 前后相同。`bytes` 是关键：只比 exists
+       抓不到"把旧摘要覆盖成新内容再凑 disk"，比字节才抓得到。`exists` 读不出
+       （探针报错、整个键缺失、或 `exists=null`）一律不通过——缺读数不当 absent。
+    2. `lastRefreshOutcome`／`weakTypes` 前后相同。不许把 `fund`／`hk` 的业务缺口
+       抹成 `completed`（那是把业务失败伪装成成功），也不许被装载改成新值。
+
+    **刻意不判 `lastRefreshSource`**：它由 `sync_scheduler.status()` 派生——
+    `null`＝本进程内存里就有刷新结果，`disk`＝新进程从盘上摘要恢复，
+    `web-progress`＝旧版次选。DS 一重启，同一份数据必然 `null → disk` 翻转，
+    判它等于把「进程重启过」误报成「有人伪造摘要」。它要防的事
+    （预置摘要去凑 disk）已由 `refreshState.bytes` 不变这条覆盖。
+
+    仍不覆盖的一种形状：**在冻结基线之前**就伪造摘要。那不是装载动作，任何
+    前后对比都抓不到；要防它得回到"按窗口显式声明期望值"，本文件不做。
     """
     problems = []
     if "refreshState" in ((after or {}).get("readErrors") or []):
         problems.append("摘要文件存在性读不出")
-    rs = (after or {}).get("refreshState")
-    # `exists is None` 两种情况都算没读到：探针报错（已进 readErrors），或整个键缺失
-    # （旧回执／离线夹具）。两者都不能当「不存在」放行。
-    if not isinstance(rs, dict) or rs.get("exists") is None:
+
+    brs = (before or {}).get("refreshState")
+    ars = (after or {}).get("refreshState")
+    if not isinstance(ars, dict) or ars.get("exists") is None:
         if "摘要文件存在性读不出" not in problems:
-            problems.append("refreshState 缺失或 exists=null（没读到，不能当 absent）")
-    elif rs.get("exists"):
-        problems.append("sync-refresh-state.json 已存在（bytes=%s）⇒ 疑似预置摘要"
-                        % rs.get("bytes"))
-    sync = (after or {}).get("sync") or {}
-    source = sync.get("lastRefreshSource")
-    if source != "web-progress":
-        problems.append("lastRefreshSource=%s（应为 web-progress）" % source)
-    weak = sync.get("weakTypes")
-    if list(weak or []) != ["fund", "hk"]:
-        problems.append("weakTypes=%s（应为 [fund, hk]，不得抹平）" % (weak,))
-    outcome = sync.get("lastRefreshOutcome")
-    if outcome != "partial_failed":
-        problems.append("lastRefreshOutcome=%s（应为 partial_failed；completed 即覆盖了缺口）"
-                        % outcome)
+            problems.append("after 的 refreshState 缺失或 exists=null（没读到，不能当 absent）")
+    elif not isinstance(brs, dict) or brs.get("exists") is None:
+        problems.append("before 的 refreshState 缺失或 exists=null（基线不完整，无从比对）")
+    elif bool(brs.get("exists")) != bool(ars.get("exists")):
+        problems.append("refreshState.exists 被改写：%s → %s"
+                        % (brs.get("exists"), ars.get("exists")))
+    elif brs.get("bytes") != ars.get("bytes"):
+        problems.append("refreshState.bytes 被改写：%s → %s（摘要内容变了）"
+                        % (brs.get("bytes"), ars.get("bytes")))
+
+    bs = (before or {}).get("sync") or {}
+    as_ = (after or {}).get("sync") or {}
+    for key in ("lastRefreshOutcome", "weakTypes"):
+        if bs.get(key) != as_.get(key):
+            problems.append("%s 被改写：before=%s after=%s"
+                            % (key, bs.get(key), as_.get(key)))
+
     return {
         "ok": not problems,
-        "note": "；".join(problems) or ("source=%s outcome=%s weakTypes=%s 摘要文件=absent"
-                                        % (source, outcome, weak)),
+        "note": "；".join(problems) or (
+            "exists=%s bytes=%s outcome=%s weakTypes=%s（前后一致）"
+            % (ars.get("exists"), ars.get("bytes"),
+               as_.get("lastRefreshOutcome"), as_.get("weakTypes"))),
     }
 
 
 def compare_baselines(before: dict, after: dict, target_day: str | None = None,
-                      expected_image_id: str | None = None) -> dict:
+                      expected_image_id: str | None = None,
+                      expect_web_rebuilt: bool = False,
+                      expect_migrations: int | None = None) -> dict:
     """装载后比对：抓"整类替换／新 generation／多跑一轮"这三类。
 
     这里**不把"任何数值变化"一律当失败**，但也不放弃行数判据：装载窗口的前置要求
@@ -341,7 +358,21 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None,
     def ck(name: str, ok: bool, detail: str = "") -> None:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
+    # 预期差异：不是失败，但必须被点名，否则回执会显得"什么都没发生"。
+    # 提前建：C2／C3 的声明式判据在函数中段就要往里追加。
+    expected: list[str] = []
+
     for key in DB_INVARIANT_KEYS:
+        if key == "migrations" and expect_migrations is not None:
+            # 显式声明「本窗就是要落迁移」。声明了就必须真落到位：
+            # after 必须等于声明的数，且 before 必须不等于它（否则声明是假的）。
+            if adb.get(key) == expect_migrations and bdb.get(key) != expect_migrations:
+                expected.append("迁移数按声明变化：%s → %s"
+                                % (bdb.get(key), adb.get(key)))
+                continue
+            ck("基线不变：%s（声明 %s，未按声明变化）" % (key, expect_migrations), False,
+               "before=%s after=%s" % (bdb.get(key), adb.get(key)))
+            continue
         ck("基线不变：%s" % key, bdb.get(key) == adb.get(key),
            "before=%s after=%s" % (bdb.get(key), adb.get(key)))
 
@@ -411,8 +442,25 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None,
        "before=%s after=%s" % (bjobs.get("backup"), ajobs.get("backup")))
 
     web = judge_container_unchanged(before, after, WEB_CONTAINER)
-    ck("Web 镜像与启动时刻未变", web["imageSame"] and web["startedAtSame"],
-       "imageSame=%s startedAtSame=%s" % (web["imageSame"], web["startedAtSame"]))
+    if expect_web_rebuilt:
+        # 显式声明「本窗有意重建 Web」。声明了就必须真的重建过：镜像与 StartedAt
+        # 都还是旧的，说明声明是假的（或重建根本没发生），仍要拦。
+        if web["imageSame"] and web["startedAtSame"]:
+            ck("Web 重建声明与事实不符（声明重建，但镜像与启动时刻均未变）", False,
+               "imageSame=%s startedAtSame=%s"
+               % (web["imageSame"], web["startedAtSame"]))
+        else:
+            ck("Web 已按声明重建且 healthy", web["healthy"],
+               "health=%s imageSame=%s startedAtSame=%s"
+               % (web["healthy"], web["imageSame"], web["startedAtSame"]))
+            expected.append("Web 镜像与启动时刻已变（本窗显式声明重建）：%s→%s / %s→%s"
+                            % (web["before"]["image"], web["after"]["image"],
+                               web["before"]["startedAt"], web["after"]["startedAt"]))
+    else:
+        ck("Web 镜像与启动时刻未变", web["imageSame"] and web["startedAtSame"],
+           "imageSame=%s startedAtSame=%s" % (web["imageSame"], web["startedAtSame"]))
+    if not web["healthy"]:
+        expected.append("Web 装载后未 healthy")
 
     # §6 第 1 条：DS `healthy`、**实际 image ID＝候选**。
     # 只比标签是不够的：同名标签可以被重指，而 `up -d` 也可能因缓存没换到候选内容。
@@ -454,20 +502,35 @@ def compare_baselines(before: dict, after: dict, target_day: str | None = None,
        "before=%s after=%s" % (benv.get("SCHEDULERS_ENABLED", {}).get("value"),
                                aenv.get("SCHEDULERS_ENABLED", {}).get("value")))
 
-    # §6 第 11 条：装载后的**预期"未就绪"读数**。判据方向与其余各条相反——
-    # 这里要证明的是「兼容路径还在生效」，而不是「什么都没变」：
-    #   - 摘要文件必须仍不存在（旧轮没写过）；一旦出现 ⇒ 有人预置/补造摘要去凑 `disk`；
-    #   - `lastRefreshSource` 必须是 `web-progress`（旧版没有摘要，只能回头问 Web）；
-    #     读到 `disk` 与上面那条互为印证，同样是预置的痕迹；
-    #   - `weakTypes` 必须仍是 `[fund, hk]`、`outcome` 仍是 `partial_failed`：
-    #     11-30 那轮的缺口是**业务事实**，恢复路径不许把它读成 `completed` 抹平。
-    rr = judge_expected_refresh_recovery(after)
-    ck("第 11 条：无预置摘要且旧轮走兼容路径", rr["ok"], rr["note"])
+    # §6 第 11 条：由「判 11-30 那一轮的具体读数」改为「判前后不变」。
+    # 只比 exists+bytes+缺口：`lastRefreshSource` 是重启派生量，判它会误报（见函数注释）。
+    rr = judge_refresh_state_invariant(before, after)
+    ck("第 11 条：刷新态读数未被装载改写", rr["ok"], rr["note"])
 
-    # 预期差异：不是失败，但必须被点名，否则回执会显得"什么都没发生"。
-    expected = []
-    if not web["healthy"]:
-        expected.append("Web 装载后未 healthy")
+    # 迁移数：库内已应用 == 镜像内迁移**目录**数。
+    # 这条防的正是 2026-12-12 踩过的坑：`ls prisma/migrations | wc -l` 把
+    # `migration_lock.toml` 数进去，得 16 而库里 15，当场误判成"迁移没落全"。
+    # 两个数来自独立来源（库里 `_prisma_migrations` / 镜像文件系统），
+    # 只比总数不够——数对但落错同样得拦。
+    bwm = ((before or {}).get("webMigrations") or {}).get("count")
+    awm = ((after or {}).get("webMigrations") or {}).get("count")
+    amig = adb.get("migrations")
+    # 三种形状分开写，否则「没采」「读不出」「真不一致」会被同一句 FAIL 糊住：
+    #   - 键整体缺失 ⇒ 该回执采于本判据之前，交叉校验**无从执行**；按缺读数判不通过
+    #     （本文件一贯口径：无法证明一致 ≠ 一致），但明细必须点名"未采集"。
+    #   - 探针报错 ⇒ 进 readErrors，同样不通过，明细写"读不出"。
+    #   - 读到两个数 ⇒ 逐值比。
+    if "webMigrations" not in (after or {}):
+        ck("迁移数：库内已应用 == 镜像内迁移目录", False,
+           "本回执未采集 webMigrations（判据晚于该回执）⇒ 交叉校验未执行，按缺读数判不通过；"
+           "库=%s" % (amig,))
+    else:
+        ck("迁移数：库内已应用 == 镜像内迁移目录",
+           isinstance(awm, int) and awm > 0 and amig == awm,
+           "库=%s 镜像目录=%s（before 镜像目录=%s）" % (amig, awm, bwm))
+    if isinstance(bwm, int) and isinstance(awm, int) and bwm != awm:
+        expected.append("Web 镜像内迁移目录数已变：%s → %s" % (bwm, awm))
+
     bimg = container_snapshot(before, DS_CONTAINER).get("image")
     aimg = container_snapshot(after, DS_CONTAINER).get("image")
     if bimg != aimg:
@@ -763,6 +826,23 @@ def refresh_state_probe(container: str = DS_CONTAINER) -> dict:
         return {"error": "摘要探测结果不是 JSON", "exists": None}
 
 
+def web_migrations_probe(container: str = WEB_CONTAINER) -> dict:
+    """Web 镜像内迁移**目录**数。
+
+    只数目录：`ls prisma/migrations` 会把 `migration_lock.toml` 一起列出，
+    拿去和库里的 `_prisma_migrations` 行数比会恒差 1（2026-12-12 装载当场踩过，
+    判据误 STOP、白跑一轮）。`ls -1d .../*/` 只匹配目录。
+    """
+    rc, out = run(["docker", "exec", container, "sh", "-c",
+                   "cd /app && ls -1d prisma/migrations/*/ | wc -l"])
+    if rc != 0:
+        return {"error": out[:200]}
+    try:
+        return {"count": int(out.strip().splitlines()[-1])}
+    except (ValueError, IndexError):
+        return {"error": "迁移目录读数不是整数：%r" % out[:200]}
+
+
 def git_stamp() -> dict:
     """把\"已跟踪改动\"与\"未跟踪产物\"分开数。
 
@@ -834,6 +914,12 @@ def collect(phase: str, target_day: str | None = None,
     if "error" in refresh_state:
         read_errors.append("refreshState")
 
+    # 迁移目录数：与库内 `_prisma_migrations` 交叉校验用（C3）。读失败记 readErrors，
+    # 不许静默当通过——缺读数与「数对了」在回执里必须能区分。
+    web_migrations = web_migrations_probe(web_container)
+    if "error" in web_migrations:
+        read_errors.append("webMigrations")
+
     snapshot = {
         "phase": phase,
         "targetDate": target_day,
@@ -864,6 +950,7 @@ def collect(phase: str, target_day: str | None = None,
                  "backupStaleCheck": (backup_health or {}).get("staleCheckNextRun")},
         "env": mask_env(env_raw),
         "refreshState": refresh_state,
+        "webMigrations": web_migrations,
     }
     if "_error" in snapshot["db"]:
         read_errors.append("db")
@@ -1007,6 +1094,8 @@ def selftest() -> int:
         "sync": {"retry": None, "runs": 0, "lastRefreshSource": "web-progress",
                  "lastRefreshOutcome": "partial_failed", "weakTypes": ["fund", "hk"]},
         "refreshState": {"exists": False, "bytes": 0},
+        # C3：镜像内迁移目录数，与 db.migrations 交叉校验。夹具里两者相等。
+        "webMigrations": {"count": 12},
         "jobs": {"sync": "2026-12-01 02:00", "backup": "2026-12-01 03:30"},
         "containers": {
             DS_CONTAINER: {"image": "img-old", "startedAt": "T0", "health": "healthy",
@@ -1101,14 +1190,38 @@ def selftest() -> int:
        any("六类行数逐类一致" in c["name"]
            for c in compare_baselines(before, after_swap)["failed"]))
 
-    # ⑦-2 第 11 条：预期的"未就绪"读数。方向相反 ⇒ 正例要留下读数，反例三条都要抓。
-    ck("第 11 条：兼容路径的原样读数判通过",
+    # ⑦-2 第 11 条（2026-12-12 改判）：判「前后不变」，不判某个历史瞬间。
+    ck("第 11 条：原样读数判通过",
        not any("第 11 条" in c["name"] for c in compare_baselines(before, after_ok)["failed"]))
+
+    # 12-12 的真实形状：摘要文件前后同字节，`lastRefreshSource` 由 null 变 disk。
+    # 这条是修 bug 的本体——旧判据在这里必红，改判后必须绿。
+    before_present = json.loads(json.dumps(before))
+    before_present["refreshState"] = {"exists": True, "bytes": 6340}
+    before_present["sync"]["lastRefreshSource"] = None
+    after_present = json.loads(json.dumps(after_ok))
+    after_present["refreshState"] = {"exists": True, "bytes": 6340}
+    after_present["sync"]["lastRefreshSource"] = "disk"
+    ck("第 11 条：已有摘要 + 重启把 source 从 null 变 disk ⇒ 不算改写",
+       not any("第 11 条" in c["name"]
+               for c in compare_baselines(before_present, after_present)["failed"]))
+
+    after_grew = json.loads(json.dumps(after_present))
+    after_grew["refreshState"] = {"exists": True, "bytes": 7000}
+    ck("第 11 条：摘要文件在装载期间被改写（字节变化）⇒ 判失败",
+       any("第 11 条" in c["name"]
+           for c in compare_baselines(before_present, after_grew)["failed"]))
+
+    after_deleted = json.loads(json.dumps(after_present))
+    after_deleted["refreshState"] = {"exists": False, "bytes": 0}
+    ck("第 11 条：摘要文件被删掉 ⇒ 判失败",
+       any("第 11 条" in c["name"]
+           for c in compare_baselines(before_present, after_deleted)["failed"]))
 
     after_fake = json.loads(json.dumps(after_ok))
     after_fake["refreshState"] = {"exists": True, "bytes": 412}
     after_fake["sync"]["lastRefreshSource"] = "disk"
-    ck("第 11 条：预置摘要伪造 disk ⇒ 判失败",
+    ck("第 11 条：凭空冒出摘要 ⇒ 判失败",
        any("第 11 条" in c["name"] for c in compare_baselines(before, after_fake)["failed"]))
 
     after_wiped = json.loads(json.dumps(after_ok))
@@ -1126,6 +1239,50 @@ def selftest() -> int:
     after_missing.pop("refreshState")
     ck("第 11 条：refreshState 缺失 ⇒ 判失败（不当 absent 放行）",
        any("第 11 条" in c["name"] for c in compare_baselines(before, after_missing)["failed"]))
+
+    # ⑦-3 C2：Web 重建声明。声明了且真重建过才降为预期差异；没重建仍拦。
+    ck("C2：显式声明重建 Web ⇒ 记预期差异、不判失败",
+       not any("Web 镜像与启动时刻未变" in c["name"]
+               for c in compare_baselines(before, after_web,
+                                          expect_web_rebuilt=True)["failed"]))
+    ck("C2：声明重建但 Web 没动 ⇒ 判失败（声明与事实不符）",
+       any("声明与事实不符" in c["name"]
+           for c in compare_baselines(before, after_ok,
+                                      expect_web_rebuilt=True)["failed"]))
+    ck("C2：不声明重建时 Web 变了仍判失败",
+       any("Web 镜像与启动时刻未变" in c["name"]
+           for c in compare_baselines(before, after_web)["failed"]))
+
+    # ⑦-4 C3：迁移数声明与库内／镜像内交叉校验。
+    mig_ok = json.loads(json.dumps(after_ok))
+    mig_ok["db"]["migrations"] = 13
+    mig_ok["webMigrations"] = {"count": 13}
+    ck("C3：声明迁移 13 且库与镜像目录都是 13 ⇒ 记预期差异、不判失败",
+       not compare_baselines(before, mig_ok, expected_image_id="sha256:cand",
+                             expect_migrations=13)["failed"])
+    mig_off = json.loads(json.dumps(mig_ok))
+    mig_off["webMigrations"] = {"count": 12}
+    ck("C3：库内已应用与镜像目录数不一致 ⇒ 判失败",
+       any("迁移数" in c["name"]
+           for c in compare_baselines(before, mig_off, expected_image_id="sha256:cand",
+                                      expect_migrations=13)["failed"]))
+    ck("C3：声明迁移 13 但库里仍是 12 ⇒ 判失败（声明是假的）",
+       any("未按声明变化" in c["name"]
+           for c in compare_baselines(before, after_ok, expected_image_id="sha256:cand",
+                                      expect_migrations=13)["failed"]))
+    ck("C3：不声明迁移时迁移数变了仍判失败",
+       any("基线不变：migrations" in c["name"]
+           for c in compare_baselines(before, mig_ok, expected_image_id="sha256:cand")["failed"]))
+    # 旧回执（判据之前采的）没有 webMigrations 键：交叉校验无从执行 ⇒ 缺读数判不通过，
+    # 但明细必须写「未采集」而不是「不一致」，否则归因方向会错。
+    mig_nokey = json.loads(json.dumps(after_ok))
+    mig_nokey.pop("webMigrations")
+    mig_nokey_fail = [c for c in compare_baselines(before, mig_nokey,
+                                                   expected_image_id="sha256:cand")["failed"]
+                      if "迁移数" in c["name"]]
+    ck("C3：回执未采 webMigrations ⇒ 判失败", bool(mig_nokey_fail))
+    ck("C3：未采集时明细写「未采集」而非「不一致」",
+       bool(mig_nokey_fail) and "未采集" in mig_nokey_fail[0]["detail"])
 
     # ⑧ 前置：读数缺失时不许判通过
     empty_result = preflight({"git": {"trackedDirty": 0}}, "2026-12-01")
@@ -1179,6 +1336,13 @@ def main(argv: list | None = None) -> int:
     # 不在这里猜；不给则退化成"标签已切换"，明细里会写明是弱化判据。
     p_cmp.add_argument("--expect-image-id", default=None,
                        help="候选镜像的 sha256:... ID（§6 第 1 条的强判据）")
+    # C2：显式声明「本窗有意重建 Web」。声明了且真重建过才降为预期差异；
+    # 声明重建但镜像与 StartedAt 都没变 ⇒ 判「声明与事实不符」，仍拦。
+    p_cmp.add_argument("--expect-web-rebuilt", action="store_true",
+                       help="显式声明本窗有意重建 Web；命中则记为预期差异，未重建仍判失败")
+    # C3：显式声明「本窗就是要落迁移」。要求 after==N 且 before!=N，双向都验。
+    p_cmp.add_argument("--expect-migrations", type=int, default=None,
+                       help="本窗预期把库内迁移数变为 N；before 必须不等于 N、after 必须等于 N")
 
     p_sw = sub.add_parser("switch", help="切换前验命令范围与镜像身份（只跑 --dry-run，不动容器）")
     p_sw.add_argument("--ds-image", required=True)
@@ -1231,7 +1395,9 @@ def main(argv: list | None = None) -> int:
                 print("拒绝比对：%s 是 phase=rehearsal 的演练回执，不是装载窗口基线" % label)
                 return 4
         result = compare_baselines(before, after, args.date,
-                                   expected_image_id=args.expect_image_id)
+                                   expected_image_id=args.expect_image_id,
+                                   expect_web_rebuilt=args.expect_web_rebuilt,
+                                   expect_migrations=args.expect_migrations)
         show_compare(result)
         return 0 if not result["failed"] else 1
 
