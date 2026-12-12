@@ -438,12 +438,13 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 
 - **复用**：现有东财／财联社／Tavily fusion、标题去重、LLM 摘要、热点调度、BFF ingest、SSE 与热点 UI；不另起按订阅运行的采集系统。
 - **首批领域**：半导体、黄金、AI、稀有金属、红利，共五个；黄金覆盖黄金股、黄金 ETF／基金及影响判断的金价与宏观资讯，但不承诺全球黄金市场完整覆盖。
-- **新增事实层**：`NewsItem`＋`NewsObservation` 保存原始资讯与每次来源观察；`Tag`／`TagAlias`／`NewsItemTag`／`ProductTag` 提供受控标签、别名、父子层级与产品多对多；`Subscription`／`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink` 支撑订阅、运行账本、跨期快照与证据回链。
+- **新增事实层**：`NewsItem`＋`NewsObservation` 保存原始资讯与每次来源观察；`Tag`／`TagAlias`／`NewsItemTag` 提供受控标签、别名与父子层级（`ProductTag` 表已建但**零消费方、零行，2026-12-12 定案不做**，见 AI-ENHANCEMENTS §6.3）；`Subscription`／`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink` 支撑订阅、运行账本、跨期快照与证据回链。
 - **采集**：每窗口共享采集一次，URL／内容哈希确定性去重；跨源沿用冻结的 0.5／0.8 阈值；跨日模糊聚类后置；不为每条事件重拉板块成分。
 - **调度与预算**：复用热点 08:30／16:30 窗口，资讯阶段独立状态与预算；首期活跃订阅 ≤10（五领域各一个）、每窗口新增简报 LLM ≤2、每日新增 ≤4；无新事件不调用；每领域 ≤20 条事件、单次批量输入 ≤60 条；留存 90 天。
 - **输出**：至少 7 天后做周窗口比较，至少 30 天后给「后续情景与观察点」；每条摘要、情景、行动绑定本次输入集合内的证据 ID；服务端校验，引用不合法整条拒绝；初版不输出精确概率，不输出买卖指令。
 - **覆盖**：首期只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；债券、加密、港股、美股标为实验覆盖或暂不支持。完整方案与验收矩阵见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
 - **实施状态（2026-12-11）**：B1–B7 已落地；迁移 `20261211120000_r23_news_subscription`，`web/lib/news*.ts`、`/api/news/*`、`/news` 页面与 DS 截断前事件投影／回调均已接线。预算、去重、证据校验与 90 天清理有单测；阶段 C 只在有 7／30 天真实历史后做，当前不产出趋势或情景。
+- **设计稿差异收口（2026-12-12 批 5，零代码）**：`ProductTag`（表已建、零消费方）、`license`（需真实许可事实，不编）、资讯 FTS（无入口消费）、简报三阶段 prepare（两阶段已是终态）、冲突来源（数据模型无此语义）、SSE `id:`／`Last-Event-ID` 续传（服务端不发 `id:`，重拉整 feed 本身就是正确的最终一致行为）——六项全部**定案不做**，逐项理由与证据登记在 [AI-ENHANCEMENTS §6.3](AI-ENHANCEMENTS.md)。这不是「欠账」，是明确取舍；后续若要翻转须另立任务。
 - **2026-12-12 批 2 补的两处验收缺口**：① `CollectionRun` 此前**建了表、零写入点**，需求 ② 的「采集运行落库」实际未兑现——现由 `web/lib/news-ingest.ts` 自写（`taskKey = news-collect:<windowEnd>`，同窗口多轮累加），零迁移、零新端点；② 90 天清理此前**只有一个手动 POST 入口**，R24 的「保留 90 天」文案是假话——现挂 16:30 热点轮收尾（`_emit_retention_stage`，只在 `post-market` 跑），失败只写 `result["retention"].error`。分来源失败由 DS `merge_news` 的结构形 `failures` 送出、Web 上屏成独立段落。方案见 [采集账与来源失败上屏方案](history/2026-12-12-采集账与来源失败上屏方案.md)。
 - **标签组合口径（2026-12-12 拍板）**：订阅标签必须至少含一个非 `product_type` 标签——产品类型只是覆盖声明，单靠它不参与标题匹配、永不产出。只勾产品类型的组合在保存入口即被校验层拒绝（错误文案「产品类型只是覆盖声明，请至少再选一个领域或主题事件」），资讯页表单同口径先拦。提交 `5027924`。
 

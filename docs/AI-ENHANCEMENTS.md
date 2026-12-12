@@ -406,23 +406,23 @@ type DecisionContext = {
 
 | 结构 | 关键字段 | 作用 |
 |---|---|---|
-| `NewsSource` | 名称、类型、基础 URL、许可／条款 | 来源台账 |
+| `NewsSource` | 名称、类型、基础 URL、许可／条款 | 来源台账。**`license` 列全 `NULL`、未登记**：需要三家来源的真实许可事实，不编数据；而 §5.7 的实质约束（「默认只存摘录与链接」）已由 `NewsItem.summary` 的写入路径满足。`baseUrl` 是「首次见到该来源的首篇文章 origin」（`cls → finance.eastmoney.com`、`tavily → ifnews.com`，有误导性），**零读取方、本批不改**。见 §6.3 |
 | `NewsItem` | 规范 URL、内容哈希、标题、发布时间、来源、摘要／摘录、抓取时间 | 原始资讯与去重主键；默认只存许可允许的摘录，不复制全文 |
 | `NewsObservation` | 资讯 ID、来源、观察键、原始标题／摘要／URL、发布时间、`seenAt` | 每次来源观察，保留审计与 `via` 信息 |
 | `Tag` | 类别、名称、父级、状态 | 受控标签字典 |
 | `TagAlias` | 标签 ID、别名、来源、状态 | 供应商标签与自然语言别名 |
 | `NewsItemTag` | 资讯 ID、标签 ID、置信度、分类方法、人工修正 | 资讯与标签关联 |
-| `ProductTag` | 产品 ID、标签 ID、置信度、来源 | 产品与领域多对多 |
+| `ProductTag` | 产品 ID、标签 ID、置信度、来源 | 产品与领域多对多。**表已建、零消费方、零行**：两种可能解读都没有真实场景——「产品→领域」在 `/news` 与 `/watchlist` 无消费需求；「订阅按产品匹配资讯」会推翻 2026-12-12 拍板的 (a)（`product_type` 只作覆盖声明，不参与标题匹配，只勾产品类型的组合已在校验层拒绝，提交 `5027924`）。见 §6.3 |
 | `Subscription` | 名称、频率、预算、启用状态 | 用户订阅 |
 | `SubscriptionTag` | 订阅 ID、标签 ID、类别 | 订阅与标签多对多 |
 | `CollectionRun` | 任务键、开始／结束、状态、计数、错误、预算 | 采集运行记录 |
 | `Digest` | 订阅、窗口、摘要、证据 ID、降级说明、模型 | 每期简报 |
-| `NewsBriefRun` | 任务键、窗口、状态、事件数、订阅数、生成／跳过数、LLM 调用次数、预算原因、错误 | 运行账本；重启后仍能区分未生成／失败／无新事件。`inputTokens`／`outputTokens` 字段当前未见写入点，模型名记在成功 `Digest` 上；见 §6.3 |
+| `NewsBriefRun` | 任务键、窗口、状态、事件数、订阅数、生成／跳过数、LLM 调用次数、输入／输出 token、预算原因、错误 | 运行账本；重启后仍能区分未生成／失败／无新事件。token 自 2026-12-12 批 4 起写入（上游 `usage` 累加，缺则整列 `null`）；模型名记在成功 `Digest` 上，本表不另记；见 §6.3 |
 | `ThemeSnapshot` | 标签、窗口、指标 JSON、摘要、`asOf` | 跨期主题快照 |
 | `Scenario` | 快照、类型、假设、观察指标、触发、失效、证据 ID、复核日 | 条件式情景 |
 | `EvidenceLink` | 归属类型／ID、资讯 ID | 逐条证据回链 |
 
-资讯全文检索独立建索引，不写入 `Product_fts`。
+资讯全文检索独立建索引，不写入 `Product_fts`。**当前不做**：`/news` 明确不做全文检索、`/search` 只搜产品，没有任何入口消费；为无人使用的功能建 FTS5 虚表＋维护同步＋手写迁移是纯负债。本句保留为**限制条件**（未来若做，必须独立于 `Product_fts`），见 §6.3。
 
 ### 5.3 数据链路
 
@@ -483,7 +483,7 @@ type DecisionContext = {
 
 - 订阅配置：产品类型、五个领域、主题事件多选；显示预计频率、预算与覆盖范围。
 - 每日／每半日摘要：先给本期变化，再给证据和条件式情景；不堆无限信息流。
-- 证据抽屉：点击结论查看对应新闻标题、来源、时间、原文链接与冲突来源。
+- 证据抽屉：点击结论查看对应新闻标题、来源、时间、原文链接。**「冲突来源」不做**：数据模型层没有「冲突」语义，把「多来源不同标题」渲染成冲突是造假（12 条多来源条目里标题差异只反映各家措辞）；真做要新造判定规则与存储，等于新功能，见 §6.3。
 - 历史：目标按日期查看当时快照，不用新信息回写旧结论。**当前实现按日期读取当天 16:30 的简报，运行状态仍取最新一轮，不能回看 08:30 或其他实际窗口的状态**；见 §6.3。
 - 降级：目标把来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。**当前可区分无新事件、预算／生成降级、Web 简报失败与分来源失败（2026-12-12 批 2 起：DS 把 `merge_news` 的失败逐条随 ingest 回调送出，Web 落进 `CollectionRun` 并在 `/news` 的「本期来源失败」独立成段）**；标签未命中仍无独立上屏状态，见 §6.3。
 - 覆盖：显示本期覆盖的资产类型与来源，未覆盖的资产不冒充「没有消息」。
@@ -502,7 +502,7 @@ type DecisionContext = {
 - 浏览器只访问 Web BFF：标签、订阅 CRUD、当前窗口简报、运行状态与 SSE。**当前 feed 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；已移除全局事件流与 `limit`／`cursor` 分页，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
 - **R24（已落地 2026-12-12 批 1）**：原始资讯流作为独立区块另立端点 `GET /api/news/latest?page=&limit=`，只读 `NewsItem`，排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`（`publishedAt` 可空，单按它排会让无发布时间的新条目翻不到），offset 分页＋`total`，非法入参 400。**不把字段回填进 `/api/news/feed`**；不新增表、不加迁移、不改 data-service。视图映射与简报证据链同源（`web/lib/news-items.ts`）。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
-- data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。**2026-12-12 批 2 起** `POST /api/news/ingest` 的 body 多了两个**可选**诊断字段 `sourceFailures`／`startedAt`（供采集账落库与上屏）：非数组／非法时间一律**丢弃不 400**——把「诊断字段坏了」升级成「整批资讯没落库」是拿主链陪葬；缺省时账本明写 `startedAtSource: "unknown"`，不编造采集起点。
+- data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段。**这条差异已定案（2026-12-12 批 5）：三阶段不做，两阶段就是终态**——现有实现已在 12-11 真实链路跑通（4 条简报、18 条证据回链）；「长任务可恢复」由 `NewsBriefRun` 的 `running` 态＋10 分钟幂等窗口覆盖（`web/lib/news-brief.ts` 的 `claimRun`）。Web 是唯一业务库写方。**2026-12-12 批 2 起** `POST /api/news/ingest` 的 body 多了两个**可选**诊断字段 `sourceFailures`／`startedAt`（供采集账落库与上屏）：非数组／非法时间一律**丢弃不 400**——把「诊断字段坏了」升级成「整批资讯没落库」是拿主链陪葬；缺省时账本明写 `startedAtSource: "unknown"`，不编造采集起点。
 - SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传**；在途请求 `AbortController` 自 2026-12-12 批 1 起已补（`NewsFeed` 与 `LatestNews` 都是 `AbortController`＋请求序号双保险，卸载时取消），残余差异只剩「无 `id:`／`Last-Event-ID` 续传」，见 §6.3。R24 的资讯流区块**只在第 1 页自动刷新**，第 N 页只提示「有新资讯」。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
@@ -533,7 +533,7 @@ type DecisionContext = {
 - 订阅创建、编辑、停用、删除及加载／失败状态；
 - 事件来源、时间、标签、覆盖缺口可见；每条情景和行动可跳转对应证据；
 - LLM 降级时只显示客观摘录，不显示空白趋势卡或伪成功；
-- 当前测试覆盖：收到 `news-event`／`news-brief` 后触发一次 feed 重拉，请求序号阻止旧响应覆盖新状态；**未覆盖断线重连游标续传或 `AbortController` 取消**；
+- 当前测试覆盖：收到 `news-event`／`news-brief` 后触发一次 feed 重拉，请求序号阻止旧响应覆盖新状态；`AbortController` 取消自 2026-12-12 批 1 起有测试（`NewsFeed.test.tsx`／`LatestNews.test.tsx`）；**断线重连的游标续传不做也不测**（服务端不发 `id:`，没有可续传的游标，见 §6.3）；
 - 当前覆盖：无新事件与预算跳过可区分；**部分来源失败没有独立 UI 状态**。
 
 **回归套件**至少保留：`test_opt2_news_fusion.py`、`test_cr6_pipeline.py`、`test_cr9_95_hotspot_marker.py`、`test_research_terminal_truth.py`、`test_cr7_research.py`、`test_cr10_25_research_rejections.py`、`web/lib/hotspots-ingest.test.ts`、`web/app/HotspotFeed.test.tsx`、`web/lib/research.test.ts`。
@@ -562,12 +562,12 @@ type DecisionContext = {
 
 | 步骤 | 内容 | 验收 |
 |---|---|---|
-| B1 | 受控标签字典、`TagAlias`、产品多对多、订阅与采集运行表 | 迁移可回滚；不污染 `Product_fts` |
+| B1 | 受控标签字典、`TagAlias`、产品多对多、订阅与采集运行表 | 迁移可回滚；不污染 `Product_fts`。**注（12-12 批 5）**：`ProductTag` 表已建但零消费方、定案不做，见 §6.3 |
 | B2 | 五个领域种子、子标签、别名与规则分类 | 五个领域可稳定命中；模糊语义只产生候选 |
 | B3 | 订阅配置与列表 UI | 能选五个领域并看到频率／预算／覆盖范围 |
 | B4 | 共享采集、URL 规范化、内容哈希、跨源去重、原始资讯落库 | 同一文章只落一份；重复订阅不重复抓取 |
 | B5 | 分类、一次共享摘要、证据回链、简报生成与预算账本 | 每条结论可点回真实来源；无新增不调用 LLM |
-| B6 | 简报 UI、证据抽屉、历史与降级状态 | 能看本期变化、来源和冲突信息；失败不伪装成无资讯 |
+| B6 | 简报 UI、证据抽屉、历史与降级状态 | 能看本期变化、来源和冲突信息；失败不伪装成无资讯。**注（12-12 批 5）**：「冲突信息」不做（数据模型无冲突语义），证据抽屉只列多来源与原文链接，见 §6.3 |
 | B7 | 五领域端到端验收与 90 天清理演练 | 同一文章命中多领域只生成一次摘要；清理无悬空引用 |
 
 阶段 B 不再缩回 2～3 个领域；五个领域一次性接入，但趋势模块仍按阶段 C 的门槛开启。此阶段即可兑现「自动收集和总结」，不等待趋势模块。
@@ -623,24 +623,30 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
-### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批2「采集账与来源失败」、批3「决策结构化回答」、批4「LLM 用量账本」已更新）
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批2「采集账与来源失败」、批3「决策结构化回答」、批4「LLM 用量账本」、批5「设计稿差异收口」已更新）
 
 以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
 
 | 主题 | 当前代码事实 | 读法／证据 |
 |---|---|---|
 | 决策结构化回答 | **已落地（2026-12-12 批3）**：流式正文不动，正文结束后在同一 SSE 流内追加一次非流式调用产出结构化摘要卡（`summary_pending` → `summary` → `done`），落 `ChatMessage.summaryJson`、重开会话可重放；失败只降级为弱提示，正文与 `done` 不受影响。**残余差异**：出卡范围 v1 只对决策类（`isDecisionRequest`），不含其它类别；卡片为派生视图，不参与 LLM 历史；失败卡不落库；卡片内无链接／图表／交互 | §4.3.2 的输出结构已兑现；证据 `web/lib/chat-summary.ts`、`web/lib/chat-summary-view.ts`、`web/app/api/chat/route.ts`、`web/app/chat/ChatUI.tsx`、`web/lib/chat.ts` |
-| 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
+| 资讯内部回调 | **已定案（2026-12-12 批 5）：两阶段就是终态**，不做独立的简报 prepare 阶段。DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库 | §5.8 的「三阶段」已改为历史目标，现值按两阶段读；`data-service/app/hotspot/pipeline.py`（`emit_ingest`／`_emit_news_stage`）、`web/app/api/news/brief/route.ts` |
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
 | 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。只勾 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错 ⇒ **校验层已拒绝该组合（2026-12-12 拍板选 (a)，提交 `5027924`）**：`validateSubscriptionTags` 要求至少一个非 `product_type` 标签，不满足返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，由 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。匹配语义与读取路径未动，只堵保存入口，存量行不受影响 | 设计意图＋保存入口已堵；证据 `web/lib/news-tags.ts:186-248`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:119-135,300` |
 | LLM 用量账本 | **已落地（2026-12-12 批 4）**：`web/lib/llm.ts` 新增 `chatJsonWithUsage()` 返回 `{data, usage, model, tookMs}`（`chatJson` 改为薄壳，旧签名与旧语义逐字节不变，三个既有调用点零改动）；简报账本 `NewsBriefRun.inputTokens`／`outputTokens` 写累加和。口径：上游没给 `usage` 写 `null` 不写 0；多批缺一批就整列 `null`，不写「部分和」；未配置 LLM 不算一次调用。**残余差异**：① 耗时未落库（无字段；`updatedAt−createdAt` 是整轮耗时不是 LLM 耗时，混写等于造假）② 模型名未进账本（同一 `taskKey` 下的成功 `Digest.model` 已逐条记，账本再记是同一事实的第二个写点）③ 费用不做（无单价，§5.4 已要求记 `null` 而非 0）④ 只覆盖简报链路；聊天流式／摘要卡／搜索兜底无账本表可落 | §5.4 的 token 项已兑现；证据 `web/lib/llm.ts`、`web/lib/news-brief.ts`、`web/lib/llm-json.test.ts`、`web/lib/news-brief.test.ts` |
-| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；**没有游标续传**（`NewsFeed` 与 `LatestNews` 的在途请求 `AbortController` 已于 2026-12-12 批 1 补齐，与请求序号构成双保险）。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx`、`web/app/news/LatestNews.tsx`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
+| SSE 断线补拉 | **已定案（2026-12-12 批 5）：`id:`／`Last-Event-ID` 续传不做**。收到事件后按当前视图（日期或最新）重新拉整个 feed（`NewsFeed` 与 `LatestNews` 的在途请求 `AbortController` 已于批 1 补齐，与请求序号构成双保险）。机制原因：`web/lib/sse.ts` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标；补齐＝给 SSE 加持久化事件日志。而「断线重连后重拉整个 feed」本来就是正确的最终一致行为——数据库是事实源（§5.8 原话）。聊天流另有一套 `AbortController`（CR10-54），不适用本行 | §5.8 已按现值收窄；`web/lib/sse.ts`、`web/app/api/hotspots/stream/route.ts`、`web/app/news/NewsFeed.tsx`、`web/app/news/LatestNews.tsx` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | **已落地（2026-12-12 批 2）**：`merge_news` 除给人看的 `missing` 文案外另出结构形 `failures: [{source, reason}]`（同源同处、用途不同），`run_pipeline` 把它与采集起点随**现有** `POST /api/news/ingest` 的 body 送出（可选字段 `sourceFailures`／`startedAt`），Web 落进 `CollectionRun.countsJson`，`/news` 的「本期来源失败」独立成段逐条列出。硬口径：**无账本时不写「本期来源无异常」**，只写「来源状态未知」——「不知道」与「没有」是两件事。**残余差异**：失败只记**最近一轮还挂着谁**（不累计历史）；标签未命中仍无独立上屏状态 | §5.6 已按现值改写；证据 `data-service/app/hotspot/pipeline.py`（`merge_news`／`_emit_news_stage`）、`web/lib/news-collection.ts`、`web/app/news/NewsFeed.tsx` |
 | 采集运行账本 | **已落地（2026-12-12 批 2）**：`CollectionRun` 由 `web/lib/news-ingest.ts` 自写（ingest 回调本身就是采集落地点，零迁移、零新端点）；`taskKey = news-collect:<windowEnd>`，同窗口多轮**先读再累加**（`rounds`／`totalInserted`），`countsJson` 记计数／分领域／来源失败／`startedAtSource`。DS 送来真实采集起点，缺省时 `startedAt` 退化且标 `unknown`（拿「Web 处理回调的时刻」冒充采集区间会让读的人以为整轮只花几十毫秒）。**残余差异**：记不到 DS 侧各源抓取耗时与重试次数；无历史列表页；`NewsSource.baseUrl` 仍是「首篇文章 origin」（零读取方，未改） | §5.4 的「运行账本」已兑现到计数层；证据 `web/lib/news-ingest.ts`、`web/lib/news-collection.ts`、`web/lib/news-feed.ts` |
 | feed 参数与体积 | 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；确认仓库外无消费者后移除全局 `events` 与 `limit`／`cursor`，响应只含订阅、当前窗口简报、运行状态与覆盖说明；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-38`、`web/lib/news-feed.ts:44-54,107-180` |
 | 最新资讯区块 | **已落地（2026-12-12 批 1）**：`GET /api/news/latest?page=&limit=` 读 `NewsItem` 原始流，排序 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`、offset 分页＋`total`、越界返回空页不回落第 1 页；SSE 仅第 1 页自动刷新，第 N 页只提示「有新资讯」。**残余差异**：① `COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序（当前 52 行量级可接受）② offset 分页在深页有位移风险，数据量不设上限时需换游标 ③ 无按日期回看／领域筛选／无限滚动／已读收藏／全文检索／LLM 摘要 | §5.8 新增 R24 段已按现值写；证据 `web/lib/news-latest.ts`、`web/app/api/news/latest/route.ts`、`web/app/news/LatestNews.tsx`、`web/lib/news-items.ts` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
+| 产品多对多（`ProductTag`） | **不做（2026-12-12 批 5 定案）**：表已建、零消费方、零行。两种解读都没有真实场景——「产品→领域」在 `/news` 与 `/watchlist` 无消费需求；「订阅按产品匹配资讯」会推翻同日拍板的 (a)。**没有消费方的接线＝死代码** | §5.2 表行已注明；`web/prisma/schema.prisma`、`web/lib/news-tags.ts`（`validateSubscriptionTags`）、提交 `5027924` |
+| 来源许可（`license`） | **不做（2026-12-12 批 5 定案）**：`license` 列全 `NULL`，需要三家来源的真实许可事实，**不编数据**。§5.7 的实质要求（默认只存摘录与链接、不复制全文）已由 `NewsItem.summary` 的写入路径满足；个人单机、无再分发，台账无消费方 | §5.7 的约束本身已满足，只是台账字段未登记；`web/prisma/schema.prisma`、`web/lib/news-ingest.ts` |
+| `NewsSource.baseUrl` | **不改（2026-12-12 批 2 定案）**：现值是「首次见到该来源的首篇文章 origin」（实测 `cls → finance.eastmoney.com`、`tavily → ifnews.com`，有误导性），但全仓**零读取方**，改它没有可见收益也无从验证。等真需要按来源展示站点或做许可台账时一并改（那时才需要站点常量表） | §5.2 表行已注明；`web/lib/news-ingest.ts` |
+| 资讯全文检索（FTS） | **不做（2026-12-12 批 5 定案）**：`/news` 明确不做全文检索、`/search` 只搜产品，无入口消费。为无人使用的功能建 FTS5 虚表＋维护同步＋手写迁移是纯负债。设计稿那句「资讯全文检索独立建索引，不写入 `Product_fts`」保留为**未来实现的限制条件**，不是当前承诺 | §5.2 末句已按此改写；`web/prisma/schema.prisma`（`Product_fts` 是唯一 FTS 虚表） |
+| 简报三阶段 prepare | **不做（2026-12-12 批 5 定案）**：现有两阶段已在 12-11 真实链路跑通（4 条简报、18 条证据回链）；「长任务可恢复」由 `NewsBriefRun.running` ＋10 分钟幂等窗口覆盖，拆三阶段只增加跨服务面 | §5.8 已改为「两阶段就是终态」；`web/lib/news-brief.ts`（`claimRun`）、`web/app/api/news/brief/route.ts` |
+| 冲突来源 | **不做（2026-12-12 批 5 定案）**：数据模型没有「冲突」语义。把「多来源不同标题」渲染成「冲突」是造假——12 条多来源条目里，标题差异只反映各家措辞，不是判断矛盾。真做要新造判定规则＋存储，等于新功能 | §5.6 证据抽屉行已按此改写；`web/lib/news-items.ts`（`FeedEvent.sources`） |
 | 档案工具与网关计数 | `update_investor_profile` 刻意不进 `AGENT_TOOLS`（P4 兼容红线：原有工具名逐项不变），由聊天路由显式追加给 LLM，执行侧在 `executeAgentTool` 有独立首分支；`/api/tools/status` 的 `builtin` 只数 `AGENT_TOOLS`，恒为 9，因此看不到该工具 | 设计意图而非漏登记；该端点没有 UI 面板，消费方只有端点自身、`gateway.test.ts`、`test-p6.mjs` 与 `eval-skill-router.mjs`。证据 `web/lib/tools.ts:246-254`、`web/app/api/chat/route.ts:122-127`、`web/lib/gateway.ts:59-60,106-112`、`web/app/api/tools/status/route.ts:5` |
 
 ## 7. 端到端验收样例
