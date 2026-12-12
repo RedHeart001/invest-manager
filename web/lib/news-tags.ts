@@ -224,7 +224,8 @@ export type SubscriptionTagValidation = {
 
 /**
  * 订阅标签白名单校验。未知 slug（含用户自由创建）一律拒绝；
- * 只承诺首期四类产品，债券／加密／港股／美股明确拒绝。
+ * 只承诺首期四类产品，债券／加密／港股／美股明确拒绝；
+ * 必须至少含一个非 `product_type` 标签——产品类型只是覆盖声明，单靠它永不命中。
  */
 export function validateSubscriptionTags(raw: unknown): SubscriptionTagValidation {
   if (!Array.isArray(raw)) return { ok: false, error: "tags must be an array" };
@@ -236,6 +237,9 @@ export function validateSubscriptionTags(raw: unknown): SubscriptionTagValidatio
   for (const slug of slugs) {
     if (unsupported[slug]) return { ok: false, error: unsupported[slug] };
     if (!BY_SLUG.has(slug)) return { ok: false, error: `不允许的标签：${slug.slice(0, 40)}` };
+  }
+  if (!slugs.some((slug) => BY_SLUG.get(slug)!.category !== "product_type")) {
+    return { ok: false, error: "产品类型只是覆盖声明，请至少再选一个领域或主题事件" };
   }
   const tags = slugs.map((slug) => {
     const t = BY_SLUG.get(slug)!;

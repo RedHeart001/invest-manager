@@ -172,6 +172,15 @@ describe("R23 / B6 资讯页", () => {
     );
   });
 
+  it("只勾产品类型时表单直接拦下，不发保存请求", async () => {
+    await open();
+    fireEvent.change(screen.getByPlaceholderText("订阅名称"), { target: { value: "ETF 观察" } });
+    fireEvent.click(screen.getByLabelText("场内ETF"));
+    fireEvent.click(screen.getByText("创建订阅"));
+    await screen.findByText("产品类型只是覆盖声明，请至少再选一个领域或主题事件");
+    expect(lastBody).toBeNull();
+  });
+
   it("编辑订阅走 PATCH，并回填名称与标签", async () => {
     await open();
     fireEvent.click(screen.getByText("编辑"));

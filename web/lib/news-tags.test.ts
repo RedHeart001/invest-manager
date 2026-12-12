@@ -74,6 +74,15 @@ describe("R23 / B2 受控标签字典", () => {
     expect(validateSubscriptionTags("semiconductor").ok).toBe(false);
   });
 
+  it("只选产品类型的组合在校验层被拒绝，加一个领域即通过", () => {
+    const only = validateSubscriptionTags(["etf", "a_stock"]);
+    expect(only.ok).toBe(false);
+    expect(only.error).toContain("覆盖声明");
+    expect(validateSubscriptionTags(["etf"]).ok).toBe(false);
+    expect(validateSubscriptionTags(["etf", "supply_demand"]).ok).toBe(true);
+    expect(validateSubscriptionTags(["etf", "gold"]).ok).toBe(true);
+  });
+
   it("子标签列表不重复，且都指向已登记的父级", () => {
     for (const parent of DOMAIN_SLUGS) {
       const children = childrenOf(parent);

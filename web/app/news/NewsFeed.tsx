@@ -126,6 +126,12 @@ export default function NewsFeed({
       setNotice("至少选择一个领域或产品类型");
       return;
     }
+    // 产品类型只是覆盖声明，单靠它永不命中；与校验层同口径，先挡在表单里。
+    const productTypeSlugs = new Set((tags?.productTypes ?? []).map((p) => p.slug));
+    if (selected.every((slug) => productTypeSlugs.has(slug))) {
+      setNotice("产品类型只是覆盖声明，请至少再选一个领域或主题事件");
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
@@ -294,7 +300,7 @@ export default function NewsFeed({
                 </div>
               </fieldset>
               <fieldset>
-                <legend className="text-xs font-medium text-zinc-500">产品类型（覆盖声明）</legend>
+                <legend className="text-xs font-medium text-zinc-500">产品类型（覆盖声明，需配合领域或主题事件）</legend>
                 <div className="mt-2 space-y-1">
                   {tags.productTypes.map((p) => (
                     <label key={p.slug} className="flex items-center gap-2 text-sm">
