@@ -2,7 +2,7 @@
 
 > **身份**：R22／R23 的展开设计稿，需求口径以 [PLAN.md](PLAN.md) 为准，逐项状态只在 [FIX-LEDGER.md](FIX-LEDGER.md) 维护。
 > **状态**：**R22 A1–A9 与 R23 B1–B7 已实施、已装载、已真实链路验证（2026-12-11）**。正式 DS／Web 均为 `r22r23-1211-cand`，迁移 12→14；隔离 35/35、冒烟 8/8。
-> 2026-12-12 另提交两项源码去重 `0f8ddb6`（源码提交前回执 `gate1-188-1212-1400.out`；本轮文档树复跑 `gate1-189-1212-1430.out`，Vitest 936/936），**未装载**。设计稿里仍有少量未兑现的验收愿景，实施边界见 §6.3，不能把设计目标一律读成现值。
+> 2026-12-12 另提交去重 `0f8ddb6`、小修 `4c0d745`、feed 去尾 `27c5c9b` 与订阅标签校验 `5027924`；最新离线门禁 `gate1-197-1212-1822.out` 全绿（Vitest 962/962、DS 1823/1823），**未装载**。设计稿里仍有少量未兑现的验收愿景，实施边界见 §6.3，不能把设计目标一律读成现值。
 > 装载后真实链路暴露并修掉 **2 个真实缺陷**（简报窗口错位导致每期 `no-new-events`；决策上下文漏抽「三年／两成／我持有」并把「要不要」误当约束），修复后真实 LLM 一轮生成 4 条带 18 条证据回链的简报、对话按「3 年期限」作答。
 > 全量离线门禁 `gate1-177-1211-1838.out` 全绿（Web 916/916、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与 bad-case 评估不进离线 CI；本次真实链路是一次手动触发，不替代定时窗口自然证据；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
 > **已确认**：首批五个领域为半导体、黄金、AI、稀有金属、红利；默认个人档案为投资新手；采用全局个人档案＋会话决策上下文。其余预算与留存默认值按本文建议登记。
@@ -397,7 +397,7 @@ type DecisionContext = {
 - 供应商原始标签仅作为别名和分类输入；稳定统计只认内部标签 ID。
 - 产品、资讯与领域均为多对多关系，保存匹配置信度、分类方法和依据，允许人工纠正。
 - 优先使用明确规则，例如「黄金 ETF」「稀土价格」「红利低波」；模糊语义才交给 LLM 提候选。
-- 同一标签类别内采用 OR；领域与主题事件跨类别时采用 AND。**产品类型当前是覆盖范围声明，不参与资讯标题匹配**（`matchesSubscription` 跳过 `product_type`）；不要把它读成产品类型也参与 AND。首版不做任意嵌套布尔表达式。见 §6.3。
+- 同一标签类别内采用 OR；领域与主题事件跨类别时采用 AND。**产品类型当前是覆盖范围声明，不参与资讯标题匹配**（`matchesSubscription` 跳过 `product_type`）；不要把它读成产品类型也参与 AND。订阅必须至少含一个非 `product_type` 标签，只勾产品类型会被校验层拒绝（2026-12-12 已拍板并实施，见 §6.3）。首版不做任意嵌套布尔表达式。
 - 领域标签允许父子层级；「稀土」归入「稀有金属」，「黄金股」归入「黄金」，统计时可汇总到父级但不得反向冒充子级。
 
 ### 5.2 建议数据模型
@@ -632,7 +632,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | 决策结构化回答 | `decisionContext` 会抽取、保存并注入 system prompt，但聊天仍直接流式输出文本；没有决策回答 schema、结构化渲染或失败回退 | §4.3.3 的后两条是目标；`web/app/api/chat/route.ts:76-94,317-340` |
 | 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
-| 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。**后果**：只勾了 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错；`validateSubscriptionTags` 只要求"至少选一个标签"，不要求其中含非 `product_type`，表单也不阻止该组合 ⇒ 静默无产出。是否在校验层拒绝该组合**待拍板**（见 [FIX-LEDGER](FIX-LEDGER.md) 12-12 文档现值核对） | §5.1 已按现值改写；`web/lib/news-tags.ts:186-245`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:296-315` |
+| 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。只勾 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错 ⇒ **校验层已拒绝该组合（2026-12-12 拍板选 (a)，提交 `5027924`）**：`validateSubscriptionTags` 要求至少一个非 `product_type` 标签，不满足返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，由 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。匹配语义与读取路径未动，只堵保存入口，存量行不受影响 | 设计意图＋保存入口已堵；证据 `web/lib/news-tags.ts:186-248`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:119-135,300` |
 | LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
 | SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`，请求序号只防旧响应覆盖。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
