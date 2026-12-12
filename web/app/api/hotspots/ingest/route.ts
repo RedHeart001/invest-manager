@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { broadcast } from "@/lib/sse";
+import { requireIngestToken } from "@/lib/guard";
 import { countDigests, ingestDigests, type IngestPayload } from "@/lib/hotspots";
 
 // 热点 digest 落库回调（data-service → BFF，PLAN「产出落库的统一模式」）
 // POST：落库 + SSE 广播；GET：按日期计数（供 data-service 启动补跑判断）
 export async function POST(req: NextRequest) {
-  const expected = process.env.INGEST_TOKEN;
-  if (expected && req.headers.get("x-ingest-token") !== expected) {
+  const rejected = requireIngestToken(req);
+  if (rejected) {
     return NextResponse.json({ error: "invalid ingest token" }, { status: 401 });
   }
 

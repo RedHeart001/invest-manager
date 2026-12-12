@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { requireIngestToken } from "@/lib/guard";
 import { runNewsBriefs } from "@/lib/news-brief";
 
 // R23 / B5：共享简报生成入口。data-service 在事件投影回调后调用；
@@ -8,8 +9,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function POST(req: NextRequest) {
-  const expected = process.env.INGEST_TOKEN;
-  if (expected && req.headers.get("x-ingest-token") !== expected) {
+  const rejected = requireIngestToken(req);
+  if (rejected) {
     return NextResponse.json({ error: "invalid ingest token" }, { status: 401 });
   }
   let body: { windowEnd?: string; trigger?: string } = {};

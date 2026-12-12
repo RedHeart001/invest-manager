@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { broadcast } from "@/lib/sse";
+import { requireIngestToken } from "@/lib/guard";
 import { prisma } from "@/lib/prisma";
 import { ingestResearch, type IngestPayload } from "@/lib/research";
 
 // 研报完成回调（data-service → BFF，产出落库统一模式）+ SSE 广播
-const INGEST_TOKEN = process.env.INGEST_TOKEN;
-
 export async function POST(req: NextRequest) {
-  if (INGEST_TOKEN && req.headers.get("x-ingest-token") !== INGEST_TOKEN) {
+  const rejected = requireIngestToken(req);
+  if (rejected) {
     return NextResponse.json({ error: "invalid ingest token" }, { status: 401 });
   }
   let payload: IngestPayload;

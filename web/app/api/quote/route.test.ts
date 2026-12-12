@@ -17,6 +17,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import type { NextRequest } from "next/server";
 
 import { QUOTE_TIMEOUT_MS, unreachableMessage } from "@/lib/data-service";
@@ -104,6 +105,64 @@ describe("/api/quote BFF 失败语义（#63，R16）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(body.error).toBe(unreachableMessage(e, QUOTE_TIMEOUT_MS));
+  });
+});
+
+describe("/api/quote 复用 dsGet（去重接线）", () => {
+  const src = readFileSync(new URL("./route.ts", import.meta.url), "utf-8");
+
+  it("路由调用 dsGet 且显式带 QUOTE_TIMEOUT_MS，不再自建裸 fetch", () => {
+    expect(src).toContain('dsGet<Quote>("/quote"');
+    expect(src).toContain("QUOTE_TIMEOUT_MS");
+    expect(src).not.toContain("fetch(");
+  });
+});
+
+describe("/api/quote 上游状态码映射（CR5-P2）", () => {
+  it("上游 400 → 透传 400 与 detail", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "unsupported type: option" }), { status: 400 }),
+    ) as unknown as typeof fetch;
+
+    const res = await GET(req("?type=stock&code=600519"));
+    const body = (await res.json()) as { error: string };
+
+    expect(res.status).toBe(400);
+    expect(body.error).toBe("unsupported type: option");
+  });
+
+  it("上游 501 → 透传 501 与 detail", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "quote not supported" }), { status: 501 }),
+    ) as unknown as typeof fetch;
+
+    const res = await GET(req("?type=stock&code=600519"));
+    const body = (await res.json()) as { error: string };
+
+    expect(res.status).toBe(501);
+    expect(body.error).toBe("quote not supported");
+  });
+
+  it("其余非 2xx（如 500）→ 502，detail 透传", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ detail: "provider exploded" }), { status: 500 }),
+    ) as unknown as typeof fetch;
+
+    const res = await GET(req("?type=stock&code=600519"));
+    const body = (await res.json()) as { error: string };
+
+    expect(res.status).toBe(502);
+    expect(body.error).toBe("provider exploded");
+  });
+
+  it("上游非 2xx 且响应体不是 JSON → 502 与兜底文案", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("oops", { status: 503 })) as unknown as typeof fetch;
+
+    const res = await GET(req("?type=stock&code=600519"));
+    const body = (await res.json()) as { error: string };
+
+    expect(res.status).toBe(502);
+    expect(body.error).toBe("data-service returned 503");
   });
 });
 

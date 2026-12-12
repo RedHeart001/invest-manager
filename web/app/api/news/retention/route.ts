@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { requireIngestToken } from "@/lib/guard";
 import { cleanupNewsRetention } from "@/lib/news-retention";
 
 // R23 / B7：90 天清理演练／运维入口。带 ingest token，不在浏览器里暴露。
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const expected = process.env.INGEST_TOKEN;
-  if (expected && req.headers.get("x-ingest-token") !== expected) {
+  const rejected = requireIngestToken(req);
+  if (rejected) {
     return NextResponse.json({ error: "invalid ingest token" }, { status: 401 });
   }
   let days = 90;

@@ -21,3 +21,13 @@ export function requireWriteToken(req: NextRequest): string | null {
     : req.headers.get("x-write-token");
   return got === expected ? null : "unauthorized";
 }
+
+/** ds→web 的 ingest 回调凭据。独立 env `INGEST_TOKEN`，不动 `WRITE_TOKEN` 的方向语义。
+ *  未设／空串 = 放行（本机默认态，零破坏）；设值后只认 `x-ingest-token` 全等。
+ *  接线面＝research／hotspots／news ingest、news brief、news retention 五条 POST；
+ *  `hotspots/ingest` 的 GET 是 ds 启动补跑读计数，不属回调写入口。 */
+export function requireIngestToken(req: NextRequest): string | null {
+  const expected = process.env.INGEST_TOKEN ?? "";
+  if (!expected) return null;
+  return req.headers.get("x-ingest-token") === expected ? null : "unauthorized";
+}
