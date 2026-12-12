@@ -463,7 +463,7 @@ type DecisionContext = {
 - 简报每批最多处理 5 个订阅；初始五个领域正好一批。
 - 不为每条事件重新请求板块成分，避免把订阅功能放大成新的东财请求扇出。
 - 不制造自然事件，不为验收重复购买上游或 LLM 请求。
-- LLM 用量账本的目标是记录模型、调用次数、耗时、输入／输出 token 与错误；没有 usage 或单价时费用记 `null`，不能记成 0。**当前落地只可靠记录调用次数、预算原因与错误，成功 `Digest` 另记模型；token、耗时、费用字段尚未接线**，见 §6.3。
+- LLM 用量账本的目标是记录模型、调用次数、耗时、输入／输出 token 与错误；没有 usage 或单价时费用记 `null`，不能记成 0。**2026-12-12 批 4 起 token 已接线**：`chatJsonWithUsage()` 从上游 `usage` 取输入／输出 token，简报账本 `NewsBriefRun.inputTokens`／`outputTokens` 写累加和。**三条口径**：① 上游没给 `usage` 时写 `null` 而不是 0（「不知道」与「没花」不能混）；② 多批里只要有一批缺 usage 就**整列** `null`，不写「部分和」；③ 未配置 LLM 不计一次调用、不写 token。`llmCalls`／`budgetReason`／`error` 与成功 `Digest.model` 的既有记账不变；**耗时与费用字段仍未接线**（耗时无字段，`updatedAt−createdAt` 是整轮耗时不是 LLM 耗时，混写等于造假），见 §6.3。
 - 首期留存 **90 天**：原始资讯、来源观察、简报、情景与证据关系同一口径；清理按「先证据关系、再简报、再资讯、最后来源观察」顺序，避免悬空引用。**2026-12-12 批 2 起自动触发**：DS 在 16:30 热点轮收尾调 `POST /api/news/retention`（`_emit_retention_stage`，只在 `post-market` 触发；手动／盘前轮不清理），失败只写 `result["retention"].error`、不改热点结局。仍保留带 token 的手动入口。
 
 ### 5.5 趋势与条件式情景
@@ -623,7 +623,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
-### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批2「采集账与来源失败」、批3「决策结构化回答」已更新）
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批2「采集账与来源失败」、批3「决策结构化回答」、批4「LLM 用量账本」已更新）
 
 以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
 
@@ -633,7 +633,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
 | 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。只勾 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错 ⇒ **校验层已拒绝该组合（2026-12-12 拍板选 (a)，提交 `5027924`）**：`validateSubscriptionTags` 要求至少一个非 `product_type` 标签，不满足返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，由 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。匹配语义与读取路径未动，只堵保存入口，存量行不受影响 | 设计意图＋保存入口已堵；证据 `web/lib/news-tags.ts:186-248`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:119-135,300` |
-| LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
+| LLM 用量账本 | **已落地（2026-12-12 批 4）**：`web/lib/llm.ts` 新增 `chatJsonWithUsage()` 返回 `{data, usage, model, tookMs}`（`chatJson` 改为薄壳，旧签名与旧语义逐字节不变，三个既有调用点零改动）；简报账本 `NewsBriefRun.inputTokens`／`outputTokens` 写累加和。口径：上游没给 `usage` 写 `null` 不写 0；多批缺一批就整列 `null`，不写「部分和」；未配置 LLM 不算一次调用。**残余差异**：① 耗时未落库（无字段；`updatedAt−createdAt` 是整轮耗时不是 LLM 耗时，混写等于造假）② 模型名未进账本（同一 `taskKey` 下的成功 `Digest.model` 已逐条记，账本再记是同一事实的第二个写点）③ 费用不做（无单价，§5.4 已要求记 `null` 而非 0）④ 只覆盖简报链路；聊天流式／摘要卡／搜索兜底无账本表可落 | §5.4 的 token 项已兑现；证据 `web/lib/llm.ts`、`web/lib/news-brief.ts`、`web/lib/llm-json.test.ts`、`web/lib/news-brief.test.ts` |
 | SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；**没有游标续传**（`NewsFeed` 与 `LatestNews` 的在途请求 `AbortController` 已于 2026-12-12 批 1 补齐，与请求序号构成双保险）。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx`、`web/app/news/LatestNews.tsx`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | **已落地（2026-12-12 批 2）**：`merge_news` 除给人看的 `missing` 文案外另出结构形 `failures: [{source, reason}]`（同源同处、用途不同），`run_pipeline` 把它与采集起点随**现有** `POST /api/news/ingest` 的 body 送出（可选字段 `sourceFailures`／`startedAt`），Web 落进 `CollectionRun.countsJson`，`/news` 的「本期来源失败」独立成段逐条列出。硬口径：**无账本时不写「本期来源无异常」**，只写「来源状态未知」——「不知道」与「没有」是两件事。**残余差异**：失败只记**最近一轮还挂着谁**（不累计历史）；标签未命中仍无独立上屏状态 | §5.6 已按现值改写；证据 `data-service/app/hotspot/pipeline.py`（`merge_news`／`_emit_news_stage`）、`web/lib/news-collection.ts`、`web/app/news/NewsFeed.tsx` |

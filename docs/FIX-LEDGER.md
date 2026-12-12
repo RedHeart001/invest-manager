@@ -142,6 +142,17 @@
 - **验证**：定向新增 `lib/news-items.test.ts`（8）、`lib/news-latest.test.ts`（10）、`app/api/news/latest/route.test.ts`（8）、`app/news/LatestNews.test.tsx`（16）、`app/news/page.test.tsx`（5），扩展 `app/news/NewsFeed.test.tsx`（+2）。`tsc --noEmit` 0；全量离线门禁 `gate1-200-1212-1933.out` 六步全绿（Vitest **1055/1055**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
 - **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`。`COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序——当前 52 行可接受，涨一个量级需手写表达式索引（Prisma schema 表达不了）。未在真实浏览器验证，资讯流只有 jsdom 与注入桩证据；`web/prisma/dev.db` 仍只有 12 迁移，本地无法起真实资讯页。
 
+### 2026-12-12 LLM 用量账本（批4，源码，未装载）
+
+- **范围**：`AI-ENHANCEMENTS` §5.4 第 466 行要求用量账本记「模型、调用次数、耗时、输入／输出 token、错误」。五项里调用次数与错误早在写，模型只记进成功 `Digest`，**token 字段在 `NewsBriefRun` 里存在但零写入点**，耗时连字段都没有。本批只兑现 **token**（唯一有客观来源的一项：上游 `usage`）。方案见 [LLM 用量账本方案](history/2026-12-12-LLM用量账本方案.md)。
+- **根因**：`web/lib/llm.ts` 的 `chatJson` 只返回 `choices[0].message.content` 的解析结果，**把上游 `usage` 丢了**。新增 `chatJsonWithUsage()` 返回 `{data, usage, model, tookMs}`，`chatJson` 改成它的**薄壳**——旧签名、旧解析、旧降级逐字节不变，`search.ts`／`chat-summary.ts`／`chat/route.ts` 三个调用点零改动（这条承诺由 `llm-json.test.ts` ⑥ 逐例同值 + 既有三套全绿共同验收）。
+- **三条账本口径**：① **缺 usage 写 `null` 不写 0**——上游不给 `usage` 时 `Number(null)` 与 `Number("")` 都是 0，直接转数字会把「没给」读成「明确给了 0」；② **多批缺一批就整列 `null`**，不写「部分和」（100 只是第一批的真值，半个真相比「不知道」更危险，读的人会拿它核算成本）；③ **未配置 LLM 不算一次调用**（`model` 为 `null` ⇒ 请求没发出），既有的「未配置不扣预算」口径不变。
+- **用量只由默认路径贡献**：注入 `opts.chat` 的替身没有 usage 契约，编不出用量，也不该让离线测试看起来花过 token ⇒ 替身路径 token 列保持 `null`。
+- **不做的三项**：耗时（字段都没有，`updatedAt − createdAt` 是**整轮**耗时含 DB 读写与事件查询，写成「LLM 耗时」方向永远偏大且偏多少不可知 ⇒ R16 禁的含义错的数）；模型名（同一 `taskKey` 下的成功 `Digest.model` 已逐条记，账本再记是同一事实的第二个写点）；费用（无单价，§5.4 已要求记 `null` 而非 0 ⇒ 现在是合规不是漏做）。三项都登记 §6.3。
+- **零迁移**：`inputTokens`／`outputTokens` 两列早已存在（`schema.prisma:362-363`），本批只是补写入点。
+- **验证**：新增 `web/lib/llm-json.test.ts`（10 条：合法 usage／缺 usage／负数与字符串归一／未配置不触 fetch／非 JSON 内容仍透出 usage／非 2xx／fetch 抛异常／薄壳逐例同值／signal 参数不丢），扩展 `web/lib/news-brief.test.ts`（+6：单批累加／两批累加／第二批缺 usage 整列 null／注入替身 null／`no-new-events` 早退 null 且零调用／未配置 model null 不计数）。`tsc --noEmit` 0；全量离线门禁 `gate1-202-1212-1959.out` 六步全绿（Vitest **1097/1097**、DS 48 套 **1838/1838**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
+- **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`。**真实上游 `usage` 形状未在本轮核对过**（不触发真实 LLM）；测试只钉「我们怎么读」，不钉「上游一定这么给」。聊天流式／摘要卡／搜索兜底三条 LLM 链路没有账本表可落，本批不新开表。
+
 ### 2026-12-12 采集账与来源失败上屏（批2，源码，未装载）
 
 - **范围**：补齐 R23 需求 ② 的「采集运行落库」（`CollectionRun` 建了表、0 行、零写入点）、§5.6 的「来源失败单独说明」（`/news` 写着这句话但没有那个状态）、以及 B7 的 90 天留存自动触发（`cleanupNewsRetention` 只有手动 POST 入口）。方案见 [采集账与来源失败上屏方案](history/2026-12-12-采集账与来源失败上屏方案.md)。**零迁移、零新端点**。

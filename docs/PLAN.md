@@ -115,6 +115,7 @@
 - `ChatSession` / `ChatMessage`：统一 Agent 对话历史（含工具调用记录）
 - **R22（迁移 `20261211090000_r22_investor_memory`）**：`UserProfile` 单行全局档案＋`ProfileChange` 修改审计；`ChatSession.decisionContext` 会话决策上下文。新模块 `web/lib/investor-profile.ts`，不覆盖现有产品画像 `web/lib/profile.ts`。
 - **R23（迁移 `20261211120000_r23_news_subscription`）**：`NewsSource`、`NewsItem`、`NewsObservation`、`Tag`、`TagAlias`、`NewsItemTag`、`ProductTag`、`Subscription`、`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink`；资讯索引独立于 `Product_fts`。B1–B7 已实施，`ThemeSnapshot`／`Scenario` 仅建表，C 阶段等 7／30 天真实历史后再产出。
+- **R23 数据层现值（2026-12-12）**：`NewsBriefRun` 自批 4 起写 `inputTokens`／`outputTokens`（上游 `usage` 累加，缺则整列 `null`）；`CollectionRun` 自批 2 起由 Web ingest 自写（`taskKey = news-collect:<windowEnd>`），不再是「建了表、零写入点」。`ThemeSnapshot`／`Scenario` 仍只建表，C 阶段等 7／30 天真实历史。
 - **R24（无迁移）**：最新资讯区块**只读** `NewsItem`／`NewsObservation`／`NewsItemTag`，不新增表、不加迁移。排序键 `COALESCE(publishedAt, fetchedAt)` 用不上 `NewsItem_publishedAt_idx`（Prisma schema 表达不了表达式索引）；涨一个量级才需要手写迁移，当前不预置。
 - **聊天结构化摘要卡（迁移 `20261212190000_chat_message_summary_json`）**：`ChatMessage.summaryJson String?`，存 `{v,kind,...}` 信封。派生视图，只写成功卡；不参与 LLM 历史；`sessions PUT` 不接受该字段；不加索引（唯一读路径 `where sessionId` 已有两枚复合索引）。
 - `Watchlist`：自选产品（搜索排序加权）
