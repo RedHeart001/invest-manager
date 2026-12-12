@@ -370,6 +370,7 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 - **MCP 客户端进程需能直连本机**：客户端所在进程若被代理环境接管（沙箱/系统代理），访问 127.0.0.1 会被代理拦截（观测为 502）→ 需 `NO_PROXY=*`（排障沉淀）
 - **技能加载语义**：frontmatter 解析 → 元信息常驻注入、正文命中注入；mtime 热加载免重启；正文 2400 字符上限 / 同时激活 ≤3（env 可覆盖）；未命中不占上下文
 - **`/api/tools/status` 为探测式**：如实反映 connected / degraded / disabled 与降级原因；技能只回传元信息，不回传正文；探测结果缓存 30s（防高频轮询反复 spawn）
+  - **计数口径与消费方（2026-12-12 补记）**：`namespaces.builtin` 只数 `AGENT_TOOLS`（9 个），**不含** `update_investor_profile`——该工具刻意不进 `AGENT_TOOLS`（P4 兼容红线）而由聊天路由显式追加，执行侧在 `executeAgentTool` 有独立分支；发给 LLM 的实际是 9＋档案工具＋已连接 MCP＋`load_skill`。该端点**没有 UI 面板**，消费方＝端点自身、`web/lib/gateway.test.ts`、`web/scripts/test-p6.mjs`、`web/scripts/eval-skill-router.mjs`
 - **O 系列新增公共模块（2026-09-13）**：
   - `web/lib/context-budget.ts`：聊天历史按字符预算裁剪（默认 24K 可配 `CHAT_CONTEXT_BUDGET`），从最早整轮丢弃、不切断 tool_calls 配对
   - `web/lib/lru.ts`：微型 LRU（容量上限 + 访问提升），kline `lastChecked/lastFailed`、events 缓存已换用

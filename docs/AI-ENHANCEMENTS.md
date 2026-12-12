@@ -632,13 +632,14 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | 决策结构化回答 | `decisionContext` 会抽取、保存并注入 system prompt，但聊天仍直接流式输出文本；没有决策回答 schema、结构化渲染或失败回退 | §4.3.3 的后两条是目标；`web/app/api/chat/route.ts:76-94,317-340` |
 | 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
-| 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND | §5.1 已按现值改写；`web/lib/news-tags.ts:186-217`、`web/lib/news-brief.ts:112-125` |
+| 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。**后果**：只勾了 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错；`validateSubscriptionTags` 只要求"至少选一个标签"，不要求其中含非 `product_type`，表单也不阻止该组合 ⇒ 静默无产出。是否在校验层拒绝该组合**待拍板**（见 [FIX-LEDGER](FIX-LEDGER.md) 12-12 文档现值核对） | §5.1 已按现值改写；`web/lib/news-tags.ts:186-245`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:296-315` |
 | LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
-| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`；请求序号只防旧响应覆盖 | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99` |
+| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`，请求序号只防旧响应覆盖。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
 | feed 参数与体积 | 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；确认仓库外无消费者后移除全局 `events` 与 `limit`／`cursor`，响应只含订阅、当前窗口简报、运行状态与覆盖说明；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-38`、`web/lib/news-feed.ts:44-54,107-180` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
+| 档案工具与网关计数 | `update_investor_profile` 刻意不进 `AGENT_TOOLS`（P4 兼容红线：原有工具名逐项不变），由聊天路由显式追加给 LLM，执行侧在 `executeAgentTool` 有独立首分支；`/api/tools/status` 的 `builtin` 只数 `AGENT_TOOLS`，恒为 9，因此看不到该工具 | 设计意图而非漏登记；该端点没有 UI 面板，消费方只有端点自身、`gateway.test.ts`、`test-p6.mjs` 与 `eval-skill-router.mjs`。证据 `web/lib/tools.ts:246-254`、`web/app/api/chat/route.ts:122-127`、`web/lib/gateway.ts:59-60,106-112`、`web/app/api/tools/status/route.ts:5` |
 
 ## 7. 端到端验收样例
 
