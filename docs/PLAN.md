@@ -116,6 +116,7 @@
 - **R22（迁移 `20261211090000_r22_investor_memory`）**：`UserProfile` 单行全局档案＋`ProfileChange` 修改审计；`ChatSession.decisionContext` 会话决策上下文。新模块 `web/lib/investor-profile.ts`，不覆盖现有产品画像 `web/lib/profile.ts`。
 - **R23（迁移 `20261211120000_r23_news_subscription`）**：`NewsSource`、`NewsItem`、`NewsObservation`、`Tag`、`TagAlias`、`NewsItemTag`、`ProductTag`、`Subscription`、`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink`；资讯索引独立于 `Product_fts`。B1–B7 已实施，`ThemeSnapshot`／`Scenario` 仅建表，C 阶段等 7／30 天真实历史后再产出。
 - **R24（无迁移）**：最新资讯区块**只读** `NewsItem`／`NewsObservation`／`NewsItemTag`，不新增表、不加迁移。排序键 `COALESCE(publishedAt, fetchedAt)` 用不上 `NewsItem_publishedAt_idx`（Prisma schema 表达不了表达式索引）；涨一个量级才需要手写迁移，当前不预置。
+- **聊天结构化摘要卡（迁移 `20261212190000_chat_message_summary_json`）**：`ChatMessage.summaryJson String?`，存 `{v,kind,...}` 信封。派生视图，只写成功卡；不参与 LLM 历史；`sessions PUT` 不接受该字段；不加索引（唯一读路径 `where sessionId` 已有两枚复合索引）。
 - `Watchlist`：自选产品（搜索排序加权）
 - `SearchClickLog`：搜索点击日志（query, code, ts）——点击率进入搜索排序分
 - `KlineDaily`：日 K 增量缓存（code, date, ohlcv, source）——由 Next.js BFF 维护（miss 时回源 data-service 再 upsert），历史日 K 不变只拉增量，详情页秒开；分钟级实时数据仍走内存缓存，不落库。data-service 不写业务库（**不是完全不落盘**：限速计数、热点状态、同步 marker、美股采集检查点与刷新摘要都在它自己的 `runtime/`／`/data/runtime/` 下，随 `.gitignore` 或卷隔离；见「总体架构」与 CONSTRAINTS §D）
@@ -285,6 +286,16 @@ yfinance 的 `BTC-USD` 是**潜在第二源但未实测**，实测通过再决�
   - **意图升档先用关键词规则**（"深度分析/研报/全面评估"），简单可控可单测；详情页按钮为第二触发路径兜底
   - **工具调用过程 UI 透明化**（"正在查询行情…"等可见状态，R5 加载反馈在对话场景的延伸）
   - 会话持久化复用 P0 已建的 `ChatSession`/`ChatMessage` 表，无新增库表
+
+- **结构化摘要卡（2026-12-12 批3 落地，兑现 §4.3.2 输出结构）**：
+  - **流式正文不变**：正文结束后在**同一个 SSE 流内**追加一次非流式 `chatJson` 调用，产出摘要卡；不新增端点，客户端不回传正文。
+  - **事件契约**：`summary_pending {kinds}` → `summary {ok:true,kind,summary,tookMs} | {ok:false,kind,reason}` → `done`。顺序固定；`done` 之后客户端退出事件循环，发晚即丢。老客户端不认识这两个事件会忽略，零破坏。
+  - **落库**：`ChatMessage.summaryJson String?`（一次性迁移 `20261212190000_chat_message_summary_json`），重开会话可重放。只落**成功卡**；失败卡不落库。`sessions PUT` 的 body 白名单**不接受**该字段——卡片只能由服务端生成后写入。
+  - **信封按 `kind` 判别式**：`{v:1,kind:"decision",asOf,card}`。加新类别＝`chat-summary-view.ts` 的 `SummaryKind`／`StoredSummary` 加一项 + `chat-summary.ts` 的 `BUILDERS` 加一项；`v` 管字段演进（读取侧见 `v > SUMMARY_VERSION` 即跳过渲染）。未知 kind 解析成 `null`，前端不渲染、不报错。
+  - **出卡范围 v1＝只对决策类**（判据复用 `decision-context.ts` 的 `isDecisionRequest`，与 A7 抽取同一处定义）。九分区：结论／用户适配／已知／缺失／证据／备选方案／风险／失效条件／下一步；空分区不渲染。
+  - **失败回退**：任何异常（模型空、输出不可解析、`conclusion` 为空）只产生 `summary {ok:false,reason}` 弱提示，**正文照旧完整、`done` 照常发出**；异常被卡片阶段自己的 try/catch 兜住，绝不吃掉 `done`。
+  - **预算**：卡片调用超时 `8_000ms`；服务端已耗时 `> 150_000ms` 则跳过不出卡（`150s+8s < 客户端 180s deadline`）。不留这条线，接近上限的长回答会因卡片撞上「本条可能不完整」，而那句话本身就成了假话。
+  - **边界**：卡片是派生视图，**不参与 LLM 历史**（`getMessages` 透出但 `/api/chat` 组装 `LlmMessage` 逐字段取值，有字面断言测试钉住）；不加索引；不做卡片内链接／图表／交互。
 
 ### M5 深度研究引擎（现行 `custom-multichar`；TradingAgents 为历史选型，支撑 M3/M4）
 

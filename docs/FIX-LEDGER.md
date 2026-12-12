@@ -130,6 +130,20 @@
 - **验证**：三批各自定向通过后跑全量离线门禁；`feed.events` 精简后复跑。最终 `node scripts/gate.mjs --offline` 回执 `gate1-195-1212-1632.out` 六步全绿（tsc 0、Vitest **960/960**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
 - **边界**：本轮未装载，正式 DS／Web 仍为 `r22r23-1211-cand`；只证源码与离线测试。SSE 仍无 `AbortController`，现有请求序号只防旧响应覆盖、不取消在途请求。仓库外 `/api/news/feed` 消费者按本机仓库与常见脚本目录审计为无；若日后出现外部脚本，需要重新评估是否恢复字段。
 
+### 2026-12-12 聊天结构化摘要卡（批3，源码，未装载）
+
+- **范围**：兑现 `AI-ENHANCEMENTS` §4.3.2 的输出结构（结构化结果 + 失败回退）。方案见 [12-12 摘要卡方案](history/2026-12-12-聊天结构化摘要卡方案.md)。只做这一个批次，不并入 LLM 用量账本（另立批4）。
+- **形态**：流式正文一个字节不改；正文结束后在**同一个 SSE 流内**追加一次非流式 `chatJson` 调用产出摘要卡。不新增端点、不新增鉴权面、客户端不回传正文。
+- **迁移 `20261212190000_chat_message_summary_json`**：`ALTER TABLE "ChatMessage" ADD COLUMN "summaryJson" TEXT;`。派生视图，只写成功卡；不加索引（唯一读路径 `where sessionId` 已有两枚复合索引）。**在备份库副本上验证**（`backups/dev-20261212-183504.db` → 15 迁移、列就位、99 行旧数据全 `NULL`、`Product` 45,962 未变）；本地 `web/prisma/dev.db` 只有 12 迁移，照旧不动。
+- **模块**：`web/lib/chat-summary-view.ts`（同构、零依赖：`SummaryKind`／`StoredSummary`／`DecisionCard`／`parseDecisionCard`／`parseStoredSummary`）＋ `web/lib/chat-summary.ts`（服务端：`BUILDERS` 注册表／`wantedSummaries`／`buildSummaries`，依赖 `decision-context`→`prisma`）。拆两文件的理由：客户端 import 后者会把 Prisma 打进 bundle。
+- **事件契约**：`summary_pending {kinds}` → `summary {ok:true,kind,summary,tookMs} | {ok:false,kind,reason}` → `done`。顺序固定；`done` 之后客户端退出事件循环，发晚即丢。`done` 载荷不变。
+- **出卡范围**：v1 只对决策类，判据复用 `isDecisionRequest`（与 A7 抽取同源）。信封 `{v:1,kind:"decision",asOf,card}` 为判别式，加新类别＝`SummaryKind` 加一项 + `BUILDERS` 加一项；未知 kind／`v > SUMMARY_VERSION` 解析成 `null`，前端不渲染不报错。
+- **失败软着陆**：模型空／输出不可解析／`conclusion` 为空 → `summary {ok:false,reason}` 弱提示；正文保留、`done` 照常。卡片阶段独立 try/catch。`attachMessageSummary` 写库失败只记日志返回 false。
+- **预算**：卡片超时 `8_000ms`；服务端已耗时 `> 150_000ms` 跳过不出卡（150s+8s < 客户端 180s deadline）。不留这条线，接近上限的长回答会因卡片撞上「本条可能不完整」，而那句话本身就成了假话（R16）。
+- **四条硬边界**：① `finalMessageId` 有两个产出点（自然结束 + 工具轮耗尽强制总结），两处都记，否则超限长回答永远没有卡片 ② 挂载判据写成 `if (status === "ok" && finalMessageId)`，兼容 `appendMessage` 替身解析为 `undefined` ③ `LlmMessage` 映射不 spread，有字面断言测试钉住 ④ `sessions PUT` 的 body 白名单**不接受** `summaryJson`（C33），卡片只能由服务端生成后写入。
+- **验证**：迁移在副本上 `migrate deploy` 通过后 `prisma generate`；定向 5 文件 **79/79**（新增 `lib/chat-summary.test.ts` 28 条、`lib/chat.test.ts` 8 条，扩展 route 8 条、ChatUI 6 条、sessions 1 条）；`tsc --noEmit` 0；全量离线门禁 `gate1-198-1212-1922.out` 六步全绿（Vitest **1006/1006**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
+- **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`；只证源码与离线测试，不冒充容器生效。未调用真实 LLM，卡片生成链路只有注入桩证据。
+
 ### 2026-12-12 文档现值核对（只读，设计差异入账）
 
 - **范围**：对照 `0f8ddb6` 的代码、提交和离线回执，修正 README／PROGRESS／PLAN／AI-ENHANCEMENTS／备份手册中停在上一次实施或装载前的现值描述；不改运行代码与业务行为。

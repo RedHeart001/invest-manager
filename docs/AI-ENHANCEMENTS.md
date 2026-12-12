@@ -316,7 +316,7 @@ type DecisionContext = {
 - 普通行情查询不触发决策上下文，也不追问风险偏好。
 - 决策类请求最终生成结构化结果，再渲染成文本或卡片；至少包含结论、用户适配、已知／缺失信息、证据、备选方案、风险、失效条件和下一步。
 - 结构化输出失败时必须回退到 Markdown 回答，不能导致整轮无回答。
-- **实施边界（2026-12-12）**：当前聊天已保存并注入 `decisionContext`，但未实现独立的决策回答 schema／卡片渲染／结构化失败回退，模型仍直接流式输出文本；此项按设计目标保留，未冒充已兑现能力。见 §6.3。
+- **实施边界（2026-12-12 批3 已落地）**：流式正文保持不动，正文结束后在同一 SSE 流内追加一次非流式调用产出**结构化摘要卡**，事件 `summary_pending` → `summary` → `done`；卡片落 `ChatMessage.summaryJson`（信封 `{v:1,kind:"decision",asOf,card}`），重开会话可重放。出卡范围 v1 只对决策类请求（判据复用 `isDecisionRequest`，与 A7 抽取同源），**加新类别只需在注册表加一项**。失败（模型空／输出不可解析／`conclusion` 为空）只产生 `summary {ok:false,reason}` 弱提示，正文照旧完整、`done` 照常发出——异常由卡片阶段自己的 try/catch 兜住。卡片是派生视图：**不参与 LLM 历史**、客户端 PUT 不接受该字段、失败卡不落库。残余差异见 §6.3。
 - 长历史裁剪时优先保留 `decisionContext` 和最近用户问题，不让关键约束随消息被裁掉。
 
 #### 4.3.3 两层记忆的分工
@@ -623,13 +623,13 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
-### 6.3 实施边界与设计目标差异（2026-12-12 只读核对）
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批3 后已更新「决策结构化回答」行）
 
 以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
 
 | 主题 | 当前代码事实 | 读法／证据 |
 |---|---|---|
-| 决策结构化回答 | `decisionContext` 会抽取、保存并注入 system prompt，但聊天仍直接流式输出文本；没有决策回答 schema、结构化渲染或失败回退 | §4.3.3 的后两条是目标；`web/app/api/chat/route.ts:76-94,317-340` |
+| 决策结构化回答 | **已落地（2026-12-12 批3）**：流式正文不动，正文结束后在同一 SSE 流内追加一次非流式调用产出结构化摘要卡（`summary_pending` → `summary` → `done`），落 `ChatMessage.summaryJson`、重开会话可重放；失败只降级为弱提示，正文与 `done` 不受影响。**残余差异**：出卡范围 v1 只对决策类（`isDecisionRequest`），不含其它类别；卡片为派生视图，不参与 LLM 历史；失败卡不落库；卡片内无链接／图表／交互 | §4.3.2 的输出结构已兑现；证据 `web/lib/chat-summary.ts`、`web/lib/chat-summary-view.ts`、`web/app/api/chat/route.ts`、`web/app/chat/ChatUI.tsx`、`web/lib/chat.ts` |
 | 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
 | 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。只勾 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错 ⇒ **校验层已拒绝该组合（2026-12-12 拍板选 (a)，提交 `5027924`）**：`validateSubscriptionTags` 要求至少一个非 `product_type` 标签，不满足返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，由 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。匹配语义与读取路径未动，只堵保存入口，存量行不受影响 | 设计意图＋保存入口已堵；证据 `web/lib/news-tags.ts:186-248`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:119-135,300` |
