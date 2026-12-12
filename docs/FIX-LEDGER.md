@@ -156,7 +156,7 @@
 |---|---|
 | `基线不变：migrations` 14→15 | **预期**：本窗就是要落这条迁移 |
 | `Web 镜像与启动时刻未变` `imageSame=False startedAtSame=False` | **预期**：本窗有意重建 Web（批1–批4 的 Web 代码要靠它生效） |
-| `第 11 条：无预置摘要且旧轮走兼容路径` | **前提本轮不成立**：`sync-refresh-state.json` 装载前后**字节完全相同**（`exists=true, bytes=6340`），`lastRefreshSource=disk` 与 `weakTypes=[stock,fund,bond,hk]` 两项也是装载前的**既有读数**——文件 mtime `2026-12-12 13:05:21 +0800` 早于本窗任何动作 6 小时，来自 12-12 12:35 那次 `startup-catchup` 同步。本轮未写它、未删它、未伪造。 |
+| `第 11 条：无预置摘要且旧轮走兼容路径` | **前提本轮不成立**：`sync-refresh-state.json` 装载前后字节完全相同（`exists=true, bytes=6340`），`lastRefreshOutcome` 与 `weakTypes` 亦逐字相同，mtime 早于本窗 6 小时。**`lastRefreshSource` 是 `null → "disk"`**（`sync_scheduler.status()` 派生量，DS 重启必然翻转），不是既有读数 ⇒ 判据缺陷已立 C1，见 [修复方案](history/2026-12-12-装载守卫判据修复方案.md)。 |
 
 - **判定 `3 条不通过 ⇒ 评估回退` 是护栏的保守默认输出，不是自动回退指令**；上表即人工复核结论。
 - **装载后只读验证**（不触发真实 LLM／同步／热点／外呼）：DS 侧 **16/16**（`_emit_retention_stage` 存在且只在 `post-market` 跑、`merge_news` 出结构形 `failures`、四枚 `news*` 键全剔除、正式库 15 迁移／`summaryJson` 就位且旧行全 NULL／行数不变）；Web 侧 **14/14**（`/api/news/latest` 返回 `total=52` 真实标题、越界页返回空页且 `page` 仍是 9999 不回落、`feed` 有 `collection` 键、`sessions` GET 200、health `db=ok`）；镜像产物内含 `inputTokens`（批4 写入点）与 `summaryJson`（批3 契约）。
@@ -266,6 +266,7 @@
 | **CR10-6** | 腾讯备源日 K 窄窗已落修、真实上游行为正确、修复已装载；现场判据仍为 **`inconclusive`**，不得翻 ✅。 | 等上游下次真出现陈旧快照，检查窄窗是否仍含当日。出现即记录，不设截止、不排自动化、不重试。离线回归只证明“上游请求参数不得随调用窗口漂移”。 |
 | **CR10-8①** | **半闭**。原“crypto 该类从未有价”已被自然轮推翻；②③已结清。crypto 当轮 `failedBatches==0`，四个成因位按设计不写。 | 等一次真实 crypto 快照失败，读取 `failedHttp/failedNoAnswer/failedEmpty/failedWrite/failNote`。不可制造失败。仪器有效性已由 fund 真失败证明，不欠仪器验证。 |
 | **CR10-29（取消／竞态）** | **跨日子项已结清；自然取消／竞态未取得**。12-03 08:30 已取得 `digestChangedDate=true`、5 行；11-30／12-01／12-02／12-03 四次观察均 `anyCanceled=false`，属运气项。 | 转被动观察：不排期、不设截止、不制造延迟；撞上即记时间、读数与判据位，撞不上写“未出现”。B2 正式 Chrome 已覆盖普通链路与可控生命周期，不等于真实热点运行中。 |
+| **12-12 装载后验收尾款** | **执行中**。9 项：4 项等自然事件（90 天清理、真实 `usage`、采集账、批3 摘要卡）、2 项可主动补（`/news` 浏览器交互、回退演练）、3 项验收工具缺陷（第 11 条永久红、Web 判据必红、迁移数判据未下沉）。 | 逐项判据、触发时机与明确不做的事见 [装载后验收尾款与执行清单](history/2026-12-12-装载后验收尾款与执行清单.md)；C1／C2／C3 的代码级改法见 [装载守卫判据修复方案](history/2026-12-12-装载守卫判据修复方案.md)。**不排期、不制造事件**；未取得就写「未出现」。 |
 
 > CR10-55 与 W4 的生产判据已过，移入 §[已闭事项索引](#已闭事项索引)；逐项证据保留在该索引。
 
