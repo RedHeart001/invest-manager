@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { FeedDigest, NewsFeed } from "@/lib/news-feed";
+import { beijingStamp } from "@/lib/time";
 
 type TagDict = {
   domains: { slug: string; name: string; children: { slug: string; name: string }[] }[];
@@ -13,6 +14,15 @@ type TagDict = {
 };
 
 const EMPTY_SELECTION: string[] = [];
+
+type Busy = { kind: "toggle" | "remove"; id: string } | { kind: "seed" } | null;
+
+// 窗口／证据时间统一按北京时间上屏；无效值不编一个时间出来。
+function feedStamp(iso: string | null | undefined): string {
+  if (!iso) return "时间未知";
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "时间未知" : beijingStamp(at).slice(5);
+}
 
 export default function NewsFeed({
   initialFeed,
@@ -30,17 +40,20 @@ export default function NewsFeed({
   const [selected, setSelected] = useState<string[]>(EMPTY_SELECTION);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<Busy>(null);
+  const busyRef = useRef<Busy>(null);
   const [drawer, setDrawer] = useState<FeedDigest | null>(null);
   const [historyDate, setHistoryDate] = useState("");
   const requestSeq = useRef(0);
 
-  const load = useCallback(async (windowEnd?: string) => {
+  const load = useCallback(async (view: { windowEnd?: string; date?: string } = {}) => {
     const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
       const qs = new URLSearchParams({ limit: "20" });
-      if (windowEnd) qs.set("windowEnd", windowEnd);
+      if (view.windowEnd) qs.set("windowEnd", view.windowEnd);
+      if (view.date) qs.set("date", view.date);
       const res = await fetch(`/api/news/feed?${qs.toString()}`, { cache: "no-store" });
       const body = (await res.json().catch(() => ({}))) as NewsFeed & { error?: string };
       if (!res.ok) throw new Error(body.error ?? `加载失败（${res.status}）`);
@@ -61,6 +74,12 @@ export default function NewsFeed({
       .catch((e) => setNotice(e instanceof Error ? e.message : "标签字典加载失败"));
   }, []);
 
+  // 刷新当前视图：日期视图跟随当天最新窗口，默认视图跟随全局最新。
+  // 订阅操作与 SSE 都走这里，避免日期视图被 feed.windowEnd 钉死在旧窗口。
+  const refreshCurrentView = useCallback(() => {
+    return load(historyDate ? { date: historyDate } : {});
+  }, [historyDate, load]);
+
   useEffect(() => {
     if (initialFeed) return;
     void load();
@@ -69,7 +88,7 @@ export default function NewsFeed({
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/hotspots/stream");
-    const refresh = () => void load(feed?.windowEnd ?? undefined);
+    const refresh = () => void refreshCurrentView();
     es.addEventListener("news-event", refresh);
     es.addEventListener("news-brief", refresh);
     return () => {
@@ -77,7 +96,7 @@ export default function NewsFeed({
       es.removeEventListener("news-brief", refresh);
       es.close();
     };
-  }, [feed?.windowEnd, load]);
+  }, [refreshCurrentView]);
 
   const toggleTag = (slug: string) => {
     setSelected((prev) => (prev.includes(slug) ? prev.filter((x) => x !== slug) : [...prev, slug]));
@@ -118,7 +137,7 @@ export default function NewsFeed({
       if (!res.ok) throw new Error(body.error ?? "保存失败");
       setNotice(editingId ? "订阅已更新" : "订阅已创建");
       resetForm();
-      await load(feed?.windowEnd ?? undefined);
+      await refreshCurrentView();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -127,6 +146,10 @@ export default function NewsFeed({
   };
 
   const toggleSubscription = async (id: string, enabled: boolean) => {
+    if (busyRef.current) return;
+    const next: Busy = { kind: "toggle", id };
+    busyRef.current = next;
+    setBusy(next);
     setNotice(null);
     try {
       const res = await fetch("/api/news/subscriptions", {
@@ -137,13 +160,20 @@ export default function NewsFeed({
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? "操作失败");
       setNotice(enabled ? "订阅已启用" : "订阅已停用");
-      await load(feed?.windowEnd ?? undefined);
+      await refreshCurrentView();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      busyRef.current = null;
+      setBusy(null);
     }
   };
 
   const removeSubscription = async (id: string) => {
+    if (busyRef.current) return;
+    const next: Busy = { kind: "remove", id };
+    busyRef.current = next;
+    setBusy(next);
     setNotice(null);
     try {
       const res = await fetch(`/api/news/subscriptions?id=${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -151,13 +181,20 @@ export default function NewsFeed({
       if (!res.ok) throw new Error(body.error ?? "删除失败");
       setNotice("订阅已删除");
       if (editingId === id) resetForm();
-      await load(feed?.windowEnd ?? undefined);
+      await refreshCurrentView();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      busyRef.current = null;
+      setBusy(null);
     }
   };
 
   const seedDomains = async () => {
+    if (busyRef.current) return;
+    const next: Busy = { kind: "seed" };
+    busyRef.current = next;
+    setBusy(next);
     setNotice(null);
     try {
       const res = await fetch("/api/news/subscriptions", {
@@ -168,9 +205,12 @@ export default function NewsFeed({
       const body = (await res.json().catch(() => ({}))) as { error?: string; created?: number; existing?: number };
       if (!res.ok) throw new Error(body.error ?? "创建失败");
       setNotice(`五领域订阅已就绪（新建 ${body.created ?? 0}，已有 ${body.existing ?? 0}）`);
-      await load(feed?.windowEnd ?? undefined);
+      await refreshCurrentView();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "创建失败");
+    } finally {
+      busyRef.current = null;
+      setBusy(null);
     }
   };
 
@@ -179,13 +219,15 @@ export default function NewsFeed({
       setNotice("请选择日期");
       return;
     }
-    void load(new Date(`${historyDate}T16:30:00+08:00`).toISOString());
+    void load({ date: historyDate });
   };
 
   const statusText = (() => {
     if (!feed) return null;
-    const run = feed.run;
+    // 展示层再守一道：run 与屏上窗口不同源时不拿它的状态解释这一屏。
+    const run = feed.run && feed.run.windowEnd === feed.windowEnd ? feed.run : null;
     if (run?.status === "failed") return `简报生成失败：${run.error ?? "未知原因"}（未伪装成无资讯）`;
+    if (run?.status === "running") return "正在生成本期简报…";
     if (run?.status === "skipped") return "本窗口已处理过，未重复生成";
     if (run?.budgetReason === "no-subscription") return "尚未配置订阅";
     if (run?.budgetReason === "no-new-events") return "本窗口无新增资讯，未调用模型";
@@ -224,8 +266,13 @@ export default function NewsFeed({
                 取消编辑
               </button>
             )}
-            <button type="button" onClick={seedDomains} className="text-sm text-zinc-600 underline">
-              一键创建五领域
+            <button
+              type="button"
+              onClick={seedDomains}
+              disabled={busy?.kind === "seed"}
+              className="text-sm text-zinc-600 underline disabled:opacity-50"
+            >
+              {busy?.kind === "seed" ? "创建中…" : "一键创建五领域"}
             </button>
           </div>
           {tags ? (
@@ -312,12 +359,22 @@ export default function NewsFeed({
                   <button
                     type="button"
                     onClick={() => void toggleSubscription(s.id, !s.enabled)}
-                    className="text-zinc-600 underline"
+                    disabled={busy?.kind === "toggle" && busy.id === s.id}
+                    className="text-zinc-600 underline disabled:opacity-50"
                   >
-                    {s.enabled ? "停用" : "启用"}
+                    {busy?.kind === "toggle" && busy.id === s.id
+                      ? "处理中…"
+                      : s.enabled
+                        ? "停用"
+                        : "启用"}
                   </button>
-                  <button type="button" onClick={() => void removeSubscription(s.id)} className="text-red-600 underline">
-                    删除
+                  <button
+                    type="button"
+                    onClick={() => void removeSubscription(s.id)}
+                    disabled={busy?.kind === "remove" && busy.id === s.id}
+                    className="text-red-600 underline disabled:opacity-50"
+                  >
+                    {busy?.kind === "remove" && busy.id === s.id ? "删除中…" : "删除"}
                   </button>
                 </div>
               </div>
@@ -342,26 +399,41 @@ export default function NewsFeed({
             <button type="button" onClick={viewHistory} className="rounded border border-zinc-300 px-2 py-1">
               查看该日
             </button>
-            <button type="button" onClick={() => void load()} className="text-zinc-600 underline">
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryDate("");
+                void load();
+              }}
+              className="text-zinc-600 underline"
+            >
               回到最新
             </button>
           </div>
         </div>
-        {feed?.windowEnd && <p className="mt-1 text-xs text-zinc-500">窗口：{feed.windowEnd}</p>}
+        {feed?.windowEnd && (
+          <p className="mt-1 text-xs text-zinc-500">
+            窗口：{feedStamp(feed.windowEnd)}（北京时间）
+          </p>
+        )}
         {statusText && (
           <p data-testid="run-status" className="mt-2 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
             {statusText}
           </p>
         )}
         {feed && feed.digests.length === 0 ? (
-          <p className="mt-3 text-sm text-zinc-500">本窗口还没有简报。配置订阅后，下一轮采集会在这里出现。</p>
+          <p className="mt-3 text-sm text-zinc-500">
+            {historyDate
+              ? "该日还没有简报。"
+              : "本窗口还没有简报。配置订阅后，下一轮采集会在这里出现。"}
+          </p>
         ) : null}
         <div className="mt-4 space-y-4">
           {(feed?.digests ?? []).map((d) => (
             <article key={d.id} data-testid="digest-card" className="rounded-lg border border-zinc-200 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-medium">{d.subscriptionName}</h3>
-                <span className="text-xs text-zinc-500">{d.windowEnd}</span>
+                <span className="text-xs text-zinc-500">{feedStamp(d.windowEnd)}</span>
               </div>
               {d.degraded && (
                 <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
@@ -414,7 +486,8 @@ export default function NewsFeed({
                 <li key={e.id} className="rounded border border-zinc-200 p-3">
                   <p className="text-sm font-medium">{e.title}</p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    {e.sources.map((s) => s.source).join("、") || e.source} · {e.publishedAt ?? "时间未提供"}
+                    {e.sources.map((s) => s.source).join("、") || e.source} ·{" "}
+                    {feedStamp(e.publishedAt)}
                   </p>
                   {e.sources.length > 1 && (
                     <p className="mt-1 text-xs text-zinc-500">多来源：{e.sources.map((s) => s.source).join("、")}</p>

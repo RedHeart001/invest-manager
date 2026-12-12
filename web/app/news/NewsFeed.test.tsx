@@ -147,6 +147,12 @@ async function open() {
   await screen.findByLabelText("黄金");
 }
 
+function feedCalls(): string[] {
+  return fetchMock.mock.calls
+    .map((c) => String(c[0]))
+    .filter((url) => url.startsWith("/api/news/feed"));
+}
+
 describe("R23 / B6 资讯页", () => {
   it("展示订阅、频率与覆盖范围，并加载标签字典", async () => {
     await open();
@@ -238,5 +244,84 @@ describe("R23 / B6 资讯页", () => {
     render(<NewsFeed initialFeed={null} />);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("db down");
+  });
+
+  it("窗口与证据时间按北京时间显示，不打印 UTC ISO", async () => {
+    await open();
+    expect(screen.queryByText(/2026-12-11T08:30:00/)).toBeNull();
+    expect(screen.getAllByText(/12-11 16:30/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText("查看证据（1）"));
+    expect(screen.getByRole("dialog", { name: "证据抽屉" }).textContent).toContain("12-11 15:30");
+  });
+
+  it("run 与当前窗口不同源时不显示该 run 的状态", async () => {
+    const mismatched: Feed = {
+      ...feed,
+      windowEnd: "2026-12-11T00:30:00.000Z",
+      run: {
+        ...feed.run!,
+        windowEnd: "2026-12-11T08:30:00.000Z",
+        status: "failed",
+        error: "16:30 失败",
+      },
+    };
+    render(<NewsFeed initialFeed={mismatched} />);
+    await screen.findAllByText("半导体资讯");
+    expect(screen.queryByTestId("run-status")).toBeNull();
+  });
+
+  it("日期视图的 SSE 刷新仍带 date，回到最新后不再带", async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText("历史日期"), { target: { value: "2026-12-10" } });
+    fireEvent.click(screen.getByText("查看该日"));
+    await waitFor(() => expect(feedCalls().some((url) => url.includes("date=2026-12-10"))).toBe(true));
+
+    // 日期变化会让 SSE effect 重建连接，必须用最新那个实例。
+    const es = EventSourceMock.instances.at(-1)!;
+    const before = feedCalls().length;
+    await act(async () => {
+      es.emit("news-brief");
+    });
+    await waitFor(() => expect(feedCalls().length).toBeGreaterThan(before));
+    expect(feedCalls().at(-1)).toContain("date=2026-12-10");
+
+    fireEvent.click(screen.getByText("回到最新"));
+    await waitFor(() => expect(feedCalls().at(-1)).not.toContain("date="));
+    const afterBack = feedCalls().length;
+    await act(async () => {
+      EventSourceMock.instances.at(-1)!.emit("news-brief");
+    });
+    await waitFor(() => expect(feedCalls().length).toBeGreaterThan(afterBack));
+    expect(feedCalls().at(-1)).not.toContain("date=");
+  });
+
+  it("双击停用只发一次 PATCH，按钮显示处理中", async () => {
+    let release: (() => void) | undefined;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.startsWith("/api/news/feed")) return response(feed);
+      if (url === "/api/news/tags") return response(tags);
+      if (url.startsWith("/api/news/subscriptions")) {
+        return new Promise<Response>((resolve) => {
+          release = () =>
+            resolve({ ok: true, status: 200, json: async () => ({ ok: true }) } as Response);
+        });
+      }
+      return response({ error: "unexpected" }, false, 500);
+    });
+
+    await open();
+    const button = screen.getByText("停用").closest("button") as HTMLButtonElement;
+    fireEvent.click(button);
+    expect(button.textContent).toBe("处理中…");
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+
+    release?.();
+    await screen.findByText("订阅已停用");
+    const patches = fetchMock.mock.calls.filter(
+      (c) => c[1] && (c[1] as RequestInit).method === "PATCH",
+    );
+    expect(patches).toHaveLength(1);
   });
 });

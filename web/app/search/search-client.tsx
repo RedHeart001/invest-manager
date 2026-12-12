@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { ResultListSkeleton } from "@/app/components/Skeleton";
 import { getCachedSearch, getLastSearch, setCachedSearch } from "@/lib/search-cache";
-import { priceWithCurrency } from "@/lib/currency";
+import { priceDecimals, priceWithCurrency } from "@/lib/currency";
 import type { StaleNote } from "@/lib/freshness";
 import { beijingStamp } from "@/lib/time";
 import { TYPE_LABEL } from "@/lib/type-label";
@@ -69,6 +69,18 @@ const SORT_OPTIONS = [
 
 const PAGE_SIZE = 20;
 
+// 默认排序按模式区分：查询是“找产品”，贴合度优先；浏览是“看市场”，涨幅优先。
+// URL 里的显式排序优先，但只接受当前模式允许的值。
+const DEFAULT_BROWSE_SORT = "changePct:desc";
+const DEFAULT_QUERY_SORT = "relevance";
+
+function normalizedSort(value: string | null, browseMode: boolean): string {
+  if (value && SORT_OPTIONS.some((o) => o.value === value && (browseMode ? o.browse : o.query))) {
+    return value;
+  }
+  return browseMode ? DEFAULT_BROWSE_SORT : DEFAULT_QUERY_SORT;
+}
+
 export default function SearchClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -76,7 +88,7 @@ export default function SearchClient() {
   const [type, setType] = useState<string>(searchParams.get("type") ?? "all");
   // 代码审查修复：从 URL 还原排序与页码（browse 模式会 router.replace 出这些参数，
   // 分享链接 / 刷新进入时此前硬编码回 changePct:desc / 第 1 页）
-  const [sortSel, setSortSel] = useState<string>(searchParams.get("sort") ?? "changePct:desc");
+  const [sortParam, setSortParam] = useState<string | null>(searchParams.get("sort"));
   const [page, setPage] = useState<number>(Number(searchParams.get("page") ?? "1") || 1);
 
   const [results, setResults] = useState<Result[]>([]);
@@ -101,6 +113,8 @@ export default function SearchClient() {
 
   const query = q.trim();
   const browseMode = query === "";
+  // 下拉框的 value 始终是当前模式下的有效排序；URL 非法值在下次同步 URL 时纠正。
+  const sortSel = normalizedSort(sortParam, browseMode);
 
   // 挂载后（避开 hydration）：URL 无查询参数时恢复上次搜索现场，
   // 使"返回上一级"不会丢失搜索条件与结果
@@ -112,14 +126,13 @@ export default function SearchClient() {
       if (last) {
         setQ(last.q);
         setType(last.type);
+        // URL 显式排序优先；只有 URL 没带 sort 时才恢复上次选择。
+        if (!searchParams.get("sort") && last.sort) setSortParam(last.sort);
       }
     }
   }, [searchParams]);
 
-  // 切换分类/排序时回到第 1 页
-  useEffect(() => {
-    setPage(1);
-  }, [type, sortSel]);
+  // 深链页码保留：这里不再挂载即 setPage(1)；分类／排序在各自事件里主动回第 1 页。
 
   useEffect(() => {
     // ---------- 浏览模式（R14）：无关键词 + 分类 → 全量产品列表 ----------
@@ -168,7 +181,7 @@ export default function SearchClient() {
     }
 
     // 命中缓存：立即还原上次结果（返回上一级时不再空屏）
-    const cached = getCachedSearch(query, type);
+    const cached = getCachedSearch(query, type, sortSel);
     if (cached) {
       setResults(cached.results);
       setSearched(true);
@@ -205,9 +218,11 @@ export default function SearchClient() {
             const next = (body.results ?? []) as Result[];
             setResults(next);
             setSearched(true);
-            setCachedSearch(query, type, next);
-            // 同步 URL，便于分享/刷新/返回时保留查询
-            router.replace(`/search?q=${encodeURIComponent(query)}&type=${type}`);
+            setCachedSearch(query, type, sortSel, next);
+            // 同步 URL，便于分享/刷新/返回时保留查询与排序
+            router.replace(
+              `/search?q=${encodeURIComponent(query)}&type=${type}&sort=${encodeURIComponent(sortSel)}`,
+            );
           })
           .catch((e: Error) => {
             if (e.name !== "AbortError") setError(e.message);
@@ -264,7 +279,10 @@ export default function SearchClient() {
         {TABS.map((t) => (
           <button
             key={t.key}
-            onClick={() => setType(t.key)}
+            onClick={() => {
+              setType(t.key);
+              setPage(1);
+            }}
             className={`rounded-full px-3 py-1 text-sm transition ${
               type === t.key
                 ? "bg-zinc-900 text-white"
@@ -290,7 +308,10 @@ export default function SearchClient() {
           排序
           <select
             value={sortSel}
-            onChange={(e) => setSortSel(e.target.value)}
+            onChange={(e) => {
+              setSortParam(e.target.value);
+              setPage(1);
+            }}
             className="rounded border border-zinc-200 bg-white px-2 py-1 text-xs"
           >
             {sortOptions.map((o) => (
@@ -398,7 +419,7 @@ export default function SearchClient() {
                     <>
                       <div className="tabular-nums">
                         {/* CR7-4/B2c：非 CNY 品种带币种单位 */}
-                        {priceWithCurrency(r.price.toFixed(r.type === "fund" ? 4 : 2), r.currency)}
+                        {priceWithCurrency(r.price.toFixed(priceDecimals(r.type)), r.currency)}
                       </div>
                       {r.changePct != null && (
                         <div

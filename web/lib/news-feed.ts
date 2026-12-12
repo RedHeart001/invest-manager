@@ -76,12 +76,44 @@ function eventView(row: AnyRow): FeedEvent {
   };
 }
 
-export async function getNewsFeed(opts: { limit?: number; windowEnd?: string; cursor?: string } = {}): Promise<NewsFeed> {
+function newerWindow(a: Date | null, b: Date | null): Date | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a.getTime() >= b.getTime() ? a : b;
+}
+
+function beijingDayRange(date: string): { gte: Date; lt: Date } {
+  const gte = new Date(`${date}T00:00:00+08:00`);
+  return { gte, lt: new Date(gte.getTime() + 86_400_000) };
+}
+
+// 默认窗口取“最新 run 与最新 digest 中较新的一个”：16:30 run 失败／无新增时
+// digest 可能还停在 08:30，只跟 digest 会把失败窗口藏掉；只跟 run 又会丢旧数据。
+async function latestWindow(where?: { gte: Date; lt: Date }): Promise<Date | null> {
+  const [digest, run] = await Promise.all([
+    prisma.digest.findFirst({
+      where: where ? { windowEnd: where } : undefined,
+      orderBy: { windowEnd: "desc" },
+      select: { windowEnd: true },
+    }),
+    prisma.newsBriefRun.findFirst({
+      where: where ? { windowEnd: where } : undefined,
+      orderBy: { windowEnd: "desc" },
+      select: { windowEnd: true },
+    }),
+  ]);
+  return newerWindow(digest?.windowEnd ?? null, run?.windowEnd ?? null);
+}
+
+export async function getNewsFeed(
+  opts: { limit?: number; windowEnd?: string; date?: string; cursor?: string } = {},
+): Promise<NewsFeed> {
   const limit = Math.min(50, Math.max(1, Number(opts.limit ?? 20) || 20));
   const subscriptions = await listSubscriptions();
 
-  const latest = await prisma.digest.findFirst({ orderBy: { windowEnd: "desc" }, select: { windowEnd: true } });
-  const windowEnd = opts.windowEnd ? new Date(opts.windowEnd) : latest?.windowEnd ?? null;
+  const windowEnd = opts.windowEnd
+    ? new Date(opts.windowEnd)
+    : await latestWindow(opts.date ? beijingDayRange(opts.date) : undefined);
   const digests = windowEnd
     ? ((await prisma.digest.findMany({
         where: { windowEnd },
@@ -112,7 +144,13 @@ export async function getNewsFeed(opts: { limit?: number; windowEnd?: string; cu
     include: { observations: true, tags: { include: { tag: true } } },
   })) as unknown as AnyRow[];
 
-  const runRow = (await prisma.newsBriefRun.findFirst({ orderBy: { windowEnd: "desc" } })) as unknown as AnyRow | null;
+  // run 必须与屏上窗口同源：指定窗口／日期时只取该窗口的 run，不再取全局最新。
+  const runRow = windowEnd
+    ? ((await prisma.newsBriefRun.findFirst({
+        where: { windowEnd },
+        orderBy: { windowEnd: "desc" },
+      })) as unknown as AnyRow | null)
+    : null;
   const productTypes = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "product_type").map((t) => t.name)))];
   const domains = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "domain" && ["semiconductor", "gold", "ai", "rare_metals", "dividend"].includes(t.slug)).map((t) => t.name)))];
   const note = "首期只承诺 A 股证券与已入库的股票型／混合型／指数基金（含场内 ETF）。债券、加密、港股、美股不承诺完整覆盖。";

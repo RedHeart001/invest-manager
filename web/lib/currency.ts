@@ -12,6 +12,11 @@ const CURRENCY_LABEL: Record<string, string> = {
   USD: "美元",
 };
 
+/** 价格展示小数位：场外基金净值 4 位，其余 2 位。 */
+export function priceDecimals(type: string): number {
+  return type === "fund" ? 4 : 2;
+}
+
 /**
  * 为价格追加币种单位：`currency ∉ {CNY, null, undefined}` 时返回
  * `419.00 港币` 形态；CNY/缺失时原样返回数值文本。

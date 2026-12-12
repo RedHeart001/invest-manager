@@ -71,6 +71,21 @@ describe("R23 / B4–B7 API 边界", () => {
     expect(feed).toHaveBeenCalledTimes(1);
   });
 
+  it("feed 的 date 严格校验，且不得与 windowEnd 同时出现", async () => {
+    expect((await feedGet(req({}, {}, "date=2026/12/11"))).status).toBe(400);
+    expect((await feedGet(req({}, {}, "date=2026-02-30"))).status).toBe(400);
+    expect(
+      (await feedGet(req({}, {}, "date=2026-12-11&windowEnd=2026-12-11T08:30:00Z"))).status,
+    ).toBe(400);
+    expect(feed).not.toHaveBeenCalled();
+  });
+
+  it("feed 的合法 date 透传给读取层", async () => {
+    const res = await feedGet(req({}, {}, "date=2026-12-11"));
+    expect(res.status).toBe(200);
+    expect(feed).toHaveBeenCalledWith(expect.objectContaining({ date: "2026-12-11" }));
+  });
+
   it("清理天数非法被拒绝", async () => {
     const r = await retentionPost(req({ days: 0 }, { "x-ingest-token": "secret" }));
     expect(r.status).toBe(400);

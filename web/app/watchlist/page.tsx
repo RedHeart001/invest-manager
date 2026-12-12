@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import WatchRemoveButton from "./WatchRemoveButton";
-import { priceWithCurrency } from "@/lib/currency";
+import { priceDecimals, priceWithCurrency } from "@/lib/currency";
 import { fetchQuotesByType } from "@/lib/quote-enrich";
 import { prisma } from "@/lib/prisma";
 import { groupWatchlist, quotesAllMissing } from "@/lib/watchlist";
@@ -26,8 +26,8 @@ export const dynamic = "force-dynamic";
 
 function fmtPrice(price: number | null, type: string): string {
   if (price == null || !Number.isFinite(price)) return "--";
-  // 场外基金净值 4 位、其余 2 位——与 `search-client.tsx` 的展示口径一致。
-  return price.toFixed(type === "fund" ? 4 : 2);
+  // 场外基金净值 4 位、其余 2 位——规则统一在 `lib/currency.ts`。
+  return price.toFixed(priceDecimals(type));
 }
 
 export default async function WatchlistPage() {

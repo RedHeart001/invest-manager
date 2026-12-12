@@ -68,7 +68,7 @@ export default function ProfileSettingsPage() {
   const [changes, setChanges] = useState<Change[]>([]);
   const [pending, setPending] = useState<{ id: string; field: string; newValue: string | null; createdAt: string }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<"save" | "reset" | `pending:${string}` | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
@@ -106,7 +106,7 @@ export default function ProfileSettingsPage() {
       setNotice("没有修改");
       return;
     }
-    setSaving(true);
+    setBusy("save");
     setError(null);
     setNotice(null);
     try {
@@ -124,13 +124,13 @@ export default function ProfileSettingsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
-      setSaving(false);
+      setBusy(null);
     }
   };
 
   const reset = async () => {
     if (!window.confirm("恢复新手默认值？修改历史会保留，可在下方审计记录查看。")) return;
-    setSaving(true);
+    setBusy("reset");
     setError(null);
     try {
       const r = await fetch("/api/profile", { method: "DELETE" });
@@ -140,12 +140,12 @@ export default function ProfileSettingsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "恢复失败");
     } finally {
-      setSaving(false);
+      setBusy(null);
     }
   };
 
   const decidePending = async (id: string, apply: boolean) => {
-    setSaving(true);
+    setBusy(`pending:${id}`);
     setError(null);
     try {
       const r = await fetch("/api/profile", {
@@ -160,7 +160,7 @@ export default function ProfileSettingsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败");
     } finally {
-      setSaving(false);
+      setBusy(null);
     }
   };
 
@@ -182,7 +182,11 @@ export default function ProfileSettingsPage() {
         </span>
       </div>
 
-      {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+      {error && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}
+        </div>
+      )}
       {notice && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</div>}
       {profile?.degraded && (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -201,11 +205,19 @@ export default function ProfileSettingsPage() {
                   {FIELD_LABEL[p.field] ?? p.field}：{p.newValue ?? "清除"}（{fmt(p.createdAt)}）
                 </span>
                 <span className="flex gap-2">
-                  <button className="rounded border border-zinc-300 px-2 py-1 text-xs" disabled={saving} onClick={() => void decidePending(p.id, true)}>
-                    记住
+                  <button
+                    className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                    disabled={busy !== null}
+                    onClick={() => void decidePending(p.id, true)}
+                  >
+                    {busy === `pending:${p.id}` ? "处理中…" : "记住"}
                   </button>
-                  <button className="rounded border border-zinc-300 px-2 py-1 text-xs" disabled={saving} onClick={() => void decidePending(p.id, false)}>
-                    忽略
+                  <button
+                    className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                    disabled={busy !== null}
+                    onClick={() => void decidePending(p.id, false)}
+                  >
+                    {busy === `pending:${p.id}` ? "处理中…" : "忽略"}
                   </button>
                 </span>
               </li>
@@ -286,11 +298,19 @@ export default function ProfileSettingsPage() {
         </div>
 
         <div className="flex flex-wrap gap-2 pt-2">
-          <button className="rounded-lg bg-zinc-900 px-4 py-2 text-sm text-white disabled:opacity-50" disabled={saving} onClick={() => void save()}>
-            {saving ? "保存中…" : "保存"}
+          <button
+            className="rounded-lg bg-zinc-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+            disabled={busy !== null}
+            onClick={() => void save()}
+          >
+            {busy === "save" ? "保存中…" : "保存"}
           </button>
-          <button className="rounded-lg border border-zinc-300 px-4 py-2 text-sm" disabled={saving} onClick={() => void reset()}>
-            恢复新手默认值
+          <button
+            className="rounded-lg border border-zinc-300 px-4 py-2 text-sm disabled:opacity-50"
+            disabled={busy !== null}
+            onClick={() => void reset()}
+          >
+            {busy === "reset" ? "恢复中…" : "恢复新手默认值"}
           </button>
           <a className="rounded-lg border border-zinc-300 px-4 py-2 text-sm" href="/chat">
             返回对话

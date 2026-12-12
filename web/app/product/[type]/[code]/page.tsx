@@ -8,7 +8,7 @@ import ProductCharts from "./ProductCharts";
 import RealtimeStrip from "./RealtimeStrip";
 import ResearchPanel from "./ResearchPanel";
 import { QUOTE_TIMEOUT_MS, dsGet, type Quote } from "@/lib/data-service";
-import { priceWithCurrency } from "@/lib/currency";
+import { priceDecimals, priceWithCurrency } from "@/lib/currency";
 import { fetchEvents, narrowByDates, pickEventDates } from "@/lib/events";
 import { buildIndustryView, type FundReportResp } from "@/lib/fund-industry";
 import { buildHoldingsView, type FundHoldingsResp } from "@/lib/fund-holdings";
@@ -62,7 +62,7 @@ export default async function ProductPage({
   // 与 BFF `/api/quote` 及全站 dsGet 口径统一——ds 一条 stock 行情最坏耗时
   // 是 acquire 20s + 多 host 重试，15s 会误掐成「未及时响应」。
   const otcFund = type === "fund" && !isExchangeTradedFund(code);
-  const valueDecimals = type === "fund" ? 4 : 2;
+  const valueDecimals = priceDecimals(type);
   const valueLabel = otcFund ? "单位净值" : "价格";
   const range = normalizeRange(null, null);
   const rangeOk = "start" in range;

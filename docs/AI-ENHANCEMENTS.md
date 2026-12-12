@@ -633,10 +633,10 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
 | 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND | §5.1 已按现值改写；`web/lib/news-tags.ts:186-217`、`web/lib/news-brief.ts:112-125` |
 | LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
-| SSE 断线补拉 | 收到事件后按当前 `windowEnd` 重新拉整个 feed；没有游标续传，也没有 `AbortController`；请求序号只防旧响应覆盖 | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:37-55,69-80` |
-| 历史窗口状态 | 历史日期固定读当天 16:30 的简报；`run` 始终取最新一轮，无法查看 08:30 或其他窗口的运行状态 | `web/lib/news-feed.ts:83-91,115-146`、`web/app/news/NewsFeed.tsx:177-194` |
+| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`；请求序号只防旧响应覆盖 | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99` |
+| 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
-| feed 参数校验 | 只校验 `limit`、`cursor` 格式与 `windowEnd` 可解析性；不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-28` |
+| feed 参数校验 | 校验 `limit`、`cursor` 格式、`windowEnd` 可解析性与 `date`（严格日历日）；`date` 与 `windowEnd` 互斥；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:18-46` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
 
 ## 7. 端到端验收样例
