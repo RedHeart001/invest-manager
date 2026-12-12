@@ -39,8 +39,11 @@
 | R21 | **异机／异地加密备份的可复现调用层**：当前 B2 加密备份已手工跑通（2026-12-05 实测：上传 50s／31.2 MiB，取回 7m44s，隔离卷恢复逐表行数全等），但**调用逻辑没有一处入库**——仓库地址、密码文件路径约定、前置校验、失败处理全部只存在于一次性命令里。要求：新增**宿主机侧**脚本固化"读 `backups/state.json` → 确认 `ok=true` 且 `outcome=completed` → 只挑本轮新产生且 `integrity_check=ok` 的快照 → restic 上传 → 记录结果"这条链，使半年后可按仓库内容重建整套备份。<br>**硬边界（全部不得违反）**：①密钥与仓库密码**只写路径约定、值一律不入库**（实际值在 `C:\Users\admin\.config\restic\`）；②**不做远端 `forget`／`prune`**，第一期只增不删（`deleteFiles` 权限与保留策略错误会毁掉唯一副本）；③**不做自动恢复演练**，仅保留手动抽查；④**不动 DS 容器内 `SCHEDULERS_ENABLED` 与 03:30 备份调度**，宿主机任务独立；⑤**失败只记状态、不无限重试、不影响本机备份**；⑥脚本不打包进任何镜像（根 `scripts/` 不在 `data-service/Dockerfile:36,38` 与 `web/Dockerfile` 的 COPY 范围内，需在验收中实证） | **2026-12-05 主人选定方案 B**（B2 + restic 演练已通过，A5 八条判据成立；本条只做"调用层入库"，不含首次备份与首次恢复） | 根 `scripts/backup-upload.ps1`（新建，宿主机调用）＋`docs/CONSTRAINTS.md` 追加部署约束＋`docs/FIX-LEDGER.md` 登记状态；**`backups/`、`.env`、密钥文件一律不入库** |
 | R22 | **AI 对话升级为证据化决策助手＋全局个人档案**：当前聊天只拿到研报评级与摘要，工具结果又整体截到 4000 字符，回答容易模板化。要求：① `get_research_report` 有界返回分析师、多空、风险、缺口、`asOf`；② 工具结果结构化压缩，始终合法 JSON，保留来源／时点／风险；③ 回答先直接结论，再给关键证据、主要反证／风险、条件式行动、数据缺口；简单查询不套模板；④ 全局个人档案 `UserProfile`／`ProfileChange`，默认新手，只保存用户明确提供或确认的表达偏好与投资约束；⑤ 会话级保存期限、风险、成本、仓位、约束与缺失项，长历史裁剪后仍可用；⑥ 深度研究只保留一个触发 owner，`intent` 改任务状态。**不做**确定性买卖指令、未经校准的概率、自动交易；新手不等于保守型。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 已实施、已装载、已真实链路验证：A1–A9 代码与离线测试通过；装载后真实对话复验并修掉决策上下文漏抽／误抽；真实 LLM A/B 仅手动脚本** | `web/lib/tools.ts`、`web/app/api/chat/route.ts`、`web/lib/gateway.ts`、`web/lib/context-budget.ts`、`web/lib/investor-profile.ts`、`web/app/api/profile/route.ts`、`web/app/settings/profile/`、`web/prisma/schema.prisma`（档案＋决策上下文迁移）、对应测试与评估集 |
 | R23 | **按产品类型／领域标签的五领域资讯订阅与情景助手**：现有热点 fusion／摘要／调度可复用，但原始资讯未持久化、标签不受控、无跨期快照。要求：① 受控产品类型／领域／事件主题标签，标签别名与父子层级，产品多对多；② 原始资讯、来源观察、订阅、采集运行、简报、证据关系落库；③ 每窗口共享采集、URL／内容哈希去重、一次摘要，不按订阅重复购买；④ 复用热点调度窗口，独立阶段与预算；⑤ 有历史后输出「后续情景与观察点」，含假设、观察指标、触发、失效、证据 ID，服务端校验；初版不输出精确概率。首期五领域＝半导体、黄金、AI、稀有金属、红利；只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；预算与 90 天留存按设计稿默认值。设计稿见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) | **2026-12-11 已实施 B1–B7、已装载、已真实链路验证（真实 LLM 一轮 4 条带证据回链简报）；装载后修掉简报窗口错位缺陷；C 等 7／30 天真实历史** | `web/prisma/schema.prisma`（新表与迁移）、`data-service/app/hotspot/`（事件投影与简报阶段）、`web/lib/news*.ts`、`web/app/news/`、BFF 路由与 SSE |
+| R24 | **`/news` 页「最新资讯」区块（原始资讯流）**：`NewsItem` 已落库但无任何页面展示原始资讯，用户只能看到按窗口生成的简报。要求：① 新增独立区块，展示留存期内的原始资讯（标题／来源／发布时间／摘录／多来源／领域标签）；② 排序键 `COALESCE(publishedAt, fetchedAt) DESC`——`publishedAt` 可空，单按它排序会让无发布时间的新条目永远翻不到；③ offset 分页＋`total`，非法入参 400 不静默兜底；④ SSE 只在第 1 页自动刷新，第 N 页只提示「有新资讯」；⑤ 与简报区**错误互不牵连**；⑥ 明确文案「不随上方日期切换、保留 90 天、只有摘录与链接」。**不做**按日期回看原始资讯（无窗口归属）、领域筛选、无限滚动、LLM 摘要；**不回填** `/api/news/feed` 字段；不新增表、不加迁移、不改 data-service | **2026-12-12 主人拍板**：排序 `publishedAt` 优先、`/news` 页内区块、v1 不做领域筛选、接受 `$queryRaw` 复杂度；单独立项不并入已结的 R23 | `web/lib/news-items.ts`（搬移共用视图）、`web/lib/news-latest.ts`（新）、`web/app/api/news/latest/route.ts`（新）、`web/app/news/LatestNews.tsx`（新）、`web/app/news/page.tsx`（SSR 首屏＋错误隔离）＋对应测试；方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md) |
 
 > **R22／R23 的口径**：2026-12-11 主人确认首批五领域（半导体、黄金、AI、稀有金属、红利）、A 股／股票与权益类基金范围、受控标签、全局个人档案＋默认新手，以及预算与留存默认值；同日完成 R22 A1–A9 与 R23 B1–B7，离线门禁 `gate1-173-1211-1647.out` 全绿，随后**装载到 DS／Web `r22r23-1211-cand`（迁移 14）并完成真实链路验证**：真实 LLM 一轮产出 4 条带 18 条证据回链的简报、对话按「3 年期限」作答；装载后暴露并修掉 2 个真实缺陷（简报窗口错位、决策上下文漏抽＋误抽），修复后门禁 `gate1-177-1211-1838.out` 全绿。该次验证是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。R23 阶段 C（7／30 天趋势与情景）等真实历史后再开；两项都不得破坏现有热点、研报、会话与个人单机部署边界。
+
+> **R24 的口径**：2026-12-12 主人拍板单独立项（不并入已结的 R23 B1–B7）：排序 `publishedAt` 优先、`/news` 页内区块、v1 不做领域筛选、接受 `COALESCE` 带来的 `$queryRaw` 复杂度。R24 只读现有资讯表，不新增表／迁移／调度，也不回填同日刚精简掉的 `/api/news/feed` 字段；方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)，尚未实施。
 
 > R16/R17 是 R5（加载反馈）的收尾对应项：R5 管"等待开始时必须有反馈"，R16/R17 管"等待结束时必须如实、且有出口"。三条共同构成完整的加载/等待体验约定。
 
@@ -112,6 +115,7 @@
 - `ChatSession` / `ChatMessage`：统一 Agent 对话历史（含工具调用记录）
 - **R22（迁移 `20261211090000_r22_investor_memory`）**：`UserProfile` 单行全局档案＋`ProfileChange` 修改审计；`ChatSession.decisionContext` 会话决策上下文。新模块 `web/lib/investor-profile.ts`，不覆盖现有产品画像 `web/lib/profile.ts`。
 - **R23（迁移 `20261211120000_r23_news_subscription`）**：`NewsSource`、`NewsItem`、`NewsObservation`、`Tag`、`TagAlias`、`NewsItemTag`、`ProductTag`、`Subscription`、`SubscriptionTag`、`CollectionRun`、`Digest`、`NewsBriefRun`、`ThemeSnapshot`、`Scenario`、`EvidenceLink`；资讯索引独立于 `Product_fts`。B1–B7 已实施，`ThemeSnapshot`／`Scenario` 仅建表，C 阶段等 7／30 天真实历史后再产出。
+- **R24（无迁移）**：最新资讯区块**只读** `NewsItem`／`NewsObservation`／`NewsItemTag`，不新增表、不加迁移。排序键 `COALESCE(publishedAt, fetchedAt)` 用不上 `NewsItem_publishedAt_idx`（Prisma schema 表达不了表达式索引）；涨一个量级才需要手写迁移，当前不预置。
 - `Watchlist`：自选产品（搜索排序加权）
 - `SearchClickLog`：搜索点击日志（query, code, ts）——点击率进入搜索排序分
 - `KlineDaily`：日 K 增量缓存（code, date, ohlcv, source）——由 Next.js BFF 维护（miss 时回源 data-service 再 upsert），历史日 K 不变只拉增量，详情页秒开；分钟级实时数据仍走内存缓存，不落库。data-service 不写业务库（**不是完全不落盘**：限速计数、热点状态、同步 marker、美股采集检查点与刷新摘要都在它自己的 `runtime/`／`/data/runtime/` 下，随 `.gitignore` 或卷隔离；见「总体架构」与 CONSTRAINTS §D）
@@ -427,6 +431,19 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 - **输出**：至少 7 天后做周窗口比较，至少 30 天后给「后续情景与观察点」；每条摘要、情景、行动绑定本次输入集合内的证据 ID；服务端校验，引用不合法整条拒绝；初版不输出精确概率，不输出买卖指令。
 - **覆盖**：首期只承诺 A 股／股票与股票型／混合型／指数基金资讯，债券基金不在首期；债券、加密、港股、美股标为实验覆盖或暂不支持。完整方案与验收矩阵见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
 - **实施状态（2026-12-11）**：B1–B7 已落地；迁移 `20261211120000_r23_news_subscription`，`web/lib/news*.ts`、`/api/news/*`、`/news` 页面与 DS 截断前事件投影／回调均已接线。预算、去重、证据校验与 90 天清理有单测；阶段 C 只在有 7／30 天真实历史后做，当前不产出趋势或情景。
+
+### M11 最新资讯区块（R24，方案已评审、未实施）
+
+- **问题**：`NewsItem` 已落库并参与证据回链，但 `/news` 只展示按窗口生成的 `Digest`，用户看不到原始资讯。2026-12-12 曾按「无仓库外消费者」精简 `feed.events`（提交 `27c5c9b`）；原始资讯流作为独立产品决定另立 R24，不回填旧字段。
+- **数据**：复用 `NewsItem`／`NewsObservation`／`NewsItemTag`，**不新增表、不加迁移、不改 data-service、不新增调度**。
+- **排序键**：`COALESCE(publishedAt, fetchedAt) DESC, id DESC`。`publishedAt` 由 `parsePublishedAt` 写入、可为 `null`；SQLite 的 `DESC` 把 `NULL` 排到末尾，单按 `publishedAt` 排序会让无发布时间的新条目永远翻不到 ⇒ 必须有非空兜底。代价是 `COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序；当前量级可接受，涨一个量级需手写表达式索引迁移（Prisma schema 表达不了）。
+- **分页**：offset（`page`＋`limit`，`limit` 1..50，缺省 1／20）＋`total`／`hasMore`；非法入参 400，不静默兜底；页码越界返回空列表＋正确 `total`，不回落到第 1 页。
+- **视图共用**：把 `news-feed.ts` 的 `eventView` 与 `FeedEvent` 原样搬到 `web/lib/news-items.ts`，供简报证据与资讯流共用；`sources` 的 url 回退链与 tags 映射只允许有一份。
+- **刷新**：SSE `news-event`／`news-brief` 只在第 1 页自动重拉（`AbortController`＋序号）；第 N 页只提示「有新资讯，回到最新」；切简报日期不触碰资讯流状态。
+- **错误隔离**：简报区与资讯流各自 try/catch、各自 `role="alert"`，任一失败不得让对方消失。
+- **文案边界**：标题下固定说明「不随上方日期切换、保留 90 天、只有摘录与原文链接、不含模型摘要」；`publishedAt` 为空写「发布时间未知」，不拿 `fetchedAt` 冒充发布时间；空态写「留存期内还没有资讯」，不写「没有消息」。
+- **不做**：按日期回看原始资讯（`NewsItem` 无窗口归属，硬做等于自造语义）、领域筛选（订阅已负责筛选）、无限滚动／游标分页／已读收藏／全文检索／LLM 摘要、回填 `/api/news/feed` 字段。
+- **完整方案与测试矩阵**：[最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
 
 ## 界面与交互约定（贯穿所有页面，P1 期间新增）
 

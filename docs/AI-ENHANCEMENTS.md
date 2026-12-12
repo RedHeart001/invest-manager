@@ -500,9 +500,10 @@ type DecisionContext = {
 ### 5.8 API 与状态边界
 
 - 浏览器只访问 Web BFF：标签、订阅 CRUD、当前窗口简报、运行状态与 SSE。**当前 feed 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；已移除全局事件流与 `limit`／`cursor` 分页，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
+- **R24（方案已评审、未实施）**：原始资讯流作为独立区块另立端点 `GET /api/news/latest?page=&limit=`，只读 `NewsItem`，排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`（`publishedAt` 可空，单按它排会让无发布时间的新条目翻不到），offset 分页＋`total`，非法入参 400。**不把字段回填进 `/api/news/feed`**；不新增表、不加迁移、不改 data-service。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
 - data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。
-- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。
+- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。R24 的资讯流区块按 C32 一次到位：`AbortController`＋序号双保险，且**只在第 1 页自动刷新**，第 N 页只提示「有新资讯」。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
 ### 5.9 测试与验收
