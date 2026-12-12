@@ -32,6 +32,16 @@
         下一轮先复核这份快照，不重复上传（restic 虽会去重，但台账必须说清“已上传待复核”）。
     - 持久日志：每次运行追加到 `backups/upload.log`，不再只留计划任务事件日志。
 
+    2026-12-12 两处改动（R21 补传连续失败后的修复，见
+    docs/history/2026-12-12-R21补传解释器修复.md）：
+    - `Resolve-Python` 改为**实证式**：逐个候选跑 `-c "import sqlite3"`，退出码 0 才采用。
+       旧实现 `Get-Command python` 命中的是 Windows Store 的 App Execution Alias 占位符，
+       非交互调用直接退出码 9009，于是前置检查放行、校验步骤必败 —— 12-10／12-11 三次
+       计划任务全部 exit 2，12-10 那份快照至今没上传。占位符在实证阶段被自然淘汰。
+    - 新增 `-SpecificSnapshot <文件名>`：手工补传指定快照，跳过「与 lastRun 对齐」那一步，
+       其余护栏一律不放宽。**担保降一档**：`state.json` 的 `ok=true` 只担保最新一轮，
+       不为历史文件作证，故该路径只认命名合规+存在+`integrity_check=ok`+`Product>0`。
+
 .EXAMPLE
     # 日常：由计划任务调用
     pwsh -File scripts/backup-upload.ps1
@@ -39,6 +49,11 @@
 .EXAMPLE
     # 只体检不上传
     pwsh -File scripts/backup-upload.ps1 -DryRun
+
+.EXAMPLE
+    # 手工补传一份历史快照（先 DryRun 看清校验结果再真传）
+    pwsh -File scripts/backup-upload.ps1 -DryRun -SpecificSnapshot dev-20261210-141607.db
+    pwsh -File scripts/backup-upload.ps1 -SpecificSnapshot dev-20261210-141607.db
 
 .NOTES
     退出码：0 = 已上传并复核通过，或按规则跳过（无待传/已传过）；
@@ -76,7 +91,19 @@ param(
     [switch]$DryRun,
 
     # 忽略本地台账，强制再传一次（restic 会去重，重复内容新增 0 B）。
-    [switch]$Force
+    [switch]$Force,
+
+    # 手工补传指定快照文件（只取文件名，不接任意路径）。留空＝按 state.json 自动定位，
+    # 即每日流程的正常行为。2026-12-12 新增：计划任务连续漏传后补账要用，
+    # 详见 docs/history/2026-12-12-R21补传解释器修复.md。
+    # 语义差别（有意为之）：给了这个参数就**跳过「与 lastRun 对齐」那一步**，
+    # 因为要传的本来就不是 lastRun 描述的那份；但只读校验、幂等跳过、
+    # pendingVerification 优先级、远端复核全部照旧，一件都不放宽。
+    #
+    # 名字不叫 $SnapshotFile：PowerShell 变量名不区分大小写，会和下面的
+    # `$snapshotFile`（FileInfo）撞成同一个变量，参数的类型约束再把对象强转成字符串，
+    # 结果 `.Name` 读不到（2026-12-12 改这一版时当场踩到）。
+    [string]$SpecificSnapshot = ''
 )
 
 Set-StrictMode -Version Latest
@@ -188,11 +215,61 @@ function Save-Ledger($LastUpload, [object[]]$History, $Pending) {
 }
 
 # Python 只用于 sqlite3 只读校验（PowerShell 没有内置 SQLite）。
+#
+# 2026-12-12 加固（R21 补传连续 3 次失败，详见 docs/history/2026-12-12-R21补传解释器修复.md）：
+# 旧实现见 'python' 就返回，但这台机器 `Get-Command python` 命中的是
+# `C:\Users\admin\AppData\Local\Microsoft\WindowsApps\python.exe` —— Windows Store 的
+# **App Execution Alias 占位符**，只有交互式 shell 会弹安装提示，非交互调用直接
+# 退出码 9009 并往 stderr 写 “Python was not found”。于是前置检查放行、校验步骤必失败，
+# 12-10／12-11 三次计划任务全部 exit 2，12-10 快照至今没上传。
+#
+# 改法：**能跑通才算解释器**。逐个候选实证 `-c "import sqlite3"`，退出码 0 才采用。
+# 候选顺序：项目 venv → PATH 上的 python/python3/py → 常见安装位置。
+# 占位符会在实证阶段被自然淘汰，不需要按路径名做特判（路径名会变，实证不会骗人）。
 function Resolve-Python {
-    foreach ($candidate in @('python', 'py')) {
-        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
-        if ($cmd) { return $cmd.Source }
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+
+    # ① 项目 venv：版本与 DS 一致，sqlite3 一定可用。
+    $venvPython = Join-Path $RepoRoot 'data-service\.venv\Scripts\python.exe'
+    if (Test-Path $venvPython) { $candidates.Add($venvPython) }
+
+    # ② PATH。`py` 是启动器，没有 Store 占位符问题，作最后一档兜底。
+    foreach ($name in @('python', 'python3', 'py')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { $candidates.Add([string]$cmd.Source) }
     }
+
+    # ③ 常见安装根目录（PATH 被裁剪的计划任务环境里仍能找到）。
+    foreach ($root in @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $guess = Join-Path $root 'Programs\Python'
+        if (-not (Test-Path $guess)) { continue }
+        foreach ($dir in @(Get-ChildItem $guess -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+            $exe = Join-Path $dir.FullName 'python.exe'
+            if (Test-Path $exe) { $candidates.Add($exe) }
+        }
+    }
+
+    $seen = @{}
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        if ($seen.ContainsKey($candidate)) { continue }
+        $seen[$candidate] = $true
+        if (-not (Test-Path $candidate)) { continue }
+
+        # 实证：不是"文件存在"，是"能起进程并 import sqlite3"。
+        $probe = Invoke-Native -Exe $candidate -Arguments @('-c', 'import sqlite3,sys;sys.stdout.write(sqlite3.sqlite_version)')
+        if ($probe.ExitCode -eq 0) {
+            $ver = (@($probe.StdOut) -join '').Trim()
+            Write-LogLine ("[{0}] python 采用 {1}（sqlite {2}）" -f (Get-Date -Format 'HH:mm:ss'), $candidate, $ver)
+            return [pscustomobject]@{ Exe = $candidate; Sqlite = $ver }
+        }
+        Write-LogLine ("[{0}] python 淘汰 {1}（退出码 {2}）：{3}" -f (Get-Date -Format 'HH:mm:ss'), `
+            $candidate, $probe.ExitCode, (Get-TextTail $probe.StdErr 200))
+    }
+
     return $null
 }
 
@@ -244,8 +321,16 @@ if (-not (Test-Path $PasswordFile))    { Fail "仓库密码文件不存在：$Pa
 $Restic = Resolve-Restic -Explicit $ResticExe
 if (-not $Restic) { Fail '找不到 restic.exe（PATH 与 winget 目录都没有）' 2 }
 
-$Python = Resolve-Python
-if (-not $Python) { Fail '找不到 python（校验快照需要 sqlite3 只读访问）' 2 }
+$PythonResolution = Resolve-Python -RepoRoot $RepoRoot
+if (-not $PythonResolution) {
+    # 一条能直接照做的报错：说清"看到了但没有一个能跑"，而不是只说"找不到"。
+    Fail ('找不到可用的 python（校验快照需要 sqlite3 只读访问）。' +
+          '已试：项目 venv、PATH 上的 python／python3／py、%LOCALAPPDATA%\Programs\Python。' +
+          '常见原因：PATH 只命中了 Windows Store 的 App Execution Alias 占位符。' +
+          '修法：安装真实 Python，或确认 data-service\.venv\Scripts\python.exe 存在。') 2
+}
+$Python = $PythonResolution.Exe
+Write-Step ("解释器 {0}（sqlite {1}）" -f $Python, $PythonResolution.Sqlite)
 
 . $CredentialsFile
 if (-not $env:AWS_ACCESS_KEY_ID -or -not $env:AWS_SECRET_ACCESS_KEY) {
@@ -293,7 +378,7 @@ try {
 $stateKept = if ($state.PSObject.Properties.Name -contains 'kept') { $state.kept } else { $null }
 Write-Step ("状态位 ok=true outcome=completed lastRun={0} kept={1}" -f $lastRunRaw, $stateKept)
 
-# ── 3. 定位本轮快照（state.json 不记文件名，靠时刻对齐） ────────────────────
+# ── 3. 定位快照（默认按 state.json 时刻对齐；-SnapshotFile 用于手工补传） ────
 $candidates = Get-ChildItem $BackupDir -File |
     Where-Object { $_.Name -match $SnapshotPattern } |
     ForEach-Object {
@@ -307,20 +392,42 @@ $candidates = Get-ChildItem $BackupDir -File |
 
 if (-not $candidates) { Fail "backups/ 下没有符合 $SnapshotPattern 的快照" 2 }
 
-$newest = $candidates | Select-Object -First 1
-$drift = [Math]::Abs(($lastRun - $newest.NameTime).TotalSeconds)
+if ($SpecificSnapshot) {
+    # 手工补传：跳过"与 lastRun 对齐"。要传的那份本来就不是 lastRun 描述的文件。
+    # 仍然必须以这个名字存在于 backups/ 下，且符合命名规则——不接任意路径，防止传错东西。
+    $wantName = [IO.Path]::GetFileName($SpecificSnapshot)
+    if ($wantName -notmatch $SnapshotPattern) {
+        # 不用 -f：$SnapshotPattern 里的 `{8}`／`{6}` 会被当成格式占位符（实测报 FormatError）。
+        Fail ('-SpecificSnapshot 必须是 ' + $SnapshotPattern + ' 形式的文件名：' + $SpecificSnapshot) 2
+    }
+    $chosen = $candidates | Where-Object { $_.File.Name -eq $wantName } | Select-Object -First 1
+    if (-not $chosen) { Fail ("backups/ 下没有这份快照：{0}" -f $wantName) 2 }
+    $snapshotFile = $chosen.File
+    $drift = [Math]::Abs(($lastRun - $chosen.NameTime).TotalSeconds)
+    Write-Warn2 ("手工补传指定快照 {0}（与 state.json 的 lastRun 相差 {1:N0}s，本轮不做对齐校验）" -f `
+        $snapshotFile.Name, $drift)
+    # 必须说清担保范围：state.json 的 ok=true 只担保**最新一轮**产出，
+    # 担保不了这份更早的文件。所以这条路径的判据降为「命名合规 + 文件存在 +
+    # integrity_check=ok + Product>0」，比每日流程弱一档。补传是人工动作，
+    # 人本来就该知道自己在补哪一份；脚本不假装有更强的证据。
+    Write-Warn2 '补传模式的担保弱于每日流程：state.json 不为这份历史文件作证，只靠只读校验'
+    Write-Step ("目标快照 {0}  {1:N0} B" -f $snapshotFile.Name, $snapshotFile.Length)
+} else {
+    $newest = $candidates | Select-Object -First 1
+    $drift = [Math]::Abs(($lastRun - $newest.NameTime).TotalSeconds)
 
-if ($drift -gt $MatchToleranceSeconds) {
-    Write-Warn2 ("最新快照 {0} 的时刻与 lastRun {1} 相差 {2:N0}s，超出容差 {3}s" -f `
-        $newest.File.Name, $lastRunRaw, $drift, $MatchToleranceSeconds)
-    Write-Step 'SKIP 状态位描述的不是盘上这份文件，不猜、不上传'
-    Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
-    exit 0
+    if ($drift -gt $MatchToleranceSeconds) {
+        Write-Warn2 ("最新快照 {0} 的时刻与 lastRun {1} 相差 {2:N0}s，超出容差 {3}s" -f `
+            $newest.File.Name, $lastRunRaw, $drift, $MatchToleranceSeconds)
+        Write-Step 'SKIP 状态位描述的不是盘上这份文件，不猜、不上传'
+        Write-LogLine ("[{0}] EXIT 0" -f (Get-Date -Format 'HH:mm:ss'))
+        exit 0
+    }
+
+    $snapshotFile = $newest.File
+    Write-Step ("目标快照 {0}  {1:N0} B  (与 lastRun 偏差 {2:N0}s)" -f `
+        $snapshotFile.Name, $snapshotFile.Length, $drift)
 }
-
-$snapshotFile = $newest.File
-Write-Step ("目标快照 {0}  {1:N0} B  (与 lastRun 偏差 {2:N0}s)" -f `
-    $snapshotFile.Name, $snapshotFile.Length, $drift)
 
 # ── 4. 只读校验：完整性 + 非空壳 ────────────────────────────────────────────
 # 对应 CONSTRAINTS §D「以 state.json 为准，不以上传结果倒推」。
