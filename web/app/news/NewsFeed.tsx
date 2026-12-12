@@ -27,9 +27,13 @@ function feedStamp(iso: string | null | undefined): string {
 export default function NewsFeed({
   initialFeed,
   initialError = null,
+  latestSlot = null,
 }: {
   initialFeed: NewsFeed | null;
   initialError?: string | null;
+  // R24 / 批1：让出「本期简报 → 覆盖与来源」之间的渲染位置给最新资讯区块。
+  // 只让位置，**不改自身 state**：两块数据的加载、错误与在途请求各自独立。
+  latestSlot?: React.ReactNode;
 }) {
   const [feed, setFeed] = useState<NewsFeed | null>(initialFeed);
   const [tags, setTags] = useState<TagDict | null>(null);
@@ -45,9 +49,15 @@ export default function NewsFeed({
   const [drawer, setDrawer] = useState<FeedDigest | null>(null);
   const [historyDate, setHistoryDate] = useState("");
   const requestSeq = useRef(0);
+  // C32（批1 补齐 C5 后半）：在途请求要能取消，不能只靠序号丢弃旧响应。
+  // 序号防的是「旧响应覆盖新状态」，abort 防的是「白等一个不要的结果」。
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (view: { windowEnd?: string; date?: string } = {}) => {
     const seq = ++requestSeq.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
@@ -55,17 +65,24 @@ export default function NewsFeed({
       if (view.windowEnd) qs.set("windowEnd", view.windowEnd);
       if (view.date) qs.set("date", view.date);
       const query = qs.toString();
-      const res = await fetch(`/api/news/feed${query ? `?${query}` : ""}`, { cache: "no-store" });
+      const res = await fetch(`/api/news/feed${query ? `?${query}` : ""}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const body = (await res.json().catch(() => ({}))) as NewsFeed & { error?: string };
       if (!res.ok) throw new Error(body.error ?? `加载失败（${res.status}）`);
       if (seq !== requestSeq.current) return; // 旧响应不得覆盖新状态
       setFeed(body);
     } catch (e) {
-      if (seq !== requestSeq.current) return;
+      if (controller.signal.aborted || seq !== requestSeq.current) return;
       setError(e instanceof Error ? e.message : "加载失败");
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort(); // 卸载时取消在途请求
   }, []);
 
   useEffect(() => {
@@ -460,6 +477,8 @@ export default function NewsFeed({
           ))}
         </div>
       </section>
+
+      {latestSlot}
 
       <section aria-labelledby="news-coverage">
         <h2 id="news-coverage" className="text-lg font-semibold">

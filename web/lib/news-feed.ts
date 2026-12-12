@@ -3,18 +3,11 @@
 
 import { prisma } from "./prisma";
 import { listSubscriptions, type SubscriptionView } from "./news-subscriptions";
+// R24 / 批1：`eventView` 与 `FeedEvent` 已原样搬到 `news-items.ts`
+// （最新资讯区块要同一份映射）；此处 re-export 保持既有 import 不变。
+import { eventView, type AnyRow, type FeedEvent } from "./news-items";
 
-export type FeedEvent = {
-  id: string;
-  title: string;
-  summary: string;
-  source: string;
-  publishedAt: string | null;
-  lastSeenAt: string;
-  sources: { source: string; url: string | null }[];
-  tags: { slug: string; name: string; category: string }[];
-};
-
+export type { FeedEvent };
 export type FeedEvidence = FeedEvent;
 
 export type FeedDigest = {
@@ -52,28 +45,6 @@ export type NewsFeed = {
     note: string;
   };
 };
-
-type AnyRow = Record<string, any>;
-
-function eventView(row: AnyRow): FeedEvent {
-  return {
-    id: row.id,
-    title: row.title,
-    summary: row.summary,
-    source: row.source,
-    publishedAt: row.publishedAt ? new Date(row.publishedAt).toISOString() : null,
-    lastSeenAt: new Date(row.lastSeenAt).toISOString(),
-    sources: (row.observations ?? []).map((o: AnyRow) => ({
-      source: o.source,
-      url: o.originalUrl ?? row.canonicalUrl ?? null,
-    })),
-    tags: (row.tags ?? []).map((t: AnyRow) => ({
-      slug: t.tag.slug,
-      name: t.tag.name,
-      category: t.tag.category,
-    })),
-  };
-}
 
 function newerWindow(a: Date | null, b: Date | null): Date | null {
   if (!a) return b;

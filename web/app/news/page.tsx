@@ -1,11 +1,15 @@
 import { getNewsFeed } from "@/lib/news-feed";
+import { getNewsLatest, type NewsLatest } from "@/lib/news-latest";
 
+import LatestNews from "./LatestNews";
 import NewsFeed from "./NewsFeed";
 
 // R23 / B6：五领域资讯页。复用同一 BFF 与 SSE，不新建第二套采集入口。
+// R24 / 批1：新增「最新资讯」区块（原始资讯流）。
 export const dynamic = "force-dynamic";
 
 export default async function NewsPage() {
+  // 两块数据**各自** try/catch：任一失败不得让对方消失（方案 §7.5）。
   let initialFeed = null;
   let initialError: string | null = null;
   try {
@@ -13,14 +17,29 @@ export default async function NewsPage() {
   } catch (e) {
     initialError = e instanceof Error ? e.message : "资讯加载失败";
   }
+
+  let initialLatest: NewsLatest | null = null;
+  let latestError: string | null = null;
+  try {
+    initialLatest = await getNewsLatest({ page: 1 });
+  } catch (e) {
+    latestError = e instanceof Error ? e.message : "最新资讯加载失败";
+  }
+
   return (
     <main className="mx-auto max-w-5xl px-6 py-8">
       <h1 className="text-2xl font-semibold tracking-tight">资讯订阅</h1>
       <p className="mt-1 text-sm text-zinc-500">
         五领域资讯自动收集与总结。结论只引用本期真实输入；没有足够历史时不编造趋势，也不输出确定性买卖指令。
       </p>
+      {/* 顺序：我的领域 → 本期简报 → 最新资讯 → 覆盖与来源。
+          「最新资讯」由 `latestSlot` 让位渲染，与本组件的 state 完全隔离。 */}
       <div className="mt-6">
-        <NewsFeed initialFeed={initialFeed} initialError={initialError} />
+        <NewsFeed
+          initialFeed={initialFeed}
+          initialError={initialError}
+          latestSlot={<LatestNews initialLatest={initialLatest} initialError={latestError} />}
+        />
       </div>
     </main>
   );

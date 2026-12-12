@@ -333,3 +333,47 @@ describe("R23 / B6 资讯页", () => {
     expect(patches).toHaveLength(1);
   });
 });
+
+describe("R24 / 批1：C32 在途请求可取消（C5 后半）", () => {
+  it("重新加载会 abort 上一次的 feed 请求（不只靠序号丢弃响应）", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/news/feed")) {
+        signals.push(init?.signal ?? undefined);
+        return response(feed);
+      }
+      if (url === "/api/news/tags") return response(tags);
+      return response({ error: "unexpected" }, false, 500);
+    });
+
+    await open();
+    fireEvent.change(screen.getByLabelText("历史日期"), { target: { value: "2026-12-10" } });
+    fireEvent.click(screen.getByText("查看该日"));
+    await waitFor(() => expect(signals.length).toBe(1));
+
+    fireEvent.click(screen.getByText("回到最新"));
+    await waitFor(() => expect(signals.length).toBe(2));
+
+    expect(signals[0]?.aborted).toBe(true); // 第一次已被取消
+    expect(signals.at(-1)?.aborted).toBe(false); // 最新一次仍在途
+  });
+
+  it("卸载时 abort 在途 feed 请求", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/news/feed")) {
+        signals.push(init?.signal ?? undefined);
+        return response(feed);
+      }
+      if (url === "/api/news/tags") return response(tags);
+      return response({ error: "unexpected" }, false, 500);
+    });
+
+    // 不带 initialFeed ⇒ 挂载即发起请求。
+    const { unmount } = render(<NewsFeed initialFeed={null} />);
+    await waitFor(() => expect(signals.length).toBeGreaterThan(0));
+
+    unmount();
+    expect(signals.at(-1)?.aborted).toBe(true);
+  });
+});
