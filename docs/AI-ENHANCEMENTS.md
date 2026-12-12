@@ -605,28 +605,20 @@ type DecisionContext = {
 
 ### 6.1 实施记录（2026-12-11）
 
-| 项 | 已落地 | 离线验收 |
-|---|---|---|
-| R22 A1–A5 | `web/lib/tools.ts` 研报证据与热点／持仓／行情时点；`web/lib/serialize-tool-result.ts`；`web/lib/context-budget.ts`；聊天路由单触发与 `task` 事件；`web/lib/gateway.ts` 回答契约；`web/app/chat/ChatUI.tsx` 任务状态去重与完成卡片 | `serialize-tool-result.test.ts`、`tools-research.test.ts`、`route.test.ts`、`ChatUI.test.tsx`、`context-budget` 既有套件 |
-| R22 A6–A7 | 迁移 `20261211090000_r22_investor_memory`；`web/lib/investor-profile.ts`、`web/lib/decision-context.ts`；`/api/profile`、`/settings/profile`；`ChatSession.decisionContext` | `investor-profile.test.ts`、`decision-context.test.ts`、`profile/route.test.ts`、`route.test.ts` |
-| R22 A8–A9 | `web/quality/bad-cases.json`（**11** 条固定 case）、`web/lib/quality-cases.test.ts`、`web/scripts/eval-answer-quality.mjs`（手动真实 LLM，不进 CI）；技能默认 `hybrid`、`CHAT_TEMPERATURE` 可覆盖 | `quality-cases.test.ts`（13）、`skills.test.ts`；离线门禁不调用真实 LLM |
-| R23 B1–B2 | 迁移 `20261211120000_r23_news_subscription`；`web/lib/news-tags.seed.json` 单一数据源；`web/lib/news-tags.ts` 五领域、子标签、别名、规则命中与模糊候选 | `news-tags.test.ts`（8） |
-| R23 B3–B6 | `web/lib/news-subscriptions.ts`、`news-ingest.ts`、`news-brief.ts`、`news-feed.ts`；BFF `/api/news/{tags,subscriptions,ingest,brief,feed,retention}`；`web/app/news/NewsFeed.tsx` 与 `/news` 页面 | `news-subscriptions.test.ts`（7）、`news-ingest.test.ts`（8）、`news-brief.test.ts`（16，装载后新增 2 条窗口回归）、`routes.test.ts`（5）、`NewsFeed.test.tsx`（9） |
-| R23 B7 | `web/lib/news-retention.ts`：90 天，固定 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序 | `news-retention.test.ts`（3） |
-| DS 事件投影与回调 | `data-service/app/hotspot/news_events.py`、`pipeline.py` 的 `newsEvents` 投影与独立 ingest／brief 回调；不改热点 `items` 25 条契约 | `test_news_projection.py`（15）、`test_news_brief.py`（23）；`test_w1_http_egress.py` 结构锁 61/61 |
+A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX-LEDGER §12-11](FIX-LEDGER.md#2026-12-11-r22r23-实施与离线门禁) 为准；本设计稿只保留验收映射：
 
-**实施期门禁（历史读数）**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`。**装载后补记**：真实链路修掉 2 个缺陷后回执 `gate1-177-1211-1838.out` 全绿（Vitest **916/916**）。
+- **R22**：A1–A5 落地证据链、工具序列化、上下文预算、单触发与回答契约；A6／A7 合并迁移 `20261211090000_r22_investor_memory`（`UserProfile`／`ProfileChange`／`ChatSession.decisionContext`）；A8 固定 **11** 条 bad-case（`quality-cases.test.ts` 13 项），真实 LLM 评估只留手动脚本；A9 默认 `hybrid`，`CHAT_TEMPERATURE` 可覆盖。
+- **R23**：B1／B2 迁移 `20261211120000_r23_news_subscription` 与五领域种子；B3–B6 落地共享采集、原始资讯、订阅、简报、证据回链与 `/news`；B7 的 90 天清理按 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序。DS 事件投影与回调不改热点 `items` 25 条契约。
+- **门禁**：实施期 `gate1-173-1211-1647.out`（Vitest 908/908），装载后修复缺陷的 `gate1-177-1211-1838.out`（916/916）；完整读数见账本与 [装载报告](history/2026-12-11-R22R23装载与真实链路验证.md)。
 
 ### 6.2 装载与真实链路验证（2026-12-11）
 
-装载到 DS／Web `r22r23-1211-cand`（迁移 12→14），隔离 35/35、冒烟 8/8，装载后 `Product=45,972` 与六类行数未变。**真实链路跑通后暴露并修掉 2 个离线测试没覆盖的真实缺陷**：
+装载到 DS／Web `r22r23-1211-cand`（迁移 12→14），隔离 35/35、冒烟 8/8，装载后 `Product=45,972` 与六类行数未变。真实链路暴露并修掉 2 个离线测试未覆盖的缺陷：
 
-| 缺陷 | 现象 | 根因 | 修复 |
-|---|---|---|---|
-| 简报窗口错位 | 25 条事件已入库，简报却 `eventCount=0` 且记成 `no-new-events` | 简报是 pipeline 最后一阶段，`lastSeenAt`（落库时刻）系统性晚于 `_brief_window_end` 给出的 `windowEnd`；旧实现 `lte: windowEnd` 把本轮自写事件全排除，**每期必然发作** | `eventsUpperBound()` 上界取 `max(windowEnd, now)`；幂等键仍用 `windowEnd`，窗口起点不变 |
-| 决策上下文漏抽＋误抽 | 「三年／仓位两成／我持有」全漏并被写进 `missing` 反问；「要不要继续拿」被记成约束 | 期限只认阿拉伯数字、仓位只认 `%`、持有只认「已经持有」；约束用子串匹配，疑问短语里的「不要／不能」被当成用户约束 | 新增 `smallNumber()` 支持中文数字与成数、口语持有；剔除疑问短语与问句；`missing` 只列「本轮没说且档案里也没有」的项 |
+- **简报窗口错位**：`lastSeenAt` 系统性晚于 `windowEnd`，旧 `lte: windowEnd` 每期排除本轮事件，必然 `no-new-events`；上界改为 `max(windowEnd, now)`，幂等键不变。
+- **决策上下文漏抽＋误抽**：中文数字／成数／口语持有抽不到，疑问短语里的「不要／不能」被记成约束；改为支持中文数字与成数、疑问短语不计约束，`missing` 只列本轮没说且档案也没有的项。
 
-修复后真实链路：`eventCount=19／generatedCount=4／llmCalls=1`，4 条简报 `degraded=false`、`model=deepseek-flash`、18 条 `EvidenceLink` 与 `evidenceIdsJson` 完全一致；红利订阅因该窗口无红利事件而跳过（数据事实，不是缺陷）。`/news` SSR 渲染真实摘要正文；`/api/profile` 读写与白名单／枚举校验通过；决策对话落库 `horizon=3y`／`weightPct=20`／`held=true`／`constraints=[]`／`missing=[]`，助手 2,130 字回复按 3 年期限给结论。两条缺陷均有回归测试并做过反向验证（回退修复后精确翻红、还原后通过）。详见 [装载与真实链路验证](history/2026-12-11-R22R23装载与真实链路验证.md)。
+修复后真实链路 `eventCount=19／generatedCount=4／llmCalls=1`，4 条简报 `degraded=false`、`model=deepseek-flash`、18 条 `EvidenceLink` 完整回链；决策对话按 3 年期限作答。两条缺陷均有回归测试与反向验证。逐项读数、复验与装载过程见 [FIX-LEDGER §12-11](FIX-LEDGER.md#2026-12-11-r22r23-实施与离线门禁) 与 [装载报告](history/2026-12-11-R22R23装载与真实链路验证.md)。
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
