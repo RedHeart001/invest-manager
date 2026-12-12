@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => {
   const digests: any[] = [];
   const runs: any[] = [];
+  // R23 批2：采集账（`CollectionRun`），按 taskKey 精确取（与生产读法一致：同窗口同源）。
+  const collections: any[] = [];
 
   function inWindow(at: Date, where: any): boolean {
     const w = where?.windowEnd;
@@ -26,9 +28,11 @@ const state = vi.hoisted(() => {
   return {
     digests,
     runs,
+    collections,
     reset() {
       digests.length = 0;
       runs.length = 0;
+      collections.length = 0;
     },
     prisma: {
       digest: {
@@ -37,6 +41,10 @@ const state = vi.hoisted(() => {
       },
       newsBriefRun: {
         findFirst: async (args: any) => latest(runs, args?.where),
+      },
+      collectionRun: {
+        findUnique: async ({ where }: { where: { taskKey: string } }) =>
+          collections.find((c) => c.taskKey === where.taskKey) ?? null,
       },
       evidenceLink: { findMany: async () => [] },
     },
@@ -151,5 +159,96 @@ describe("资讯窗口读取", () => {
     expect(feed.windowEnd).toBeNull();
     expect(feed.run).toBeNull();
     expect(feed.digests).toEqual([]);
+  });
+});
+
+describe("R23 批2：采集账与屏上窗口同源", () => {
+  function collectionAt(iso: string, over: Record<string, unknown> = {}) {
+    return {
+      taskKey: `news-collect:${iso}`,
+      startedAt: new Date(iso),
+      finishedAt: new Date(new Date(iso).getTime() + 128_000),
+      status: "done",
+      countsJson: JSON.stringify({
+        windowEnd: iso,
+        windowEndSource: "payload",
+        rounds: 2,
+        lastInserted: 3,
+        totalInserted: 7,
+        received: 9,
+        skipped: 5,
+        invalid: 1,
+        truncated: 0,
+        observations: 6,
+        byDomain: { semiconductor: 4, gold: 3 },
+        sourceFailures: [],
+        startedAtSource: "payload",
+        ...over,
+      }),
+    };
+  }
+
+  it("collection 取屏上窗口那一份，不做「全局最新」回落", async () => {
+    state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
+    state.collections.push(
+      collectionAt("2026-12-11T00:30:00.000Z", { totalInserted: 2 }),
+      collectionAt("2026-12-11T08:30:00.000Z", { totalInserted: 7 }),
+    );
+
+    const feed = await getNewsFeed({ windowEnd: "2026-12-11T00:30:00.000Z" });
+
+    expect(feed.collection?.taskKey).toBe("news-collect:2026-12-11T00:30:00.000Z");
+    expect(feed.collection?.totalInserted).toBe(2);
+  });
+
+  it("无对应窗口账本 ⇒ collection: null（不冒充「无异常」）", async () => {
+    state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
+    state.collections.push(collectionAt("2026-12-11T08:30:00.000Z"));
+
+    const feed = await getNewsFeed({ windowEnd: "2026-12-11T00:30:00.000Z" });
+    expect(feed.collection).toBeNull();
+  });
+
+  it("countsJson 非法 JSON ⇒ collection: null，不抛", async () => {
+    state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
+    state.collections.push({
+      ...collectionAt("2026-12-11T00:30:00.000Z"),
+      countsJson: "{ 坏了",
+    });
+
+    const feed = await getNewsFeed({ windowEnd: "2026-12-11T00:30:00.000Z" });
+    expect(feed.collection).toBeNull();
+    expect(feed.digests.map((d) => d.id)).toEqual(["d-0830"]);
+  });
+
+  it("startedAtUnknown 与 sourceFailures 透出", async () => {
+    state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
+    state.collections.push(
+      collectionAt("2026-12-11T00:30:00.000Z", {
+        startedAtSource: "unknown",
+        sourceFailures: [{ source: "tavily", reason: "未配置 SEARCH_API_KEY" }],
+      }),
+    );
+
+    const feed = await getNewsFeed({ windowEnd: "2026-12-11T00:30:00.000Z" });
+    expect(feed.collection?.startedAtUnknown).toBe(true);
+    expect(feed.collection?.sourceFailures).toEqual([
+      { source: "tavily", reason: "未配置 SEARCH_API_KEY" },
+    ]);
+  });
+
+  it("账本读失败只让 collection 变 null，feed 照常返回", async () => {
+    state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
+    const original = state.prisma.collectionRun.findUnique;
+    state.prisma.collectionRun.findUnique = async () => {
+      throw new Error("db down");
+    };
+    try {
+      const feed = await getNewsFeed({ windowEnd: "2026-12-11T00:30:00.000Z" });
+      expect(feed.collection).toBeNull();
+      expect(feed.digests.map((d) => d.id)).toEqual(["d-0830"]);
+    } finally {
+      state.prisma.collectionRun.findUnique = original;
+    }
   });
 });

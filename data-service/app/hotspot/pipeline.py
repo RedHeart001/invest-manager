@@ -285,9 +285,12 @@ def merge_news(attempts: list[dict], limit: int = NEWS_LIMIT) -> dict:
 
     入参＝`[{"source": 名, "items": list|None, "error": str|None}]`，顺序即源序（重复条目
     先留下靠前那家的字段组合，再按 url/summary 择优）。返回 `{items, sources, source, missing,
-    degraded, note, stats}`：
+    failures, degraded, note, stats}`：
       · `items` 每条带 `via`＝这一条由哪几家供的（可能不止一家）；
       · `sources`＝**到货**的源（`error` 为空的），`source`＝主源＝`sources[0]`；
+      · `missing`＝**给人看的文案**（`"tavily（未配置 SEARCH_API_KEY）"`），`note` 用它拼句；
+      · `failures`＝**给账本用的结构**，逐条 `{source, reason}`。两者同源同处、用途不同：
+        上屏的「本期来源失败」读 `failures`（经 Web 采集账），`note` 继续用 `missing`；
       · `degraded` **只在降到单源或零源时才真**——多源到手是 fusion 的设计常态，缺一家不算降级，
         否则 CR8-1 刚治掉的"降级横幅天天亮"会原样回来；缺的那几家仍进 `note`（⇒ `reasons[]`
         的 news 条目），说话与报警是两件事。
@@ -313,6 +316,15 @@ def merge_news(attempts: list[dict], limit: int = NEWS_LIMIT) -> dict:
     """
     arrived = [str(a.get("source") or "?") for a in attempts if not a.get("error")]
     missing = [f"{a.get('source')}（{a.get('error')}）" for a in attempts if a.get("error")]
+    # R23 批2／C3：`missing` 是**给人看的文案**（拼成 note），`failures` 是**给账本用的结构**。
+    # 两者同源同处：`missing` 里的来源名与原因是 `failures` 逐条渲染出来的，不各自解析一遍。
+    # `/news` 的「本期来源失败」读的是 `failures`（经 ingest → CollectionRun.countsJson），
+    # 而 `note` 继续用 `missing` ⇒ 说话与记账各说各的话，形状不同不互相绑。
+    failures = [
+        {"source": str(a.get("source") or "?"), "reason": str(a.get("error") or "")[:200]}
+        for a in attempts
+        if a.get("error")
+    ]
 
     per_source: dict[str, int] = {}
     blank = 0
@@ -439,6 +451,8 @@ def merge_news(attempts: list[dict], limit: int = NEWS_LIMIT) -> dict:
         "sources": arrived,
         "source": arrived[0] if arrived else "none",
         "missing": missing,
+        # R23 批2／C3：结构化失败逐条（供 Web 采集账落库并上屏）。`missing` 仍是文案来源。
+        "failures": failures,
         "degraded": degraded,
         "note": note,
         "stats": stats,
@@ -1076,16 +1090,32 @@ def _brief_window_end(trigger: str) -> str:
     return target.isoformat(timespec="seconds")
 
 
-def _emit_news_stage(items: list[dict], trigger: str, window_end: str) -> dict:
-    """事件投影 → Web 落库 → 共享简报。任何失败都只写进 `news` 状态，不改热点结局。"""
+def _emit_news_stage(
+    items: list[dict],
+    trigger: str,
+    window_end: str,
+    source_failures: list[dict] | None = None,
+    started_at: str | None = None,
+) -> dict:
+    """事件投影 → Web 落库 → 共享简报。任何失败都只写进 `news` 状态，不改热点结局。
+
+    批2 新增的两枚可选入参（`source_failures`／`started_at`）随 ingest body 送给 Web 的
+    采集账：`source_failures` 让「来源失败」能上屏，`started_at` 让账本的耗时算的是**采集区间**
+    而不是「Web 处理这笔回调的几十毫秒」。两者缺省都不影响落库（老调用点零改动）。
+    """
     out: dict = {"ingested": 0, "brief": None, "error": None}
     if not items:
         out["error"] = "no-events"
         return out
+    body: dict = {"items": items, "trigger": trigger, "windowEnd": window_end}
+    if source_failures:
+        body["sourceFailures"] = source_failures
+    if started_at:
+        body["startedAt"] = started_at
     try:
         r = requests.post(
             f"{WEB_BASE_URL}/api/news/ingest",
-            json={"items": items, "trigger": trigger, "windowEnd": window_end},
+            json=body,
             headers=_ingest_headers(),
             timeout=30,
             proxies=direct_proxies(),
@@ -1113,12 +1143,52 @@ def _emit_news_stage(items: list[dict], trigger: str, window_end: str) -> dict:
     return out
 
 
+def _emit_retention_stage(trigger: str, timeout_s: float = 30.0) -> dict:
+    """90 天留存清理（R23 / B7 的自动触发，批2 决策 0 选 A）。
+
+    挂在这里而不是另立调度：清理需要的两样东西（ingest token、直连代理）在这个进程里
+    现成，加一个 job 就等于加一份运维面和一个会静默不跑的入口。
+
+    **只在 post-market 轮跑**：
+      · 手动轮是排障动作，不该顺手写库；
+      · pre-market 轮跑清理和 16:30 跑效果相同（留存按天，不按轮），一次足够；
+      · 热点轮顶层异常时根本走不到这里 ⇒ 少删一天。这是刻意的取舍：**少删一天不产生
+        任何错误数据，删错一次会**（证据链断开不可逆），所以不做「失败重试」。
+
+    失败只写进 `retention.error`，不改热点结局（与 `_emit_news_stage` 同一条纪律）。
+    """
+    if trigger != "post-market":
+        return {"skipped": True, "reason": "not-post-market"}
+    try:
+        r = requests.post(
+            f"{WEB_BASE_URL}/api/news/retention",
+            json={},
+            headers=_ingest_headers(),
+            timeout=timeout_s,
+            proxies=direct_proxies(),
+        )
+        r.raise_for_status()
+        return {"ok": True, **(r.json() or {})}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+
+
 def emit_ingest(payload: dict) -> dict:
     # R23：`newsEvents` 是 data-service 的截断前投影，不属于热点 digest 落库契约；
     # 从热点回调体里剥掉，再由 `_emit_news_stage` 走独立事件／简报端点。
+    # 批2 同形追加三枚：`newsWindowEnd` 早就在剥的名单里，`newsSourceFailures`／
+    # `newsStartedAt` 是这一批新增的采集账原料，同样只走事件端点、不进热点落库体。
     news_events = payload.get("newsEvents") if isinstance(payload.get("newsEvents"), list) else []
     news_window = str(payload.get("newsWindowEnd") or _brief_window_end(str(payload.get("trigger") or "manual")))
-    hotspot_payload = {k: v for k, v in payload.items() if k not in ("newsEvents", "newsWindowEnd")}
+    news_failures = payload.get("newsSourceFailures")
+    if not isinstance(news_failures, list):
+        news_failures = []
+    news_started = payload.get("newsStartedAt")
+    hotspot_payload = {
+        k: v
+        for k, v in payload.items()
+        if k not in ("newsEvents", "newsWindowEnd", "newsSourceFailures", "newsStartedAt")
+    }
     r = requests.post(
         f"{WEB_BASE_URL}/api/hotspots/ingest",
         json=hotspot_payload,
@@ -1129,7 +1199,13 @@ def emit_ingest(payload: dict) -> dict:
     r.raise_for_status()
     body = r.json()
     if news_events:
-        body["news"] = _emit_news_stage(news_events, str(payload.get("trigger") or "manual"), news_window)
+        body["news"] = _emit_news_stage(
+            news_events,
+            str(payload.get("trigger") or "manual"),
+            news_window,
+            source_failures=news_failures,
+            started_at=str(news_started) if news_started else None,
+        )
     return body
 
 
@@ -1180,6 +1256,12 @@ def run_pipeline(trigger: str = "manual") -> dict:
     if projected:
         payload["newsEvents"] = projected
         payload["newsWindowEnd"] = _brief_window_end(trigger)
+        # R23 批2／C3：分来源失败与采集起点随同一个回调送给 Web 采集账。
+        # `news["failures"]` 由 `merge_news` 产出（与 `missing` 同源，形状是结构而非文案）；
+        # `startedAt` 用本轮 `started`——这是**采集区间**的起点，不是"Web 处理回调的时刻"，
+        # 否则账本里那两列会让人以为一整轮采集只花了 40ms（R16：不许写含义错的数）。
+        payload["newsSourceFailures"] = news.get("failures") or []
+        payload["newsStartedAt"] = datetime.fromtimestamp(started, TZ).isoformat(timespec="seconds")
     result = {
         "date": payload["date"],
         "trigger": trigger,
@@ -1216,6 +1298,10 @@ def run_pipeline(trigger: str = "manual") -> dict:
             )
     else:
         result["ingested"] = 0
+    # R23 / B7 自动触发（批2 决策 0 选 A）：90 天清理挂在 post-market 轮收尾。
+    # 放在热点落库之后、`newsEvents` 计数之前无所谓顺序，但**必须在 finally 之前**——
+    # 它自己全程 try/catch，不会把热点结局带崩。
+    result["retention"] = _emit_retention_stage(trigger)
     result["newsEvents"] = len(projected)
     result["finishedAt"] = datetime.now(TZ).isoformat(timespec="seconds")
     return result

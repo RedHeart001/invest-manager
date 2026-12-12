@@ -92,3 +92,66 @@ describe("R23 / B4–B7 API 边界", () => {
     expect(retention).not.toHaveBeenCalled();
   });
 });
+
+describe("R23 批2：采集账诊断字段的裁剪", () => {
+  function sent() {
+    return (ingest.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+  }
+
+  it("合法 sourceFailures 与 startedAt 原样交给落库层", async () => {
+    const startedAt = "2026-12-11T08:30:02.000Z";
+    const ok = await ingestPost(
+      req(
+        {
+          items: [{ title: "x" }],
+          startedAt,
+          sourceFailures: [{ source: "tavily", reason: "未配置 SEARCH_API_KEY" }],
+        },
+        { "x-ingest-token": "secret" },
+      ),
+    );
+    expect(ok.status).toBe(200);
+    expect(sent().startedAt).toBe(startedAt);
+    expect(sent().sourceFailures).toEqual([{ source: "tavily", reason: "未配置 SEARCH_API_KEY" }]);
+  });
+
+  it("sourceFailures 非数组被丢弃，不 400（诊断数据不该让整批采集失败）", async () => {
+    const r = await ingestPost(
+      req({ items: [{ title: "x" }], sourceFailures: "tavily broke" }, { "x-ingest-token": "secret" }),
+    );
+    expect(r.status).toBe(200);
+    expect(ingest).toHaveBeenCalledTimes(1);
+    expect(sent().sourceFailures).toEqual([]);
+  });
+
+  it("sourceFailures 里空 source 被丢、脏条目只留两个字符串字段、超 20 条截断", async () => {
+    await ingestPost(
+      req(
+        {
+          items: [{ title: "x" }],
+          sourceFailures: [
+            { source: "  ", reason: "空" },
+            { source: "cls", reason: "timeout", extra: "不该保留" },
+            null,
+            "字符串",
+            ...Array.from({ length: 30 }, (_, i) => ({ source: `s${i}`, reason: "boom" })),
+          ],
+        },
+        { "x-ingest-token": "secret" },
+      ),
+    );
+    const failures = sent().sourceFailures as { source: string; reason: string }[];
+    expect(failures).toHaveLength(20);
+    expect(failures[0]).toEqual({ source: "cls", reason: "timeout" });
+    expect(failures[1]).toEqual({ source: "s0", reason: "boom" });
+  });
+
+  it("startedAt 非法被丢弃但其余照常处理", async () => {
+    const r = await ingestPost(
+      req({ items: [{ title: "x" }], startedAt: "昨天下午" }, { "x-ingest-token": "secret" }),
+    );
+    expect(r.status).toBe(200);
+    expect(ingest).toHaveBeenCalledTimes(1);
+    expect(sent()).not.toHaveProperty("startedAt");
+  });
+});

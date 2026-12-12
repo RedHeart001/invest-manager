@@ -358,6 +358,7 @@ def test_domestic_sources_are_pinned_direct() -> None:
         ("research/adapter.py", "collect_kline_with_phases"),
         ("research/tasks.py", "_emit_ingest"),
         ("hotspot/pipeline.py", "emit_ingest"),
+        ("hotspot/pipeline.py", "_emit_retention_stage"),
         ("hotspot/scheduler.py", "_catch_up_decide"),
         ("sync_scheduler.py", "_refresh_progress"),
         ("sync_scheduler.py", "_refresh_leg"),

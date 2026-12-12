@@ -68,11 +68,30 @@ const feed: Feed = {
     budgetReason: null,
     error: null,
   },
+  // 基线：本窗口没有采集账（老版本回调）。有账本的用例单独造 ——
+  // 「没有」与「有但无失败」是两种状态，不能靠同一份固件表达。
+  collection: null,
   coverage: {
     products: ["A股股票", "场内ETF"],
     domains: ["半导体"],
     note: "首期只承诺 A 股证券与已入库基金。",
   },
+};
+
+/** 与 `feed.windowEnd` 同源的一份采集账（taskKey 必须由同一 windowEnd 派生）。 */
+const collection: NonNullable<Feed["collection"]> = {
+  taskKey: "news-collect:2026-12-11T08:30:00.000Z",
+  startedAt: "2026-12-11T08:30:02.000Z",
+  finishedAt: "2026-12-11T08:33:10.000Z",
+  rounds: 2,
+  totalInserted: 7,
+  lastInserted: 3,
+  skipped: 5,
+  invalid: 1,
+  truncated: 0,
+  byDomain: { semiconductor: 4, gold: 3 },
+  sourceFailures: [],
+  startedAtUnknown: false,
 };
 
 const tags = {
@@ -331,6 +350,74 @@ describe("R23 / B6 资讯页", () => {
       (c) => c[1] && (c[1] as RequestInit).method === "PATCH",
     );
     expect(patches).toHaveLength(1);
+  });
+});
+
+describe("R23 批2：本期采集与分来源失败上屏", () => {
+  it("有账本时渲染计数行与「来源无异常」，且不出现「未知」", async () => {
+    render(<NewsFeed initialFeed={{ ...feed, collection }} />);
+    await screen.findAllByText("半导体资讯");
+
+    const counts = screen.getByTestId("collection-counts");
+    expect(counts.textContent).toContain("入库 7 条");
+    expect(counts.textContent).toContain("去重跳过 5 条");
+    expect(counts.textContent).toContain("2 轮");
+    // finishedAt 08:33:10 − startedAt 08:30:02 = 188 秒 ⇒ 3 分 8 秒
+    expect(counts.textContent).toContain("3 分 8 秒");
+
+    expect(screen.getByTestId("source-ok").textContent).toContain("本期来源无异常");
+    expect(screen.queryByTestId("source-failures")).toBeNull();
+  });
+
+  it("有来源失败时逐条列出，且**不**出现「无异常」", async () => {
+    const failed = {
+      ...collection,
+      sourceFailures: [
+        { source: "tavily", reason: "未配置 SEARCH_API_KEY" },
+        { source: "eastmoney-news", reason: "ProxyError: 拒绝连接" },
+      ],
+    };
+    render(<NewsFeed initialFeed={{ ...feed, collection: failed }} />);
+    await screen.findAllByText("半导体资讯");
+
+    const list = screen.getByTestId("source-failures");
+    expect(list.textContent).toContain("tavily：未配置 SEARCH_API_KEY");
+    expect(list.textContent).toContain("eastmoney-news：ProxyError: 拒绝连接");
+    expect(screen.queryByTestId("source-ok")).toBeNull();
+    expect(screen.queryByText(/本期来源无异常/)).toBeNull();
+  });
+
+  it("没有账本时**不**说「无异常」——「不知道」和「没有」是两件事", async () => {
+    render(<NewsFeed initialFeed={{ ...feed, collection: null }} />);
+    await screen.findAllByText("半导体资讯");
+
+    expect(screen.getByTestId("collection-missing")).toBeTruthy();
+    expect(screen.getByTestId("source-unknown").textContent).toContain("来源状态未知");
+    expect(screen.queryByTestId("source-ok")).toBeNull();
+    expect(screen.queryByText(/本期来源无异常/)).toBeNull();
+    expect(screen.queryByTestId("collection-counts")).toBeNull();
+  });
+
+  it("startedAtUnknown 时不出现「用时」（算不出来就不说）", async () => {
+    render(
+      <NewsFeed initialFeed={{ ...feed, collection: { ...collection, startedAtUnknown: true } }} />,
+    );
+    await screen.findAllByText("半导体资讯");
+    expect(screen.getByTestId("collection-counts").textContent).not.toContain("用时");
+    expect(screen.queryByText(/分 \d+ 秒/)).toBeNull();
+  });
+
+  it("账本与屏上窗口不同源时不拿它解释这一屏", async () => {
+    const mismatched = {
+      ...collection,
+      taskKey: "news-collect:2026-12-11T00:30:00.000Z",
+      sourceFailures: [{ source: "cls", reason: "timeout" }],
+    };
+    render(<NewsFeed initialFeed={{ ...feed, collection: mismatched }} />);
+    await screen.findAllByText("半导体资讯");
+    expect(screen.queryByTestId("collection-counts")).toBeNull();
+    expect(screen.queryByTestId("source-failures")).toBeNull();
+    expect(screen.getByTestId("source-unknown")).toBeTruthy();
   });
 });
 

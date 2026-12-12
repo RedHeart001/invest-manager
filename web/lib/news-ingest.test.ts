@@ -4,16 +4,23 @@ const db = vi.hoisted(() => {
   const items = new Map<string, { id: string; urlHash: string; lastSeenAt: Date; title: string }>();
   const observations = new Set<string>();
   const links = new Set<string>();
+  // R23 批2：采集账（`CollectionRun`）。stub 与 schema 同形：taskKey 唯一、countsJson 是 TEXT。
+  const runs = new Map<
+    string,
+    { taskKey: string; startedAt: Date; finishedAt: Date | null; status: string; countsJson: string | null }
+  >();
   let seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
   return {
     items,
     observations,
     links,
+    runs,
     reset() {
       items.clear();
       observations.clear();
       links.clear();
+      runs.clear();
       seq = 0;
     },
     prisma: {
@@ -70,6 +77,31 @@ const db = vi.hoisted(() => {
           if (links.has(key)) throw { code: "P2002" };
           links.add(key);
           return {};
+        },
+      },
+      collectionRun: {
+        findUnique: async ({ where }: { where: { taskKey: string } }) => runs.get(where.taskKey) ?? null,
+        create: async ({ data }: { data: Record<string, unknown> }) => {
+          const key = String(data.taskKey);
+          if (runs.has(key)) throw { code: "P2002" };
+          const row = {
+            taskKey: key,
+            startedAt: data.startedAt as Date,
+            finishedAt: (data.finishedAt as Date) ?? null,
+            status: String(data.status ?? "done"),
+            countsJson: (data.countsJson as string) ?? null,
+          };
+          runs.set(key, row);
+          return row;
+        },
+        update: async ({ where, data }: { where: { taskKey: string }; data: Record<string, unknown> }) => {
+          const row = runs.get(where.taskKey);
+          if (row) {
+            row.finishedAt = (data.finishedAt as Date) ?? row.finishedAt;
+            row.status = String(data.status ?? row.status);
+            row.countsJson = (data.countsJson as string) ?? row.countsJson;
+          }
+          return row ?? {};
         },
       },
     },
@@ -204,5 +236,129 @@ describe("R23 / B4 落库幂等与去重", () => {
     const r = await ingestNewsItems({ items: [{ title: "   ", summary: "" }] });
     expect(r.inserted).toBe(0);
     expect(r.invalid).toBe(1);
+  });
+});
+
+describe("R23 批2：采集账（CollectionRun）", () => {
+  const WINDOW = "2026-12-11T08:30:00.000Z";
+
+  function counts(taskKey: string) {
+    const row = db.runs.get(`news-collect:${taskKey}`);
+    expect(row).toBeTruthy();
+    return JSON.parse(row!.countsJson!) as Record<string, unknown>;
+  }
+
+  it("正常一轮写入账本，countsJson 字段齐全且 taskKey 由 windowEnd 派生", async () => {
+    const r = await ingestNewsItems({ items: [raw()], windowEnd: WINDOW, trigger: "post-market" });
+    expect(r.collectionRun).toMatchObject({ ok: true, taskKey: `news-collect:${WINDOW}` });
+    expect(db.runs.size).toBe(1);
+
+    const c = counts(WINDOW);
+    expect(c.windowEnd).toBe(WINDOW);
+    expect(c.windowEndSource).toBe("payload");
+    expect(c.rounds).toBe(1);
+    expect(c.lastInserted).toBe(1);
+    expect(c.totalInserted).toBe(1);
+    expect(c.received).toBe(1);
+    expect(c.byDomain).toEqual({ semiconductor: 1 });
+    expect(c.sourceFailures).toEqual([]);
+    // 没送 startedAt ⇒ 不编造：标 unknown，读侧据此不展示耗时。
+    expect(c.startedAtSource).toBe("unknown");
+    expect(db.runs.get(`news-collect:${WINDOW}`)!.startedAt).toEqual(
+      db.runs.get(`news-collect:${WINDOW}`)!.finishedAt,
+    );
+  });
+
+  it("同窗口第二轮累加：rounds+1、totalInserted 累加、lastInserted 只记本轮", async () => {
+    await ingestNewsItems({ items: [raw()], windowEnd: WINDOW });
+    await ingestNewsItems({
+      items: [raw({ url: "https://example.com/b", title: "另一条" })],
+      windowEnd: WINDOW,
+    });
+    expect(db.runs.size).toBe(1);
+    const c = counts(WINDOW);
+    expect(c.rounds).toBe(2);
+    expect(c.totalInserted).toBe(2);
+    expect(c.lastInserted).toBe(1);
+
+    // 第三轮全去重：inserted=0 也必须记一轮（"跑了但没新的"是信息，不是无账）。
+    const third = await ingestNewsItems({ items: [raw()], windowEnd: WINDOW });
+    expect(third.inserted).toBe(0);
+    const c3 = counts(WINDOW);
+    expect(c3.rounds).toBe(3);
+    expect(c3.totalInserted).toBe(2);
+    expect(c3.lastInserted).toBe(0);
+    expect(c3.skipped).toBe(1);
+  });
+
+  it("缺 windowEnd 时按 30 分钟向下取整兜底，并标明是推导值", async () => {
+    const r = await ingestNewsItems({ items: [raw()] });
+    const key = r.collectionRun.taskKey;
+    expect(key.startsWith("news-collect:")).toBe(true);
+    const iso = key.slice("news-collect:".length);
+    const at = new Date(iso);
+    // 30 分钟边界：分钟只能是 0 或 30；秒／毫秒必须归零。
+    // （UTC 与北京时间的 30 分钟边界重合——480 分钟是 30 的整数倍——所以这里用 UTC 判据
+    // 与 DS 侧按北京时间取整得到的是同一个瞬间。）
+    expect([0, 30]).toContain(at.getUTCMinutes());
+    expect(at.getUTCSeconds()).toBe(0);
+    expect(at.getUTCMilliseconds()).toBe(0);
+    expect(at.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(Date.now() - at.getTime()).toBeLessThan(31 * 60 * 1000);
+
+    const c = JSON.parse(db.runs.get(key)!.countsJson!) as Record<string, unknown>;
+    expect(c.windowEndSource).toBe("derived");
+    expect(c.windowEnd).toBe(iso);
+  });
+
+  it("sourceFailures 原样入账，只留两个字符串字段", async () => {
+    await ingestNewsItems({
+      items: [raw()],
+      windowEnd: WINDOW,
+      sourceFailures: [{ source: "tavily", reason: "未配置 SEARCH_API_KEY" }],
+    });
+    expect(counts(WINDOW).sourceFailures).toEqual([
+      { source: "tavily", reason: "未配置 SEARCH_API_KEY" },
+    ]);
+
+    await ingestNewsItems({
+      items: [raw()],
+      windowEnd: WINDOW,
+      sourceFailures: [{ source: "", reason: "空源被丢" }, { source: "cls", reason: "timeout" }],
+    });
+    // 失败记的是**最近一轮还挂着谁**，不是历史累计：恢复的源不该攒成永久警报。
+    expect(counts(WINDOW).sourceFailures).toEqual([{ source: "cls", reason: "timeout" }]);
+  });
+
+  it("送了 startedAt 就用它（采集区间起点，不是 Web 处理回调的时刻）", async () => {
+    const startedAt = "2026-12-11T08:30:02.000Z";
+    await ingestNewsItems({ items: [raw()], windowEnd: WINDOW, startedAt });
+    const row = db.runs.get(`news-collect:${WINDOW}`)!;
+    expect(row.startedAt.toISOString()).toBe(startedAt);
+    expect(counts(WINDOW).startedAtSource).toBe("payload");
+  });
+
+  it("账本写入抛错不让 ingest 失败（失败只降级）", async () => {
+    const original = db.prisma.collectionRun.findUnique;
+    db.prisma.collectionRun.findUnique = async () => {
+      throw new Error("db locked");
+    };
+    try {
+      const r = await ingestNewsItems({ items: [raw()], windowEnd: WINDOW });
+      expect(r.inserted).toBe(1);
+      expect(r.collectionRun.ok).toBe(false);
+      expect(r.collectionRun.reason).toContain("db locked");
+    } finally {
+      db.prisma.collectionRun.findUnique = original;
+    }
+  });
+
+  it("旧账 countsJson 坏了不阻塞：本轮从空白重新累加", async () => {
+    await ingestNewsItems({ items: [raw()], windowEnd: WINDOW });
+    db.runs.get(`news-collect:${WINDOW}`)!.countsJson = "{ 不是 json";
+    await ingestNewsItems({ items: [raw({ url: "https://example.com/b", title: "另一条" })], windowEnd: WINDOW });
+    const c = counts(WINDOW);
+    expect(c.rounds).toBe(1);
+    expect(c.totalInserted).toBe(1);
   });
 });

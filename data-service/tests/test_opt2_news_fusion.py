@@ -137,6 +137,13 @@ def test_source_order_and_attempts() -> None:
     check("失败的源从 sources 里消失，但成因为留在 missing 里",
           out2["sources"] == ["cls", "tavily"] and any("eastmoney" in m for m in out2["missing"]),
           f'{out2["sources"]}｜{out2["missing"]}')
+    # R23 批2／C3：`failures` 是 missing 的结构形（给采集账用），形状必须钉住——
+    # Web 侧 `run_pipeline` 用 `.get` 读它，形状漂了不会崩，只会让「来源失败」上屏变成空。
+    check("🔁 分来源失败有结构形 `failures: [{source, reason}]`（与 missing 同源，形状不同）",
+          out2["failures"] == [{"source": "eastmoney-news", "reason": "RuntimeError: news-source failed: eastmoney cooling down"}],
+          str(out2["failures"]))
+    check("🔁 全到货那轮 `failures` 是空数组（不是缺键、不是 None）",
+          out["failures"] == [], str(out.get("failures")))
 
     install_fake_sources({"eastmoney-news": em, "cls": cls, "tavily": tv})
     with with_key(""):

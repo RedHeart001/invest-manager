@@ -9,6 +9,13 @@
 import { createHash } from "node:crypto";
 
 import { classifyNews, isControlledTag, type TagCategory } from "./news-tags";
+import {
+  collectionTaskKey,
+  floorHalfHour,
+  normalizeSourceFailures,
+  type CollectionCounts,
+  type SourceFailureView,
+} from "./news-collection";
 import { prisma } from "./prisma";
 import { broadcast } from "./sse";
 
@@ -29,10 +36,17 @@ export type RawNewsItem = {
   tags?: string[];
 };
 
+/** 单条来源失败：`source` 是来源名，`reason` 是 DS 侧原始异常文本（已截断）。 */
+export type SourceFailure = { source: string; reason: string };
+
 export type NewsIngestPayload = {
   items?: RawNewsItem[];
   trigger?: string;
   windowEnd?: string;
+  /** 批2／C3：分来源失败，由 DS 在同一个回调里送出；缺省＝空。 */
+  sourceFailures?: SourceFailure[];
+  /** 批2：本轮采集起点（ISO）。缺省时账本记 `startedAtSource: "unknown"`，不编造。 */
+  startedAt?: string;
 };
 
 export type NormalizedEvent = {
@@ -59,6 +73,8 @@ export type NewsIngestResult = {
   truncated: number;
   byDomain: Record<string, number>;
   itemIds: string[];
+  /** 批2：本轮采集账的写入结果。账本失败**不**让 ingest 失败，所以结果单独报。 */
+  collectionRun: { ok: boolean; taskKey: string; reason?: string };
 };
 
 const TRACKING_PARAMS = new Set([
@@ -260,6 +276,101 @@ async function tagLink(newsItemId: string, tagId: string, category: TagCategory,
   }
 }
 
+/**
+ * R23 批2：把本轮采集写进 `CollectionRun`（采集运行账本）。
+ *
+ * 为什么写在这里：ingest 回调本身就是采集落地点——`inserted`／`skipped`／`byDomain`
+ * 正好是账本要的全部字段，另立一个「采集回调」只是把同一份数据再传一遍。
+ *
+ * 三条硬约束：
+ * ① **失败只降级**：记账失败不能让整批 ingest 500。那会把「记账失败」升级成
+ *    「采集失败」，DS 侧看到 5xx 会认为是自己的问题。
+ * ② **同窗口累加**：`taskKey` 在 schema 上是 @unique，同窗口多轮要合并成一行 ⇒ 先读再写
+ *    （`upsert` 的 update 读不到旧值，累加只能靠先读）。DS 侧单飞保证不并发，不加锁。
+ * ③ **`startedAt` 不编造**：DS 没送就退化为 `finishedAt` 并在 countsJson 标
+ *    `startedAtSource: "unknown"`。拿「Web 处理回调的时刻」冒充采集起点是同一个数、
+ *    另一个含义 —— 读这两列的人会以为一整轮采集只花了 40ms。
+ */
+async function writeCollectionRun(
+  payload: NewsIngestPayload,
+  result: Omit<NewsIngestResult, "collectionRun">,
+  finishedAt: Date,
+): Promise<{ ok: boolean; taskKey: string; reason?: string }> {
+  const rawWindow = String(payload?.windowEnd ?? "").trim();
+  let windowEnd: Date | null = rawWindow ? new Date(rawWindow) : null;
+  let windowEndSource: "payload" | "derived" = "payload";
+  if (!windowEnd || Number.isNaN(windowEnd.getTime())) {
+    // 缺／非法 windowEnd：按 30 分钟向下取整兜底，并明写这是推导值。
+    windowEnd = floorHalfHour(finishedAt);
+    windowEndSource = "derived";
+  }
+  const taskKey = collectionTaskKey(windowEnd);
+
+  const rawStarted = String(payload?.startedAt ?? "").trim();
+  const startedAt = rawStarted ? new Date(rawStarted) : null;
+  const hasStarted = Boolean(startedAt && !Number.isNaN(startedAt.getTime()));
+  const startedAtSource: "payload" | "unknown" = hasStarted ? "payload" : "unknown";
+
+  const failures: SourceFailureView[] = normalizeSourceFailures(payload?.sourceFailures);
+
+  try {
+    const prior = await prisma.collectionRun.findUnique({ where: { taskKey } });
+    let prev: Partial<CollectionCounts> = {};
+    if (prior?.countsJson) {
+      try {
+        const parsed = JSON.parse(prior.countsJson) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          prev = parsed as Partial<CollectionCounts>;
+        }
+      } catch {
+        // 旧账坏了不阻塞新账：这一轮从空白重新累加。
+      }
+    }
+    const rounds = Number(prev.rounds ?? 0) + 1;
+    const counts: CollectionCounts = {
+      windowEnd: windowEnd.toISOString(),
+      windowEndSource,
+      rounds,
+      lastInserted: result.inserted,
+      totalInserted: Number(prev.totalInserted ?? 0) + result.inserted,
+      received: result.received,
+      skipped: result.skipped,
+      invalid: result.invalid,
+      truncated: result.truncated,
+      observations: result.observations,
+      byDomain: result.byDomain,
+      // 累加的账里保留**本轮**的失败：来源失败是「最近一轮还挂着谁」，
+      // 不是历史累计（历史上挂过的源可能早已恢复，攒着会变成永久警报）。
+      sourceFailures: failures,
+      startedAtSource,
+    };
+    const data = {
+      finishedAt,
+      status: "done",
+      countsJson: JSON.stringify(counts),
+    };
+    if (prior) {
+      await prisma.collectionRun.update({ where: { taskKey }, data });
+    } else {
+      await prisma.collectionRun.create({
+        data: {
+          taskKey,
+          // 起点：有 DS 送来就用它（真实采集区间），否则退到 finishedAt 并要求读侧别看耗时。
+          startedAt: hasStarted ? (startedAt as Date) : finishedAt,
+          ...data,
+        },
+      });
+    }
+    return { ok: true, taskKey };
+  } catch (err) {
+    return {
+      ok: false,
+      taskKey,
+      reason: err instanceof Error ? err.message : "collection run write failed",
+    };
+  }
+}
+
 export async function ingestNewsItems(payload: NewsIngestPayload): Promise<NewsIngestResult> {
   const rawItems = Array.isArray(payload?.items) ? payload.items.slice(0, MAX_RECEIVED_ITEMS) : [];
   const tagRows = await ensureTagRows();
@@ -285,7 +396,8 @@ export async function ingestNewsItems(payload: NewsIngestPayload): Promise<NewsI
     normalized.push(e);
   }
   const { selected, truncated, byDomain } = selectBoundedEvents(normalized);
-  const result: NewsIngestResult = {
+  // `collectionRun` 在最后写：写账本要用到本轮的全部计数，此处先不占位。
+  const result: Omit<NewsIngestResult, "collectionRun"> = {
     received: rawItems.length,
     inserted: 0,
     skipped: 0,
@@ -361,6 +473,11 @@ export async function ingestNewsItems(payload: NewsIngestPayload): Promise<NewsI
     result.itemIds.push(existing.id);
   }
 
+  const finishedAt = new Date();
+  // 账本在 broadcast 之前写：SSE 只作提示、数据库是事实源，客户端收到事件来重拉时
+  // 账本已经能读到本轮这一份（否则会先看到上一轮的采集数）。
+  const collectionRun = await writeCollectionRun(payload, result, finishedAt);
+
   if (result.inserted > 0) {
     broadcast("news-event", {
       inserted: result.inserted,
@@ -370,5 +487,5 @@ export async function ingestNewsItems(payload: NewsIngestPayload): Promise<NewsI
       itemIds: result.itemIds.slice(0, 20),
     });
   }
-  return result;
+  return { ...result, collectionRun };
 }

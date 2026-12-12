@@ -6,8 +6,11 @@ import { listSubscriptions, type SubscriptionView } from "./news-subscriptions";
 // R24 / 批1：`eventView` 与 `FeedEvent` 已原样搬到 `news-items.ts`
 // （最新资讯区块要同一份映射）；此处 re-export 保持既有 import 不变。
 import { eventView, type AnyRow, type FeedEvent } from "./news-items";
+// R23 批2：采集账（`CollectionRun`）的形状与解析。同构文件，客户端也用。
+import { collectionTaskKey, parseCollection, type FeedCollection } from "./news-collection";
 
 export type { FeedEvent };
+export type { FeedCollection } from "./news-collection";
 export type FeedEvidence = FeedEvent;
 
 export type FeedDigest = {
@@ -39,6 +42,8 @@ export type NewsFeed = {
   windowEnd: string | null;
   digests: FeedDigest[];
   run: FeedRun | null;
+  /** R23 批2：本期采集账。无账本＝null（老版本回调／本窗口未采集），不冒充「无异常」。 */
+  collection: FeedCollection | null;
   coverage: {
     products: string[];
     domains: string[];
@@ -113,6 +118,18 @@ export async function getNewsFeed(
         orderBy: { windowEnd: "desc" },
       })) as unknown as AnyRow | null)
     : null;
+  // 采集账同样与屏上窗口同源（不做「全局最新」回落——否则切到 12-10 会显示今天的采集数）。
+  // 账本读失败不影响 feed：派生信息，缺了只是少一段。
+  let collection: FeedCollection | null = null;
+  if (windowEnd) {
+    try {
+      collection = parseCollection(
+        await prisma.collectionRun.findUnique({ where: { taskKey: collectionTaskKey(windowEnd) } }),
+      );
+    } catch {
+      collection = null;
+    }
+  }
   const productTypes = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "product_type").map((t) => t.name)))];
   const domains = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "domain" && ["semiconductor", "gold", "ai", "rare_metals", "dividend"].includes(t.slug)).map((t) => t.name)))];
   const note = "首期只承诺 A 股证券与已入库的股票型／混合型／指数基金（含场内 ETF）。债券、加密、港股、美股不承诺完整覆盖。";
@@ -144,6 +161,7 @@ export async function getNewsFeed(
           error: runRow.error ?? null,
         }
       : null,
+    collection,
     coverage: {
       products: productTypes.length ? productTypes : ["A股股票", "场内ETF", "股票型基金", "混合型基金"],
       domains,

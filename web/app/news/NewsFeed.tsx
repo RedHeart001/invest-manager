@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { FeedDigest, NewsFeed } from "@/lib/news-feed";
+import { COLLECTION_TASK_PREFIX } from "@/lib/news-collection";
 import { beijingStamp } from "@/lib/time";
 
 type TagDict = {
@@ -22,6 +23,15 @@ function feedStamp(iso: string | null | undefined): string {
   if (!iso) return "时间未知";
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? "时间未知" : beijingStamp(at).slice(5);
+}
+
+/** 采集耗时（只在两端都可信时调用）。负值／异常值不臆造，写「未知」。 */
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "未知";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} 秒`;
+  const m = Math.floor(s / 60);
+  return `${m} 分 ${s % 60} 秒`;
 }
 
 export default function NewsFeed({
@@ -245,6 +255,13 @@ export default function NewsFeed({
     }
     void load({ date: historyDate });
   };
+
+  // R23 批2：采集账与屏上窗口同源（`taskKey` 由 windowEnd 派生）。不同源就不拿它解释
+  // 这一屏——与上面 run 的同源判据同一条纪律。
+  const collection =
+    feed?.collection && feed.windowEnd && feed.collection.taskKey === `${COLLECTION_TASK_PREFIX}${feed.windowEnd}`
+      ? feed.collection
+      : null;
 
   const statusText = (() => {
     if (!feed) return null;
@@ -489,7 +506,51 @@ export default function NewsFeed({
           {(feed?.coverage.domains ?? []).join("、") || "尚未选择"}。
         </p>
         <p className="mt-1 text-xs text-zinc-500">{feed?.coverage.note}</p>
-        <p className="mt-1 text-xs text-zinc-500">未覆盖的资产不冒充「没有消息」；来源失败与无新增资讯分开显示。</p>
+        <p className="mt-1 text-xs text-zinc-500">未覆盖的资产不冒充「没有消息」。</p>
+
+        {/* R23 批2：采集账与来源失败分开两段——「没采集」和「采集了但某家挂了」是两件事。 */}
+        <h3 className="mt-4 text-sm font-medium">本期采集</h3>
+        {collection ? (
+          <p data-testid="collection-counts" className="mt-1 text-xs text-zinc-600">
+            入库 {collection.totalInserted} 条，去重跳过 {collection.skipped} 条，截断{" "}
+            {collection.truncated} 条（{collection.rounds} 轮）
+            {/* startedAtUnknown 时不显示用时：DS 没送采集起点，算出来的差值不是采集区间。 */}
+            {!collection.startedAtUnknown && collection.finishedAt ? (
+              <>
+                ，用时{" "}
+                {formatDuration(
+                  new Date(collection.finishedAt).getTime() - new Date(collection.startedAt).getTime(),
+                )}
+              </>
+            ) : null}
+          </p>
+        ) : (
+          <p data-testid="collection-missing" className="mt-1 text-xs text-zinc-500">
+            本期还没有采集账（老版本回调或本窗口未采集），因此无法判断来源是否失败。
+          </p>
+        )}
+
+        <h3 className="mt-3 text-sm font-medium">本期来源失败</h3>
+        {collection ? (
+          collection.sourceFailures.length > 0 ? (
+            <ul data-testid="source-failures" className="mt-1 space-y-1">
+              {collection.sourceFailures.map((f) => (
+                <li key={f.source} className="text-xs text-amber-800">
+                  {f.source}：{f.reason || "未给出原因"}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p data-testid="source-ok" className="mt-1 text-xs text-zinc-600">
+              本期来源无异常（{collection.rounds} 轮回调均正常）。
+            </p>
+          )
+        ) : (
+          // 关键：没有账本时**不写「无异常」**——「不知道」和「没有」是两件事。
+          <p data-testid="source-unknown" className="mt-1 text-xs text-zinc-500">
+            来源状态未知（无采集账）。
+          </p>
+        )}
       </section>
 
       {drawer && (
