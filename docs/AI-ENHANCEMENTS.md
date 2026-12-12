@@ -1,7 +1,10 @@
 # AI 对话质量与五领域资讯助手（方案定稿，2026-12-11）
 
 > **身份**：R22／R23 的展开设计稿，需求口径以 [PLAN.md](PLAN.md) 为准，逐项状态只在 [FIX-LEDGER.md](FIX-LEDGER.md) 维护。
-> **状态**：**R22 A1–A9 与 R23 B1–B7 已实施、已装载、已真实链路验证（2026-12-11）**。正式 DS／Web 均为 `r22r23-1211-cand`，迁移 12→14；隔离 35/35、冒烟 8/8。装载后真实链路暴露并修掉 **2 个真实缺陷**（简报窗口错位导致每期 `no-new-events`；决策上下文漏抽「三年／两成／我持有」并把「要不要」误当约束），修复后真实 LLM 一轮生成 4 条带 18 条证据回链的简报、对话按「3 年期限」作答。全量离线门禁 `gate1-177-1211-1838.out` 全绿（Web 916/916、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与 bad-case 评估不进离线 CI；本次真实链路是一次手动触发，不替代定时窗口自然证据；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
+> **状态**：**R22 A1–A9 与 R23 B1–B7 已实施、已装载、已真实链路验证（2026-12-11）**。正式 DS／Web 均为 `r22r23-1211-cand`，迁移 12→14；隔离 35/35、冒烟 8/8。
+> 2026-12-12 另提交两项源码去重 `0f8ddb6`（源码提交前回执 `gate1-188-1212-1400.out`；本轮文档树复跑 `gate1-189-1212-1430.out`，Vitest 936/936），**未装载**。设计稿里仍有少量未兑现的验收愿景，实施边界见 §6.3，不能把设计目标一律读成现值。
+> 装载后真实链路暴露并修掉 **2 个真实缺陷**（简报窗口错位导致每期 `no-new-events`；决策上下文漏抽「三年／两成／我持有」并把「要不要」误当约束），修复后真实 LLM 一轮生成 4 条带 18 条证据回链的简报、对话按「3 年期限」作答。
+> 全量离线门禁 `gate1-177-1211-1838.out` 全绿（Web 916/916、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0）。真实 LLM A/B 与 bad-case 评估不进离线 CI；本次真实链路是一次手动触发，不替代定时窗口自然证据；R23 阶段 C 等 7／30 天真实历史后再开，不伪造趋势或概率。
 > **已确认**：首批五个领域为半导体、黄金、AI、稀有金属、红利；默认个人档案为投资新手；采用全局个人档案＋会话决策上下文。其余预算与留存默认值按本文建议登记。
 > **结论**：两项增强均已在现有 Agent／热点链路上落地，未重做五角色研究引擎，也未改变个人单机部署边界。
 > **行号口径**：本文引用的代码行号是设计期快照（`HEAD=9eead73`）；A1–A9／B1–B7 实施后行号已变化，当前以代码与测试文件为准，不把旧行号当现值。
@@ -39,7 +42,9 @@
 - 不因本次设计改变个人单机与 Tailscale 访问模式；公网、多人、Funnel、云服务器不在本期范围。
 - 不把新手默认档案等同于「保守型投资者」，不自动推断风险偏好、期限或仓位。
 
-## 2. 现状证据
+## 2. 实施前现状证据（设计基线）
+
+> 本节记录的是 2026-12-11 实施前的问题与设计判断，不是当前行为；当前落地结果见 §6，未兑现项见 §6.3。
 
 ### 2.1 对话为什么显得机械
 
@@ -52,7 +57,7 @@
 
 关键位置：
 
-| 环节 | 当前行为 | 影响 |
+| 环节 | 设计时的行为 | 影响 |
 |---|---|---|
 | `web/prisma/schema.prisma` | `ChatSession`、`Watchlist` 没有期限、风险、成本、仓位、约束或决策状态 | 每次回答只能重新猜用户目标，长会话后容易忘掉关键限制 |
 | `web/lib/tools.ts` | `get_research_report` 只返回评级、结论、降级说明 | 追问「多空分歧是什么」时模型没有材料，只能复述摘要 |
@@ -311,6 +316,7 @@ type DecisionContext = {
 - 普通行情查询不触发决策上下文，也不追问风险偏好。
 - 决策类请求最终生成结构化结果，再渲染成文本或卡片；至少包含结论、用户适配、已知／缺失信息、证据、备选方案、风险、失效条件和下一步。
 - 结构化输出失败时必须回退到 Markdown 回答，不能导致整轮无回答。
+- **实施边界（2026-12-12）**：当前聊天已保存并注入 `decisionContext`，但未实现独立的决策回答 schema／卡片渲染／结构化失败回退，模型仍直接流式输出文本；此项按设计目标保留，未冒充已兑现能力。见 §6.3。
 - 长历史裁剪时优先保留 `decisionContext` 和最近用户问题，不让关键约束随消息被裁掉。
 
 #### 4.3.3 两层记忆的分工
@@ -361,6 +367,8 @@ type DecisionContext = {
 
 ## 5. R23：按产品类型／领域标签的五领域资讯订阅与情景助手
 
+> **读法**：以下保留 R23 的设计目标与验收愿景；B1–B7 已落地的是最小闭环，实施差异（产品类型匹配、SSE 补拉、用量账本、来源失败上屏等）集中在 §6.3，不把设计目标当现值。
+
 ### 5.1 首批五个领域与标签体系
 
 首批领域按主人指定的五个执行，不缩减：
@@ -389,7 +397,7 @@ type DecisionContext = {
 - 供应商原始标签仅作为别名和分类输入；稳定统计只认内部标签 ID。
 - 产品、资讯与领域均为多对多关系，保存匹配置信度、分类方法和依据，允许人工纠正。
 - 优先使用明确规则，例如「黄金 ETF」「稀土价格」「红利低波」；模糊语义才交给 LLM 提候选。
-- 同一标签类别内采用 OR；产品类型与领域组合时采用 AND。首版不做任意嵌套布尔表达式。
+- 同一标签类别内采用 OR；领域与主题事件跨类别时采用 AND。**产品类型当前是覆盖范围声明，不参与资讯标题匹配**（`matchesSubscription` 跳过 `product_type`）；不要把它读成产品类型也参与 AND。首版不做任意嵌套布尔表达式。见 §6.3。
 - 领域标签允许父子层级；「稀土」归入「稀有金属」，「黄金股」归入「黄金」，统计时可汇总到父级但不得反向冒充子级。
 
 ### 5.2 建议数据模型
@@ -409,7 +417,7 @@ type DecisionContext = {
 | `SubscriptionTag` | 订阅 ID、标签 ID、类别 | 订阅与标签多对多 |
 | `CollectionRun` | 任务键、开始／结束、状态、计数、错误、预算 | 采集运行记录 |
 | `Digest` | 订阅、窗口、摘要、证据 ID、降级说明、模型 | 每期简报 |
-| `NewsBriefRun` | 任务键、窗口、状态、事件数、订阅数、生成／跳过数、LLM 调用与 token、预算原因 | 运行账本；重启后仍能区分未生成／失败／无新事件 |
+| `NewsBriefRun` | 任务键、窗口、状态、事件数、订阅数、生成／跳过数、LLM 调用次数、预算原因、错误 | 运行账本；重启后仍能区分未生成／失败／无新事件。`inputTokens`／`outputTokens` 字段当前未见写入点，模型名记在成功 `Digest` 上；见 §6.3 |
 | `ThemeSnapshot` | 标签、窗口、指标 JSON、摘要、`asOf` | 跨期主题快照 |
 | `Scenario` | 快照、类型、假设、观察指标、触发、失效、证据 ID、复核日 | 条件式情景 |
 | `EvidenceLink` | 归属类型／ID、资讯 ID | 逐条证据回链 |
@@ -431,7 +439,7 @@ type DecisionContext = {
 
 多个订阅命中同一文章时，只保存一份原文、只做一次摘要。摘要以资讯条目为粒度，不按订阅重复购买 LLM 请求；订阅视图只做筛选与组合。
 
-持久化去重只做确定性归并：有 URL 时用「来源＋规范 URL 哈希」，无 URL 时用「来源＋归一化标题＋可得发布时间／摘要哈希」。跨源合并沿用现有 fusion 与冻结阈值；跨日模糊语义聚类不放进首期，避免把同领域不同事件误并。
+持久化去重只做确定性归并：**有 URL 时用规范 URL 的全局哈希**（同一 URL 跨来源合并为一份 `NewsItem`，各来源写入 `NewsObservation`）；无 URL 时用「来源＋归一化标题＋可得发布时间／摘要哈希」。跨源合并沿用现有 fusion 与冻结阈值；跨日模糊语义聚类不放进首期，避免把同领域不同事件误并。
 
 共享去重需要同时满足：
 
@@ -455,7 +463,7 @@ type DecisionContext = {
 - 简报每批最多处理 5 个订阅；初始五个领域正好一批。
 - 不为每条事件重新请求板块成分，避免把订阅功能放大成新的东财请求扇出。
 - 不制造自然事件，不为验收重复购买上游或 LLM 请求。
-- LLM 用量账本记录模型、调用次数、耗时、输入／输出 token 与错误；没有 usage 或单价时费用记 `null`，不能记成 0。
+- LLM 用量账本的目标是记录模型、调用次数、耗时、输入／输出 token 与错误；没有 usage 或单价时费用记 `null`，不能记成 0。**当前落地只可靠记录调用次数、预算原因与错误，成功 `Digest` 另记模型；token、耗时、费用字段尚未接线**，见 §6.3。
 - 首期留存 **90 天**：原始资讯、来源观察、简报、情景与证据关系同一口径；清理按「先证据关系、再简报、再资讯、最后来源观察」顺序，避免悬空引用。
 
 ### 5.5 趋势与条件式情景
@@ -476,8 +484,8 @@ type DecisionContext = {
 - 订阅配置：产品类型、五个领域、主题事件多选；显示预计频率、预算与覆盖范围。
 - 每日／每半日摘要：先给本期变化，再给证据和条件式情景；不堆无限信息流。
 - 证据抽屉：点击结论查看对应新闻标题、来源、时间、原文链接与冲突来源。
-- 历史：按日期查看当时快照，不用新信息回写旧结论。
-- 降级：来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。
+- 历史：目标按日期查看当时快照，不用新信息回写旧结论。**当前实现按日期读取当天 16:30 的简报，运行状态仍取最新一轮，不能回看 08:30 或其他实际窗口的状态**；见 §6.3。
+- 降级：目标把来源失败、标签未命中、无新事件、预算跳过、摘要未生成分别说明，不粉饰成「无资讯」。**当前可区分无新事件、预算／生成降级和 Web 简报失败；采集级或分来源失败没有独立上屏状态**，见 §6.3。
 - 覆盖：显示本期覆盖的资产类型与来源，未覆盖的资产不冒充「没有消息」。
 - 首期界面取**新建 `/news` 一级页**（已实施）；复用同一 BFF 与 SSE，不新建第二套采集入口。
 
@@ -491,10 +499,10 @@ type DecisionContext = {
 
 ### 5.8 API 与状态边界
 
-- 浏览器只访问 Web BFF：标签、订阅 CRUD、事件列表、简报列表／详情、状态与 SSE；标签、类型、分页、日期范围全部运行时白名单校验。
+- 浏览器只访问 Web BFF：标签、订阅 CRUD、事件列表、简报列表／详情、状态与 SSE。**当前 feed 只校验 `limit`、`cursor` 格式与 `windowEnd` 可解析性，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
-- data-service → Web 的内部回调仍带 ingest token；事件 ingest、简报 prepare、简报 ingest 分开，Web 是唯一业务库写方。
-- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源，断线后按游标补拉。
+- data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。
+- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按现有 `windowEnd` 重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
 ### 5.9 测试与验收
@@ -504,9 +512,10 @@ type DecisionContext = {
 - 多订阅情况下 `fetch_news` 仍只调用一次；
 - 事件投影不被 `TOPIC_LIMIT` 截断，三源 `via`、无 URL 条目、摘要截断和发布时间正确保留；
 - 现有 0.5／0.8 阈值与同板块不同事件反例不变；
-- 无新事件、无订阅、预算耗尽均不调用简报 LLM；
 - LLM 非法 JSON、未知证据 ID、缺失失效条件时拒绝；
 - 原热点 digest 在新阶段失败时仍有独立、可读的结果状态。
+
+> 无新事件、无订阅、预算耗尽不调用简报 LLM 的断言实际在 Web 的 `news-brief.test.ts`；不要归到 DS 套件，见 §6.3。
 
 **Web 数据层与 API**：
 
@@ -514,6 +523,7 @@ type DecisionContext = {
 - 同 URL 跨日归并，同领域不同标题不误并；订阅规则同类 OR、跨类 AND；
 - 停用订阅不生成任务；相同窗口重复回调不重复生成简报；
 - 证据关系必须指向真实事件；非法标签、非法游标、超长输入、错误 ingest token、跨站修改请求被拒绝；
+- 无新事件、无订阅、预算耗尽均不调用简报 LLM；
 - 旧 `HotspotDigest` 数据、API、首页热点与 SSE 完全不受影响；
 - 90 天清理后不存在悬空 `EvidenceLink`。
 
@@ -522,8 +532,8 @@ type DecisionContext = {
 - 订阅创建、编辑、停用、删除及加载／失败状态；
 - 事件来源、时间、标签、覆盖缺口可见；每条情景和行动可跳转对应证据；
 - LLM 降级时只显示客观摘录，不显示空白趋势卡或伪成功；
-- SSE 重连补拉；在途请求取消，旧响应不覆盖新状态；
-- 无新事件、预算跳过、部分来源失败有不同文案。
+- 当前测试覆盖：收到 `news-event`／`news-brief` 后触发一次 feed 重拉，请求序号阻止旧响应覆盖新状态；**未覆盖断线重连游标续传或 `AbortController` 取消**；
+- 当前覆盖：无新事件与预算跳过可区分；**部分来源失败没有独立 UI 状态**。
 
 **回归套件**至少保留：`test_opt2_news_fusion.py`、`test_cr6_pipeline.py`、`test_cr9_95_hotspot_marker.py`、`test_research_terminal_truth.py`、`test_cr7_research.py`、`test_cr10_25_research_rejections.py`、`web/lib/hotspots-ingest.test.ts`、`web/app/HotspotFeed.test.tsx`、`web/lib/research.test.ts`。
 
@@ -584,7 +594,7 @@ type DecisionContext = {
 | 阶段 | 代码／迁移 | 测试 |
 |---|---|---|
 | A1–A5 | `web/lib/tools.ts`、`web/app/api/chat/route.ts`、`web/lib/mcp.ts`、`web/lib/context-budget.ts`、`web/lib/gateway.ts`、`web/skills/*/SKILL.md` | `web/lib/serialize-tool-result.test.ts`、`web/lib/tools-research.test.ts`、`web/app/api/chat/route.test.ts`、`web/app/chat/ChatUI.test.tsx` |
-| A6–A7 | `web/prisma/migrations/<实施日>_r22_investor_memory/`、`web/lib/investor-profile.ts`、`web/app/api/profile/route.ts`、`web/app/settings/profile/` | `web/lib/investor-profile.test.ts`、`web/lib/investor-profile-context.test.ts`、`web/lib/decision-context.test.ts`、`web/app/api/profile/route.test.ts` |
+| A6–A7 | `web/prisma/migrations/<实施日>_r22_investor_memory/`、`web/lib/investor-profile.ts`、`web/app/api/profile/route.ts`、`web/app/settings/profile/` | `web/lib/investor-profile.test.ts`（含注入预算）、`web/lib/decision-context.test.ts`、`web/app/api/profile/route.test.ts` |
 | A8–A9 | 评估脚本与固定 fixture；技能路由与模型配置 | bad-case 套件；`web/lib/skills.test.ts`；真实 LLM A/B 不进入离线 CI |
 | B1–B2 | `web/prisma/migrations/<实施日>_r23_news_subscription/`、`web/lib/news-tags.ts`、种子脚本 | `web/lib/news-tags.test.ts`、迁移副本演练 |
 | B3–B6 | `data-service/app/hotspot/` 事件投影与简报阶段、`web/lib/news*.ts`、BFF 路由、`web/app/news/` 或热点页区块 | `data-service/tests/test_news_projection.py`、`test_news_brief.py`、`web/lib/news-ingest.test.ts`、`web/app/HotspotFeed.test.tsx` 或 `web/app/news/NewsFeed.test.tsx` |
@@ -599,13 +609,13 @@ type DecisionContext = {
 |---|---|---|
 | R22 A1–A5 | `web/lib/tools.ts` 研报证据与热点／持仓／行情时点；`web/lib/serialize-tool-result.ts`；`web/lib/context-budget.ts`；聊天路由单触发与 `task` 事件；`web/lib/gateway.ts` 回答契约；`web/app/chat/ChatUI.tsx` 任务状态去重与完成卡片 | `serialize-tool-result.test.ts`、`tools-research.test.ts`、`route.test.ts`、`ChatUI.test.tsx`、`context-budget` 既有套件 |
 | R22 A6–A7 | 迁移 `20261211090000_r22_investor_memory`；`web/lib/investor-profile.ts`、`web/lib/decision-context.ts`；`/api/profile`、`/settings/profile`；`ChatSession.decisionContext` | `investor-profile.test.ts`、`decision-context.test.ts`、`profile/route.test.ts`、`route.test.ts` |
-| R22 A8–A9 | `web/quality/bad-cases.json`（12 条固定 case）、`web/lib/quality-cases.test.ts`、`web/scripts/eval-answer-quality.mjs`（手动真实 LLM，不进 CI）；技能默认 `hybrid`、`CHAT_TEMPERATURE` 可覆盖 | `quality-cases.test.ts`（13）、`skills.test.ts`；离线门禁不调用真实 LLM |
+| R22 A8–A9 | `web/quality/bad-cases.json`（**11** 条固定 case）、`web/lib/quality-cases.test.ts`、`web/scripts/eval-answer-quality.mjs`（手动真实 LLM，不进 CI）；技能默认 `hybrid`、`CHAT_TEMPERATURE` 可覆盖 | `quality-cases.test.ts`（13）、`skills.test.ts`；离线门禁不调用真实 LLM |
 | R23 B1–B2 | 迁移 `20261211120000_r23_news_subscription`；`web/lib/news-tags.seed.json` 单一数据源；`web/lib/news-tags.ts` 五领域、子标签、别名、规则命中与模糊候选 | `news-tags.test.ts`（8） |
 | R23 B3–B6 | `web/lib/news-subscriptions.ts`、`news-ingest.ts`、`news-brief.ts`、`news-feed.ts`；BFF `/api/news/{tags,subscriptions,ingest,brief,feed,retention}`；`web/app/news/NewsFeed.tsx` 与 `/news` 页面 | `news-subscriptions.test.ts`（7）、`news-ingest.test.ts`（8）、`news-brief.test.ts`（16，装载后新增 2 条窗口回归）、`routes.test.ts`（5）、`NewsFeed.test.tsx`（9） |
 | R23 B7 | `web/lib/news-retention.ts`：90 天，固定 `EvidenceLink → Digest → NewsItem → NewsObservation` 顺序 | `news-retention.test.ts`（3） |
 | DS 事件投影与回调 | `data-service/app/hotspot/news_events.py`、`pipeline.py` 的 `newsEvents` 投影与独立 ingest／brief 回调；不改热点 `items` 25 条契约 | `test_news_projection.py`（15）、`test_news_brief.py`（23）；`test_w1_http_egress.py` 结构锁 61/61 |
 
-**门禁**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`。**装载后补记**：真实链路修掉 2 个缺陷后回执 `gate1-177-1211-1838.out` 全绿（Vitest **916/916**）。
+**实施期门禁（历史读数）**：`node scripts/gate.mjs --offline` → `data-service/runtime/gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同形全绿。工作树 `6c28152 dirty=7`。**装载后补记**：真实链路修掉 2 个缺陷后回执 `gate1-177-1211-1838.out` 全绿（Vitest **916/916**）。
 
 ### 6.2 装载与真实链路验证（2026-12-11）
 
@@ -619,6 +629,23 @@ type DecisionContext = {
 修复后真实链路：`eventCount=19／generatedCount=4／llmCalls=1`，4 条简报 `degraded=false`、`model=deepseek-flash`、18 条 `EvidenceLink` 与 `evidenceIdsJson` 完全一致；红利订阅因该窗口无红利事件而跳过（数据事实，不是缺陷）。`/news` SSR 渲染真实摘要正文；`/api/profile` 读写与白名单／枚举校验通过；决策对话落库 `horizon=3y`／`weightPct=20`／`held=true`／`constraints=[]`／`missing=[]`，助手 2,130 字回复按 3 年期限给结论。两条缺陷均有回归测试并做过反向验证（回退修复后精确翻红、还原后通过）。详见 [装载与真实链路验证](history/2026-12-11-R22R23装载与真实链路验证.md)。
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
+
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对）
+
+以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
+
+| 主题 | 当前代码事实 | 读法／证据 |
+|---|---|---|
+| 决策结构化回答 | `decisionContext` 会抽取、保存并注入 system prompt，但聊天仍直接流式输出文本；没有决策回答 schema、结构化渲染或失败回退 | §4.3.3 的后两条是目标；`web/app/api/chat/route.ts:76-94,317-340` |
+| 资讯内部回调 | DS 依次调用事件 `ingest` 与 `brief`；Web 的 `brief` 路由直接生成并落库，没有独立 prepare 阶段 | §5.8 的“三阶段”按目标读；`data-service/app/hotspot/pipeline.py:1079-1113`、`web/app/api/news/brief/route.ts:11-37` |
+| URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
+| 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND | §5.1 已按现值改写；`web/lib/news-tags.ts:186-217`、`web/lib/news-brief.ts:112-125` |
+| LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
+| SSE 断线补拉 | 收到事件后按当前 `windowEnd` 重新拉整个 feed；没有游标续传，也没有 `AbortController`；请求序号只防旧响应覆盖 | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:37-55,69-80` |
+| 历史窗口状态 | 历史日期固定读当天 16:30 的简报；`run` 始终取最新一轮，无法查看 08:30 或其他窗口的运行状态 | `web/lib/news-feed.ts:83-91,115-146`、`web/app/news/NewsFeed.tsx:177-194` |
+| 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
+| feed 参数校验 | 只校验 `limit`、`cursor` 格式与 `windowEnd` 可解析性；不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-28` |
+| A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
 
 ## 7. 端到端验收样例
 
@@ -721,14 +748,15 @@ type DecisionContext = {
 
 ### 9.3 仍需主人决定
 
-1. **是否保留现有五角色研报引擎**：本方案默认保留，只改聊天证据返回与通知，不重做研究引擎。
-2. **R23 阶段 C 的启动时间**：需至少 7 天（周窗口比较）与 30 天（主题快照）真实历史，当前只建表不产出。
+1. **R23 阶段 C 的启动时间**：需至少 7 天（周窗口比较）与 30 天（主题快照）真实历史，当前只建表不产出。
 
-已决：实施已在 2026-12-11 按「A1 → … → A9 → B1 → … → B7」完成，资讯界面取**新建 `/news` 一级页**（与热点页复用同一 BFF 与 SSE，不新建第二套采集入口）；A6 个人档案与 A7 会话上下文合并为一次迁移。
+已决：实施已在 2026-12-11 按「A1 → … → A9 → B1 → … → B7」完成，资讯界面取**新建 `/news` 一级页**（与热点页复用同一 BFF 与 SSE，不新建第二套采集入口）；A6 个人档案与 A7 会话上下文合并为一次迁移；**保留现有五角色研报引擎**，只改聊天证据返回与通知，不重做研究引擎。
 
-## 10. 本轮未做
+## 10. 设计定稿时未做（历史边界）
 
-- 未跑真实采集、真实 LLM、研报、热点、备份或恢复；未构建／装载容器，正式服务仍是 `cr1056-1209-cand`。
+> 本节记录 2026-12-11 实施前的计划边界，**不是当前状态**；实际实施、装载与真实链路结果见 §6.2，未兑现项见 §6.3，当前状态只认 [FIX-LEDGER.md](FIX-LEDGER.md)。
+
+- 设计定稿时未跑真实采集、真实 LLM、研报、热点、备份或恢复；当时也未构建／装载容器，正式服务还是 `cr1056-1209-cand`。
 - 未写生产业务数据或运行状态；未改 `.env`、数据库、B2 凭据或锁文件。
 - 未安装任何 GitHub skill。
 - R23 阶段 C（跨期趋势与条件式情景）未做，`ThemeSnapshot`／`Scenario` 只有表结构，不伪造历史。

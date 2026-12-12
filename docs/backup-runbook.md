@@ -144,6 +144,7 @@ docker run --rm -v "invest-restore-manual:/data" --entrypoint python `
 | 现象 | 含义 | 处置 |
 |---|---|---|
 | 任务 `LastTaskResult=2` | 前置校验没过 | 读任务输出与 `upload.log`；多半是 `state.json` 不是成功态，或快照损坏。**不要 `-Force` 绕过** |
+| `python.exe` 未找到／Windows Store 占位符 | 解释器前置检查失败，脚本在读写快照前主动退出 2 | 先用 `Get-Command python` 与 `py -V` 确认真实解释器，修复 PATH 或安装后再跑 `-DryRun`；**不要用 `-Force` 绕过校验** |
 | `SKIP 状态位不是成功完成` | 当天备份失败 | 正常行为。查 DS 日志为什么没备份成功，不要强传 |
 | `SKIP ... 相差 N s，超出容差` | `state.json` 描述的与盘上文件不一致 | 查是否被手工改动过。**不猜、不传** |
 | `SKIP 该快照已上传过` | 幂等生效 | 正常 |

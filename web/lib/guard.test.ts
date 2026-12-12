@@ -1,7 +1,7 @@
 /**
- * G7 最小版（BACKLOG-PLAN §2.3）：`requireWriteToken` 三态 + 两条路由的接线断言。
- * 接线一半沿 jsx-key-guard/hotspot-prompt 的源码字面先例：只测纯函数会出现
- * "函数对但没人挂它"的全绿假象（R18 第四钻教训）。
+ * G7 最小版（BACKLOG-PLAN §2.3）：`requireWriteToken`／`requireIngestToken` 三态与
+ * 路由接线断言（两条写入口 + 五条 ingest POST）。接线一半沿 jsx-key-guard/hotspot-prompt
+ * 的源码字面先例：只测纯函数会出现"函数对但没人挂它"的全绿假象（R18 第四钻教训）。
  * 排除面也是断言（牙齿）：浏览器端入口 /api/hotspots/run 与 /api/research/start
  * 不许挂本守卫——浏览器持不了 secret，挂上 = 设 token 那一刻按钮死。
  */

@@ -4,7 +4,7 @@
 > 任务执行进度记入 [PROGRESS.md](PROGRESS.md)；"不得回退"的约束与数据源事实见 [CONSTRAINTS.md](CONSTRAINTS.md)；
 > 代码审查发现见 [CODE-REVIEW.md](CODE-REVIEW.md)，修复状态见 [FIX-LEDGER.md](FIX-LEDGER.md)。
 
-> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R21；设计按模块 M1–M8 组织；P0–P7 建设阶段已全部完成（进度状态与验收分数见 [PROGRESS.md](PROGRESS.md)，不在本文件重复）；已定稿的决策集中在文末「决策记录」。
+> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R23；设计按模块 M1–M10 组织；P0–P7 建设阶段已全部完成（进度状态与验收分数见 [PROGRESS.md](PROGRESS.md)，不在本文件重复）；已定稿的决策集中在文末「决策记录」。
 > **编号口径**：R=需求条目，M=设计模块，P=实施阶段，C=不得回退的约束（正文在 [CONSTRAINTS.md](CONSTRAINTS.md)），CRn=第 n 轮代码审查（发现在 [CODE-REVIEW.md](CODE-REVIEW.md)），G=需求交付缺口，OPT=优化候选（在 [FIX-LEDGER.md](FIX-LEDGER.md)）。
 
 ## Context
@@ -415,7 +415,7 @@ note 必须报"剔了多少行"（R16），且**上游请求数不变**（闸在
 - **输出契约**：先直接结论，再给关键证据、主要反证／风险、条件式行动与数据缺口；简单查询不套模板；不做确定性买卖指令。
 - **编排**：深度研究单触发 owner；`load_skill` 不占数据工具轮次；`intent` 改任务状态；研报完成卡片补一条多／空／风险。
 - **落地顺序**：A1–A5（信息链、序列化、编排、契约、通知）→ A6 全局档案 → A7 会话决策上下文 → A8 评估集 → A9 温度 A/B。A6／A7 合并一次迁移。完整方案见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md)。
-- **实施状态（2026-12-11）**：A1–A9 代码与离线测试已完成；`UserProfile`／`ProfileChange`／`ChatSession.decisionContext` 随 `20261211090000_r22_investor_memory` 落地。A8 固定 12 条 bad-case，真实 LLM 评估只留 `web/scripts/eval-answer-quality.mjs` 手动入口；A9 默认 `hybrid`，不把真实 A/B 放进离线 CI。
+- **实施状态（2026-12-11）**：A1–A9 代码与离线测试已完成；`UserProfile`／`ProfileChange`／`ChatSession.decisionContext` 随 `20261211090000_r22_investor_memory` 落地。A8 固定 11 条 bad-case（`quality-cases.test.ts` 13 项测试），真实 LLM 评估只留 `web/scripts/eval-answer-quality.mjs` 手动入口；A9 默认 `hybrid`，不把真实 A/B 放进离线 CI。
 
 ### M10 五领域标签资讯订阅与情景（R23，已实施 B1–B7；C 等历史）
 
@@ -477,6 +477,7 @@ TAVILY_API_KEY=
 # ---- P6 扩展机制 ----
 SKILLS_DIR=./skills              # 技能目录（默认 ./skills）
 MCP_CONFIG=./mcp.json            # 第三方 MCP server 白名单（可空）
+SKILL_ROUTER=hybrid              # keyword／llm／hybrid；R22/A9 起默认 hybrid
 SKILL_MAX_BODY_CHARS=2400        # 技能正文注入上限（字符，可覆盖）
 SKILL_MAX_ACTIVE=3               # 单轮同时激活技能数上限（可覆盖）
 MCP_TIMEOUT_MS=20000             # MCP 握手/调用超时
@@ -485,9 +486,14 @@ MCP_RETRY_COOLDOWN_MS=60000      # MCP 连接失败后的重试冷却（防 spaw
 
 # ---- 落库回调鉴权（P3 起可选；P7 容器化时强制） ----
 INGEST_TOKEN=
+# 写端点共享口令仍为可选；设值后同步／刷新只认 x-write-token 或 Bearer。
+WRITE_TOKEN=
+# 跨站来源白名单（反代／改端口时用；不设＝只允许同源）。
+ALLOWED_ORIGINS=
 
 # ---- 聊天与 LLM（O 系列新增） ----
 CHAT_CONTEXT_BUDGET=24000       # 聊天历史上下文字符预算（lib/context-budget.ts）
+CHAT_TEMPERATURE=0.3            # 主聊天温度；R22/A9 手动 A/B 用，范围 0–1.2
 LLM_DEBUG=                      # 设 1 时输出 LLM 请求日志（默认静默）
 
 # ---- 出网（W1 起按源族；**不设全局代理**，当前值为空） ----

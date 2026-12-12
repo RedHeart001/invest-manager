@@ -51,7 +51,7 @@ export function shouldInstallTransportCeiling(): boolean {
  * ＋ 多 host 两轮 × 每发 15s（`akshare_provider.py` 里遍历 `EM_HOSTS` 的那个 for，单发超时＝`REQUEST_TIMEOUT`）。
  * 15s 会在多 host 降级（上游抖动）时把慢响应掐断，再被回成「服务没启动」（违 R16；
  * 10-11 夜 R13 实测字面 `code=600519 503 in 15792ms`，而同发 ds 侧 12 次全 200）。
- * ⇒ 预算不许低于 30s；独立成常量是为了让两个消费点（`/api/quote` 的裸 fetch、详情页 SSR 的 `dsGet`）不再各写一个数。
+ * ⇒ 预算不许低于 30s；独立成常量是为了让 `/api/quote` 与详情页 SSR 两处 `dsGet` 不再各写一个数。
  */
 export const QUOTE_TIMEOUT_MS = 30_000;
 
@@ -68,8 +68,9 @@ export function productsBudgetMs(type: string): number {
 /** CR6-P3-3：区分"超时"与"连不上"——此前 catch 一律报 unreachable，
  *  `AbortSignal.timeout` 触发的 TimeoutError 语义被吞掉，排查时无法定位。
  *
- *  #63（2026-10-12）：导出供 `/api/quote` 的裸 fetch catch 复用——那条是唯一
- *  没分「超时 vs 连不上」的 ds 调用臂，R16 要求失败原因如实。
+ *  #63（2026-10-12）：导出供 `/api/quote` 的 catch 兜底复用。该路由现统一走
+ *  `dsGet`，但非 `DataServiceError`（如 200 响应体不是 JSON）仍需按超时／连不上
+ *  分档，R16 要求失败原因如实。
  *
  *  **2026-11-07 补第三档（`UND_ERR_*`）**：此前只认 `name`，而 undici 自己的传输层
  *  超时抛的是 `TypeError('fetch failed')` + `cause.code='UND_ERR_HEADERS_TIMEOUT'`
