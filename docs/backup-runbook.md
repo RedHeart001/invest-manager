@@ -79,7 +79,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1 -Force
 ```
 
-⚠️ **必须用 `powershell`，不是 `pwsh`**：这台机器只有 Windows PowerShell 5.1。脚本文件带 UTF-8 BOM，5.1 缺 BOM 会把中文按 ANSI 读坏、整个脚本解析失败。
+### 5.1 补传一份历史快照
+
+计划任务漏传后要补账时用。先 `-DryRun` 看清校验结果，再真传：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1 -DryRun -SpecificSnapshot dev-20261210-141607.db
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1 -SpecificSnapshot dev-20261210-141607.db
+```
+
+**它与每日流程的差别只有一处**：跳过「文件名时刻须与 `lastRun` 对齐」那一步。
+
+**担保弱一档，必须知道**：`state.json` 的 `ok=true` 只担保**最新一轮**产出，担保不了更早的文件。所以这条路径只认「命名合规 + 文件存在 + `integrity_check=ok` + `Product>0`」，脚本运行时会打一条 WARN 明说。要传的历史快照**必须自己确认当时是成功备份**（查 `backups/state.json` 的历史或 DS 日志），脚本不替你判断。
+
+其余护栏一件不放宽：命名必须匹配 `^dev-\d{8}-\d{6}\.db$`（不接任意路径）、已传过则 `SKIP`、`pendingVerification` 优先复核、远端复核照旧。
+
+⚠️ **必须用 `powershell`，不是 `pwsh`**：这台机器只有 Windows PowerShell 5.1。脚本文件带 UTF-8 BOM，5.1 缺 BOM 会把中文按 ANSI 读坏、整个脚本解析失败。这条对上面所有命令都适用。
 
 ## 6. 恢复（手动，按需）
 
@@ -144,7 +159,7 @@ docker run --rm -v "invest-restore-manual:/data" --entrypoint python `
 | 现象 | 含义 | 处置 |
 |---|---|---|
 | 任务 `LastTaskResult=2` | 前置校验没过 | 读任务输出与 `upload.log`；多半是 `state.json` 不是成功态，或快照损坏。**不要 `-Force` 绕过** |
-| `python.exe` 未找到／Windows Store 占位符 | 解释器前置检查失败，脚本在读写快照前主动退出 2 | 先用 `Get-Command python` 与 `py -V` 确认真实解释器，修复 PATH 或安装后再跑 `-DryRun`；**不要用 `-Force` 绕过校验** |
+| `python.exe` 未找到／Windows Store 占位符 | 解释器前置检查失败，脚本在读写快照前主动退出 2 | **2026-12-12 已修**：`Resolve-Python` 改为实证式（跑通 `import sqlite3` 才采用），候选含项目 venv。若仍报到这条，读 `upload.log` 里 `python 淘汰 …` 的退出码与 stderr，按它指的位置修。**不要用 `-Force` 绕过校验**；见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md) |
 | `SKIP 状态位不是成功完成` | 当天备份失败 | 正常行为。查 DS 日志为什么没备份成功，不要强传 |
 | `SKIP ... 相差 N s，超出容差` | `state.json` 描述的与盘上文件不一致 | 查是否被手工改动过。**不猜、不传** |
 | `SKIP 该快照已上传过` | 幂等生效 | 正常 |
@@ -176,4 +191,5 @@ restic 密码的本机副本在 `C:\Users\admin\.config\restic\b2-password.txt`�
 | 恢复后核对 | `integrity=ok`、16 表、`Product=45,906`、迁移 12、逐表行数全等 |
 | 12-07 快照 | `dev-20261207-205459.db`，80,629,760 B；SHA-256 `4AE1A0F9…AC1A`；`integrity=ok`、`Product=45,924`、迁移 12 |
 | 12-08 补传 | snapshot `4f26b9d2…`，`dataAdded=80,643,486 B`；复核 `2026-12-08T15:14:35+08:00` 通过；远端该 tag 共 5 份 |
+| 12-12 解释器修复＋补传 | 修掉 Python 占位符缺陷后补传 4 份（12-10／12-11×2／12-12）。远端该 tag **6 → 10 份**；`dev-20261211-173221.db` 增量仅 2,803,430 B（去重生效）。逐份 snapshot 与读数见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md) §4.3 |
 | 免费额度 | B2 前 10 GB 永久免费；按当前增量，长期零费用 |
