@@ -500,10 +500,10 @@ type DecisionContext = {
 ### 5.8 API 与状态边界
 
 - 浏览器只访问 Web BFF：标签、订阅 CRUD、当前窗口简报、运行状态与 SSE。**当前 feed 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；已移除全局事件流与 `limit`／`cursor` 分页，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
-- **R24（方案已评审、未实施）**：原始资讯流作为独立区块另立端点 `GET /api/news/latest?page=&limit=`，只读 `NewsItem`，排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`（`publishedAt` 可空，单按它排会让无发布时间的新条目翻不到），offset 分页＋`total`，非法入参 400。**不把字段回填进 `/api/news/feed`**；不新增表、不加迁移、不改 data-service。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
+- **R24（已落地 2026-12-12 批 1）**：原始资讯流作为独立区块另立端点 `GET /api/news/latest?page=&limit=`，只读 `NewsItem`，排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`（`publishedAt` 可空，单按它排会让无发布时间的新条目翻不到），offset 分页＋`total`，非法入参 400。**不把字段回填进 `/api/news/feed`**；不新增表、不加迁移、不改 data-service。视图映射与简报证据链同源（`web/lib/news-items.ts`）。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
 - data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。
-- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。R24 的资讯流区块按 C32 一次到位：`AbortController`＋序号双保险，且**只在第 1 页自动刷新**，第 N 页只提示「有新资讯」。
+- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传**；在途请求 `AbortController` 自 2026-12-12 批 1 起已补（`NewsFeed` 与 `LatestNews` 都是 `AbortController`＋请求序号双保险，卸载时取消），残余差异只剩「无 `id:`／`Last-Event-ID` 续传」，见 §6.3。R24 的资讯流区块**只在第 1 页自动刷新**，第 N 页只提示「有新资讯」。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
 ### 5.9 测试与验收
@@ -623,7 +623,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 
 **边界**：R22 的 bad-case 真实 LLM 评估只留手动脚本，离线 CI 只跑确定性 fixture；R23 的 `news-brief` 在无 LLM 配置时回退客观摘录且不计费，预算仍按“窗口 ≤2／每日 ≤4”执行。阶段 C（7／30 天趋势与情景）需真实历史，当前只建表不产出，禁止用合成事件或伪造历史补齐。**本次真实链路是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据。**
 
-### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批3 后已更新「决策结构化回答」行）
+### 6.3 实施边界与设计目标差异（2026-12-12 只读核对；同日批1「最新资讯区块」、批3「决策结构化回答」已更新）
 
 以下差异不推翻 A1–A9／B1–B7 的已装载事实，但说明设计稿中哪些验收愿景尚未兑现。后续若要补齐，应另立任务，不能靠改文档冒充完成。
 
@@ -634,10 +634,11 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | URL 去重键 | 有 URL 时哈希只含规范 URL，不含来源；同 URL 跨来源合并为一份 `NewsItem`，来源另写 `NewsObservation` | §5.3 已按现值改写；`web/lib/news-ingest.ts:113-126,277-284` |
 | 产品类型与订阅匹配 | `product_type` 不参与资讯标题匹配，只作覆盖范围声明；领域与主题事件才按类别 AND。只勾 `product_type` 的订阅在 `matchesSubscription` 恒 false、在简报 `eventsForSub` 恒空，二者都不报错 ⇒ **校验层已拒绝该组合（2026-12-12 拍板选 (a)，提交 `5027924`）**：`validateSubscriptionTags` 要求至少一个非 `product_type` 标签，不满足返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，由 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。匹配语义与读取路径未动，只堵保存入口，存量行不受影响 | 设计意图＋保存入口已堵；证据 `web/lib/news-tags.ts:186-248`、`web/lib/news-brief.ts:112-125`、`web/app/news/NewsFeed.tsx:119-135,300` |
 | LLM 用量账本 | `NewsBriefRun` 只可靠记录窗口／计数／调用次数／预算原因／错误；token 字段存在但无写入点，模型名只记在成功 `Digest` | §5.4 的完整用量账本仍是目标；`web/prisma/schema.prisma:348-367`、`web/lib/news-brief.ts:459-470,502-513` |
-| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`，请求序号只防旧响应覆盖。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
+| SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；**没有游标续传**（`NewsFeed` 与 `LatestNews` 的在途请求 `AbortController` 已于 2026-12-12 批 1 补齐，与请求序号构成双保险）。机制原因：`web/lib/sse.ts:31` 的广播只发 `event:`／`data:` 两行、**不发 `id:`**，流端点也没有 `Last-Event-ID` 处理，服务端根本没有可续传的游标，重连只能拿到新的 `hello`（聊天流另有一套 `AbortController`，见 CR10-54，不适用本行） | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx`、`web/app/news/LatestNews.tsx`、`web/lib/sse.ts:29-40`、`web/app/api/hotspots/stream/route.ts:16-29` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
 | feed 参数与体积 | 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；确认仓库外无消费者后移除全局 `events` 与 `limit`／`cursor`，响应只含订阅、当前窗口简报、运行状态与覆盖说明；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-38`、`web/lib/news-feed.ts:44-54,107-180` |
+| 最新资讯区块 | **已落地（2026-12-12 批 1）**：`GET /api/news/latest?page=&limit=` 读 `NewsItem` 原始流，排序 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`、offset 分页＋`total`、越界返回空页不回落第 1 页；SSE 仅第 1 页自动刷新，第 N 页只提示「有新资讯」。**残余差异**：① `COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序（当前 52 行量级可接受）② offset 分页在深页有位移风险，数据量不设上限时需换游标 ③ 无按日期回看／领域筛选／无限滚动／已读收藏／全文检索／LLM 摘要 | §5.8 新增 R24 段已按现值写；证据 `web/lib/news-latest.ts`、`web/app/api/news/latest/route.ts`、`web/app/news/LatestNews.tsx`、`web/lib/news-items.ts` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
 | 档案工具与网关计数 | `update_investor_profile` 刻意不进 `AGENT_TOOLS`（P4 兼容红线：原有工具名逐项不变），由聊天路由显式追加给 LLM，执行侧在 `executeAgentTool` 有独立首分支；`/api/tools/status` 的 `builtin` 只数 `AGENT_TOOLS`，恒为 9，因此看不到该工具 | 设计意图而非漏登记；该端点没有 UI 面板，消费方只有端点自身、`gateway.test.ts`、`test-p6.mjs` 与 `eval-skill-router.mjs`。证据 `web/lib/tools.ts:246-254`、`web/app/api/chat/route.ts:122-127`、`web/lib/gateway.ts:59-60,106-112`、`web/app/api/tools/status/route.ts:5` |
 

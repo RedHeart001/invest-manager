@@ -130,6 +130,18 @@
 - **验证**：三批各自定向通过后跑全量离线门禁；`feed.events` 精简后复跑。最终 `node scripts/gate.mjs --offline` 回执 `gate1-195-1212-1632.out` 六步全绿（tsc 0、Vitest **960/960**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
 - **边界**：本轮未装载，正式 DS／Web 仍为 `r22r23-1211-cand`；只证源码与离线测试。SSE 仍无 `AbortController`，现有请求序号只防旧响应覆盖、不取消在途请求。仓库外 `/api/news/feed` 消费者按本机仓库与常见脚本目录审计为无；若日后出现外部脚本，需要重新评估是否恢复字段。
 
+### 2026-12-12 最新资讯区块（批1，源码，未装载）
+
+- **范围**：兑现 R24（`/news` 页原始资讯流）＋补齐 `NewsFeed` 的 `AbortController`（C5 后半／C32）。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。不新增表、不加迁移、不改 data-service、不新增调度。
+- **视图共用**：把 `news-feed.ts:7-18,58-77` 的 `FeedEvent`／`AnyRow`／`eventView` **原样搬移**到 `web/lib/news-items.ts`，`news-feed.ts` 改为 re-export＋import。搬移后先跑既有全量 1006/1006 全绿才继续——两份 url 回退链与 tags 映射一旦分叉，简报证据与资讯流的链接会指向不同地址。
+- **读取层 `web/lib/news-latest.ts`**：排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`。Prisma `orderBy` 表达不了 `COALESCE`，所以用 `$queryRaw` **只取有序 id**，再用 `findMany` 按 `id: { in }` 补水，其余字段由 `eventView` 映射，不写第二份行映射。**`in` 查询不保证返回顺序 ⇒ 必须按第一步的 id 数组重排**（单独钉一条测试，测试替身故意反转返回）。
+- **分页**：offset（`page` 1 起、`limit` 1..50，缺省 1／20）＋`total`／`hasMore`；非法入参 400，不静默兜底；页码越界返回空列表＋正确 `total`，**不回落到第 1 页**（把用户点的页码悄悄改掉比空页更糟）。
+- **刷新**：`LatestNews` 订阅 `news-event`／`news-brief`；`page === 1` 才自动重拉，`page > 1` 只立「有新资讯，回到最新」提示，避免翻页内容中途位移。切上方简报的日期**不触碰**资讯流状态（两块数据各自 SSR、各自 try/catch、各自 `role="alert"`）。
+- **C5 后半**：`NewsFeed.load` 与 `LatestNews.load` 都补 `AbortController`（重载前 abort 上一次、卸载时 abort），与既有请求序号构成双保险——序号防「旧响应覆盖新状态」，abort 防「白等一个不要的结果」。
+- **文案边界**：`publishedAt` 为空写「发布时间未知」，**不拿 `fetchedAt` 冒充发布时间**；空态写「留存期内还没有资讯」，不写「没有消息」；标题下固定说明「不随上方日期切换、保留 90 天、只有摘录与原文链接」。
+- **验证**：定向新增 `lib/news-items.test.ts`（8）、`lib/news-latest.test.ts`（10）、`app/api/news/latest/route.test.ts`（8）、`app/news/LatestNews.test.tsx`（16）、`app/news/page.test.tsx`（5），扩展 `app/news/NewsFeed.test.tsx`（+2）。`tsc --noEmit` 0；全量离线门禁 `gate1-200-1212-1933.out` 六步全绿（Vitest **1055/1055**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
+- **边界**：本轮未装载容器，正式 DS／Web 仍为 `r22r23-1211-cand`。`COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序——当前 52 行可接受，涨一个量级需手写表达式索引（Prisma schema 表达不了）。未在真实浏览器验证，资讯流只有 jsdom 与注入桩证据；`web/prisma/dev.db` 仍只有 12 迁移，本地无法起真实资讯页。
+
 ### 2026-12-12 聊天结构化摘要卡（批3，源码，未装载）
 
 - **范围**：兑现 `AI-ENHANCEMENTS` §4.3.2 的输出结构（结构化结果 + 失败回退）。方案见 [12-12 摘要卡方案](history/2026-12-12-聊天结构化摘要卡方案.md)。只做这一个批次，不并入 LLM 用量账本（另立批4）。
