@@ -39,7 +39,6 @@ const state = vi.hoisted(() => {
         findFirst: async (args: any) => latest(runs, args?.where),
       },
       evidenceLink: { findMany: async () => [] },
-      newsItem: { findMany: async () => [] },
     },
   };
 });

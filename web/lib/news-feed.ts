@@ -45,7 +45,6 @@ export type NewsFeed = {
   subscriptions: SubscriptionView[];
   windowEnd: string | null;
   digests: FeedDigest[];
-  events: FeedEvent[];
   run: FeedRun | null;
   coverage: {
     products: string[];
@@ -106,9 +105,8 @@ async function latestWindow(where?: { gte: Date; lt: Date }): Promise<Date | nul
 }
 
 export async function getNewsFeed(
-  opts: { limit?: number; windowEnd?: string; date?: string; cursor?: string } = {},
+  opts: { windowEnd?: string; date?: string } = {},
 ): Promise<NewsFeed> {
-  const limit = Math.min(50, Math.max(1, Number(opts.limit ?? 20) || 20));
   const subscriptions = await listSubscriptions();
 
   const windowEnd = opts.windowEnd
@@ -137,13 +135,6 @@ export async function getNewsFeed(
     byDigest.set(link.ownerId, list);
   }
 
-  const eventRows = (await prisma.newsItem.findMany({
-    orderBy: { lastSeenAt: "desc" },
-    take: limit,
-    ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
-    include: { observations: true, tags: { include: { tag: true } } },
-  })) as unknown as AnyRow[];
-
   // run 必须与屏上窗口同源：指定窗口／日期时只取该窗口的 run，不再取全局最新。
   const runRow = windowEnd
     ? ((await prisma.newsBriefRun.findFirst({
@@ -169,7 +160,6 @@ export async function getNewsFeed(
       note: d.note ?? null,
       evidence: byDigest.get(d.id) ?? [],
     })),
-    events: eventRows.map(eventView),
     run: runRow
       ? {
           taskKey: runRow.taskKey,

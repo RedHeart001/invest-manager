@@ -51,10 +51,11 @@ export default function NewsFeed({
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ limit: "20" });
+      const qs = new URLSearchParams();
       if (view.windowEnd) qs.set("windowEnd", view.windowEnd);
       if (view.date) qs.set("date", view.date);
-      const res = await fetch(`/api/news/feed?${qs.toString()}`, { cache: "no-store" });
+      const query = qs.toString();
+      const res = await fetch(`/api/news/feed${query ? `?${query}` : ""}`, { cache: "no-store" });
       const body = (await res.json().catch(() => ({}))) as NewsFeed & { error?: string };
       if (!res.ok) throw new Error(body.error ?? `加载失败（${res.status}）`);
       if (seq !== requestSeq.current) return; // 旧响应不得覆盖新状态

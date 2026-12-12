@@ -57,7 +57,6 @@ const feed: Feed = {
   subscriptions: [sub],
   windowEnd: "2026-12-11T08:30:00.000Z",
   digests: [digest],
-  events: digest.evidence,
   run: {
     taskKey: "news-brief:2026-12-11T08:30:00.000Z",
     status: "done",

@@ -499,10 +499,10 @@ type DecisionContext = {
 
 ### 5.8 API 与状态边界
 
-- 浏览器只访问 Web BFF：标签、订阅 CRUD、事件列表、简报列表／详情、状态与 SSE。**当前 feed 只校验 `limit`、`cursor` 格式与 `windowEnd` 可解析性，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
+- 浏览器只访问 Web BFF：标签、订阅 CRUD、当前窗口简报、运行状态与 SSE。**当前 feed 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；已移除全局事件流与 `limit`／`cursor` 分页，不支持按标签或产品类型过滤**；订阅创建／编辑的标签走受控 slug 白名单。见 §6.3。
 - 手动更新继续复用现有 `POST /api/hotspots/run`，不再造一个会重复采集的 `/news/run`。
 - data-service → Web 的内部回调仍带 ingest token；**当前为「事件 ingest」与「简报生成并落库」两个回调**，没有独立的简报 prepare 再 ingest 三阶段；Web 是唯一业务库写方。
-- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按现有 `windowEnd` 重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。
+- SSE 新增 `news-event`、`news-brief` 事件类型；SSE 只作提示，数据库是事实源。**当前收到事件后按当前视图（日期或最新）重新拉取整个 feed，没有按游标续传，也没有在途请求 `AbortController`；旧响应由请求序号拦住**，见 §6.3。
 - 简报幂等与运行状态落库，不依赖内存任务表；重启后仍能区分「未生成」「生成失败」「没有新事件」「预算跳过」。
 
 ### 5.9 测试与验收
@@ -636,7 +636,7 @@ A1–A9／B1–B7 的逐项代码、迁移、测试计数与门禁读数以 [FIX
 | SSE 断线补拉 | 收到事件后按当前视图（日期或最新）重新拉整个 feed；没有游标续传，也没有 `AbortController`；请求序号只防旧响应覆盖 | §5.8／§5.9 已按现值收窄；`web/app/news/NewsFeed.tsx:49-99` |
 | 历史窗口状态 | **已收口（2026-12-12）**：`date` 取北京时间当天实际最新窗口（16:30 不存在时回退 08:30），`run` 与所选窗口同源；默认窗口在最新 run 与最新 digest 中取较新者；`running` 有独立文案 | 原差异见 12-12 修复方案；`web/lib/news-feed.ts:92-116,148-156`、`web/app/news/NewsFeed.tsx:79-99,225-235` |
 | 分来源失败上屏 | 采集级／分来源错误留在 DS pipeline 结果；Web 账本只记简报生成异常，资讯页没有独立来源失败状态 | §5.6 已按现值收窄；`data-service/app/hotspot/pipeline.py:1098-1113,1208-1216`、`web/lib/news-feed.ts:32-42` |
-| feed 参数校验 | 校验 `limit`、`cursor` 格式、`windowEnd` 可解析性与 `date`（严格日历日）；`date` 与 `windowEnd` 互斥；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:18-46` |
+| feed 参数与体积 | 校验 `windowEnd` 可解析性与 `date`（严格日历日），二者互斥；确认仓库外无消费者后移除全局 `events` 与 `limit`／`cursor`，响应只含订阅、当前窗口简报、运行状态与覆盖说明；仍不支持按标签或产品类型过滤 | §5.8 已按现值改写；`web/app/api/news/feed/route.ts:8-38`、`web/lib/news-feed.ts:44-54,107-180` |
 | A8 与测试清单 | 固定 bad-case 实际 **11** 条，`quality-cases.test.ts` 为 13 项测试；文档曾写 12 条。`investor-profile-context.test.ts` 不存在，注入预算测试在 `investor-profile.test.ts` | §6.1 与测试清单按此校正；`web/quality/bad-cases.json`、`web/lib/quality-cases.test.ts:35-54,71-108`、`web/lib/investor-profile.test.ts:176-192` |
 
 ## 7. 端到端验收样例

@@ -9,7 +9,7 @@ export default async function NewsPage() {
   let initialFeed = null;
   let initialError: string | null = null;
   try {
-    initialFeed = await getNewsFeed({ limit: 20 });
+    initialFeed = await getNewsFeed();
   } catch (e) {
     initialError = e instanceof Error ? e.message : "资讯加载失败";
   }

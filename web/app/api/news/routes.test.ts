@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ingest = vi.fn(async () => ({ inserted: 1 }));
 const brief = vi.fn(async () => ({ status: "done" }));
-const feed = vi.fn(async () => ({ subscriptions: [] }));
+const feed = vi.fn(async (..._args: unknown[]) => ({ subscriptions: [] }));
 const retention = vi.fn(async () => ({ evidenceLinks: 0 }));
 
 vi.mock("@/lib/news-ingest", () => ({ ingestNewsItems: (...a: unknown[]) => ingest(...(a as [])) }));
@@ -63,12 +63,12 @@ describe("R23 / B4–B7 API 边界", () => {
     expect(brief).toHaveBeenCalledTimes(1);
   });
 
-  it("feed 只接受 1..50 的 limit 与白名单游标", async () => {
-    expect((await feedGet(req({}, {}, "limit=0"))).status).toBe(400);
-    expect((await feedGet(req({}, {}, "limit=51"))).status).toBe(400);
-    expect((await feedGet(req({}, {}, "cursor=bad cursor!"))).status).toBe(400);
-    expect((await feedGet(req({}, {}, "limit=20&cursor=abc"))).status).toBe(200);
-    expect(feed).toHaveBeenCalledTimes(1);
+  it("feed 不再提供 events 分页，limit／cursor 被忽略", async () => {
+    expect((await feedGet(req({}, {}, "limit=0"))).status).toBe(200);
+    expect((await feedGet(req({}, {}, "cursor=bad cursor!"))).status).toBe(200);
+    const arg = feed.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg).not.toHaveProperty("limit");
+    expect(arg).not.toHaveProperty("cursor");
   });
 
   it("feed 的 date 严格校验，且不得与 windowEnd 同时出现", async () => {
