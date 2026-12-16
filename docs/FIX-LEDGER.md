@@ -8,7 +8,7 @@
 | 项 | 当前结论 |
 |---|---|
 | 轮次 | **CR10**；CR10-52、CR10-53 已结清；**CR10-54／55／56 已闭**。**R22 A1–A9／R23 B1–B7 已装载并真实链路验证**（`r22r23-1211-cand`，迁移 14）。**12-12 五批计划（摘要卡／最新资讯区块／采集账与来源失败上屏／LLM 用量账本／设计稿差异收口）已全部实施、已装载**：正式 DS＝Web＝`r23r24-1212-cand`，迁移 **15**；第一回退＝`r22r23-1211-cand`。详见 §12-12。 |
-| 已有证据 | round4 七套 ALL DONE、真实 LLM 与完整研报已通过、正式库完整性 `ok`／冒烟 8/8；网络加固 11-24 落地。11-25／11-30 自然窗口各四项全过；12-01～12-13 的 CR10-52／53／54／55／56、四包装载、B2 补传与旧栈清理、**12-11 R22／R23 实施＋装载＋真实链路验证**、**12-12 去重、小修、订阅标签校验与五批计划**、**12-13 R21 修复后首个自然复跑＋D2 消解**、**12-14 08:30 盘前自然轮 B1 第 4 条／A2／A3 三项全过**、**12-14 04:40 R21 第二日＋D2 复核**、**12-14 16:30 盘后自然轮 A1 通过**均已记账。明细见 §[已有证据明细](#已有证据明细)。 |
+| 已有证据 | round4 七套 ALL DONE、真实 LLM 与完整研报已通过、正式库冒烟 8/8、网络加固 11-24；11-25／11-30 自然窗口各四项全过；12-06 四包装载、12-08 W4 自然命中、12-09 CR10-56 装载复探、12-11 R22／R23 实施装载与真实链路验证、12-12 五批计划装载与验收尾款三笔、12-13／12-14 无人值守与自然轮（R21 连续两日、D2、B1 第 4 条、A2、A3、A1）均已记账。逐项读数与边界见 §[已有证据明细](#已有证据明细) 与 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。 |
 | 执行依据 | A–D 以 [全新空卷初始化与分级验收方案](history/2026-11-15-全新空卷初始化与分级验收方案.md) 为准；**E 的验收口径自 2026-11-24 起由 [CR10-46 双轨验收方案](history/2026-11-24-CR10-46-双轨验收与带缺口推进方案.md) 承接**（E 拆内部/外部双轨、带缺口推进、时间盒），11-15 原文保留不删。操作前先读全局护栏，每步独立留证。 |
 | 当前动作 | **12-14 16:30 post-market 自然轮：A1 通过**（`retention.ok=true`、有 `cutoff`、`trigger=post-market`；四类计数 0 属预期）⇒ **8/9 已结，只剩 A4（被动）**；判据见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。**12-14 04:40 R21＋D2 已回填**：R21 连续第二日准点、`EXIT 0`、远端 12 份；D2 继续 `daily/ok`；`Product` 45,962→46,002 已查清（fund +41/-1，`004076` 下榜），46,002 为新基线。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`／digest 全 `degraded`，另记不归因。12-14 02:00 同步 `partial_failed` 属来源健康账。**未为凑绿做任何伪造**。 |
 | 目标形态 | 个人本机使用；本机 Docker Compose 为最终日常运行形态，仅回环访问，不对公网开放。开发与 Docker 不得同时写同一数据库。空库初始化后在单独授权的白天窗口做首次全量同步/行情刷新，不必等 02:00；完整七套写独立验收副本，不直接写日常正式卷。 |
@@ -19,265 +19,137 @@
 
 ### 已有证据明细
 
-- **round4 七套 ALL DONE**：18/18、25/25、65/65、37/37、23/23、26/26、18/18，真实 LLM 与 A 股/美股完整研报已通过。
-- **正式库（2026-12-12 装载后现值）**：迁移 **15**、完整性 `ok`、冒烟 **8/8**；`Product=45,962`、`NewsItem=52`、`ChatMessage=99`、`HotspotDigest=173`、`CollectionRun=0`、`NewsBriefRun=2`。（12-06 装载后曾为迁移 12／`Product=45,924`／`HotspotDigest=123`。）
-- **11-25 自然窗口四项全过**：见 [11-25](history/2026-11-25-自然窗口全过与E-调度闭环.md)。
-- **11-30 自然窗口四项全过**：02:00 同步六类 43,997（02:26 `collecting → completed`，CR10-51 结清）、03:30 备份与独立恢复、08:30 与 16:30 热点各 5/5；见 [11-30](history/2026-11-30-自然窗口与CR10-51收尾验收.md)。
-- **12-01**：CR10-52 两层通过；十枚契约重采销账；见 [12-01 报告](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md) 与 [重采报告](history/2026-12-01-CR10-44十枚契约重采.md)。
-- **12-05**：CR10-53 真实开机验证、周末星期门自然验证、R21 调用层与首次恢复实证；见 [12-05 验证](history/2026-12-05-CR10-53启动补跑DNS竞态验证.md) 与 [R21 报告](history/2026-12-05-R21备份调用层落地与周末星期门自然验证.md)。
-- **12-13 无人值守复核（首格）**：R21 **修复后首个自然复跑通过**（准点 04:30:01、`LastTaskResult=0`、`python 采用 …venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag 11 份、`sha256` 独立复算一致）；**D2 消解**（03:30 自然 `daily`、`trigger=daily`、`ok=true`、`judge_backup_fresh` 判 `problems=[]`）⇒ 装载前置第 8 条从此自然转绿。同窗口顺手读到 12-13 02:00 同步 `partial_failed`（`stock` 整源不可用＋新浪降级超时、补试 `exhausted`），按来源健康账入账、旧数据保留。逐项读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
-- **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS；停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过。该轮 `trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。逐项读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
-- **12-14 04:40 无人值守第二格**：R21 连续第二日自然通过（准点 04:30:01、`LastTaskResult=0`、`python 采用 …venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag **12 份**、`sha256` 独立复算一致）；**D2 继续 `daily/ok`**（03:30、`trigger=daily`、`ok=true`、`judge_backup_fresh` 判 `problems=[]`）。原检查点写死 `Product=45,962` 与实测 **46,002** 不符，已查明为 fund 30,759→30,799（+41/-1，`004076 国联安锐意成长混合` 下榜）、其余五类未变；按每 type 全量替换语义接受 **46,002** 为新基线，45,962 只是 12-13 快照值。明细 `.tmp/fund-diff-1214.json`。
-- **12-14 16:30 盘后自然轮（A1）**：`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0 ⇒ A1 通过，尾款 8/9。同一轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage` 99／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记；A2 判据仍由 `news-brief:2026-12-14T00:30:00.000Z` 行（北京 08:30 盘前）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
-- **12-06**：四包装载、首次开机补传；见 [装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md) 与下文 R21 明细。
-- **12-06 CR10-54**：代码修复 `8dc72d6`；tsc 0、ChatUI **12/12**、全量 Web **772/772**、完整离线门禁 `gate1-164-1206-2039.out` 六步全绿；正式 Web 切到 `cr1054-1206-cand`，真实 Chrome 两组复现通过。见 [装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md)、[修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md)。
-- **12-07／12-08 W4 与 CR10-55**：连续两天自然复现单类页误报；代码修复 `staleNotes` 的 `scope`，定向 **57/57**、全量 Web **777/777**、tsc 0，负向验证可精确翻红；**12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35 Web-only 装载**，15:36 复探：`type=hk` 只剩本类 `degraded`、`type=stock` 只剩本类 `failed`、`type=all` 仍报 stock／bond `failed`，冒烟 **8/8**。12-08 B2 旧脚本补传后复核阶段误杀，加固脚本复核通过并前移台账；同日清理旧 verify／accept 栈、容器与卷。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
-- **12-08 工程卫生**：清理 2,057 个合成测试临时目录（根 69／`data-service/` 1,988）；`scripts/gate.mjs` 把 DS 子进程临时目录隔离到 `.tmp/gate` 并跑后清理；C42／C43 登记 npm 锁文件与测试临时目录边界。完整门禁 `gate1-166-1208-1824.out` 全绿，跑后两处新增测试目录均为 0。见 [工程卫生收尾](history/2026-12-08-未闭环盘点与工程卫生收尾方案.md)。
-- **12-09 CR10-56**：基金空态/行业配置 partial；DS 定向 160/160＋21/21、Web 全量 787/787、tsc 0，`gate1-170-1209-1910.out` 全绿；C34 五条反向验证均精确翻红后还原。**已装载并复探**：DS／Web `cr1056-1209-cand`（`32857529887d`／`7af7318f5163`），隔离 35/35、冒烟 8/8；`018392` 当前不冷却态两处灰色空态，本机与 Tailscale 入口一致。见 §[12-09 CR10-56](#2026-12-09-cr10-56-基金空态与行业配置-partial已装载并复探)。
-- **12-11 R22／R23 实施**：实施前 `HEAD=056d3a3`；双容器 `healthy`、`RestartCount=0`，正式库 `integrity=ok`、16 表、迁移 12、`Product=45,972`、`HotspotDigest=158`。同日完成 A1–A9／B1–B7，`gate1-173-1211-1647.out` 六步全绿；新增迁移 `20261211090000_r22_investor_memory`、`20261211120000_r23_news_subscription`。**实施当时未构建／未装载，正式服务仍为 `cr1056-1209-cand`；同日后续装载与真实链路验证见 §12-11**。阶段 C 等 7／30 天真实历史。见 §[12-11 R22／R23 实施与离线门禁](#2026-12-11-r22r23-实施与离线门禁)。
-- **12-12 重复轮子去重**：`/api/quote` 改走 `dsGet`（保留 400／501 透传、其余非 2xx→502、超时／不可达→503，预算仍为 `QUOTE_TIMEOUT_MS`）；五处 ingest POST 收敛到 `requireIngestToken`。定向 **61/61**、tsc 0；门禁 `gate1-188-1212-1400.out` 全绿（Vitest **936/936**、DS **1823/1823**、docs NEW=0／断链 0）。三处反向验证精确翻红后还原；**未装载**，正式服务仍 `r22r23-1211-cand`。见 §[12-12 去重](#2026-12-12-重复轮子去重与-ingest-守卫收敛已装载)。
-- **12-12 搜索状态与资讯窗口小修**：搜索缓存键纳入排序、深链页码保留、查询默认贴合度／浏览默认涨幅并同步 URL；资讯 `date` 取北京时间当天实际最新窗口、run 与窗口同源、时间统一北京时间、订阅操作按操作 pending；档案保存／恢复／审批拆状态并补 `role="alert"`，价格小数位收敛到 `priceDecimals`。门禁 `gate1-193-1212-1617.out` 全绿（Vitest **960/960**、DS **1823/1823**、docs NEW=0／断链 0、selftest 46）；**未装载**，当时 `feed.events` 未动。见 §[12-12 小修](#2026-12-12-搜索状态与资讯窗口小修已装载)。
-- **12-12 feed 去尾**：确认仓库外无 `/api/news/feed` 消费者后，移除 `feed.events`＋`limit`／`cursor`；读取层不再查全局 `NewsItem`，路由不再解析分页参数，页面不再传 `limit=20`。门禁 `gate1-195-1212-1632.out` 全绿（Vitest **960/960**、DS **1823/1823**、docs NEW=0／断链 0、selftest 46）；**未装载**。
-- **12-12 订阅标签校验**：`validateSubscriptionTags` 要求标签组合至少含一个非 `product_type` 标签，只勾产品类型的订阅在保存入口即被拒（`web/lib/news-tags.ts`），资讯页表单同口径先拦；提交 `5027924`，门禁 `gate1-197-1212-1822.out` 全绿（Vitest **962/962**、DS **1823/1823**、docs NEW=0／断链 0）。**未装载**，正式服务仍 `r22r23-1211-cand`。见 §[12-12 订阅标签校验](#2026-12-12-订阅标签校验已装载)。
+- **早期基线**：round4 七套 ALL DONE（18/18、25/25、65/65、37/37、23/23、26/26、18/18），真实 LLM 与 A 股／美股完整研报已通过；11-25 四项与 11-30 四项自然窗口全过（[11-25](history/2026-11-25-自然窗口全过与E-调度闭环.md)、[11-30](history/2026-11-30-自然窗口与CR10-51收尾验收.md)）；12-01 CR10-52 两层验证与 CR10-44 十枚契约重采销账（[12-01](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)、[重采](history/2026-12-01-CR10-44十枚契约重采.md)）；12-05 CR10-53、周末星期门与 R21 首次恢复实证（[12-05](history/2026-12-05-CR10-53启动补跑DNS竞态验证.md)、[R21](history/2026-12-05-R21备份调用层落地与周末星期门自然验证.md)）。
+- **12-12 五批装载后快照**：正式 DS／Web `r23r24-1212-cand`，迁移 **15**、完整性 `ok`、冒烟 **8/8**；当日读数为 `Product=45,962`、`NewsItem=52`、`ChatMessage=99`、`HotspotDigest=173`、`CollectionRun=0`、`NewsBriefRun=2`（12-06 装载后曾为迁移 12／`Product=45,924`／`HotspotDigest=123`；12-13 后见下）。
+- **12-13 无人值守（首格）**：R21 修复后首个自然复跑通过（准点 04:30:01、`LastTaskResult=0`、日志 `python 采用 …venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag **11** 份、`sha256` 独立复算一致）；**D2 消解**（03:30 自然 `daily`、`trigger=daily`、`ok=true`、`judge_backup_fresh` 判 `problems=[]`）。同窗 12-13 02:00 同步 `partial_failed`（`stock` 整源不可用＋新浪降级超时、补试 `exhausted`），按来源健康账入账、旧数据保留。逐项读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
+- **12-14 04:40 无人值守（第二格）**：R21 连续第二日自然通过（准点 04:30:01、`LastTaskResult=0`、`…venv（sqlite 3.49.1）`、`EXIT 0`、远端该 tag **12** 份、`sha256` 一致）；**D2 继续 `daily/ok`**。原检查点写死的 `Product=45,962` 与实测 **46,002** 不符，已查明为 fund 30,759→30,799（+41/-1，`004076` 下榜）、其余五类未变；按每 type 全量替换语义接受 **46,002 为新基线**，45,962 只是 12-13 快照值（明细 `.tmp/fund-diff-1214.json`）。同日 02:00 同步 `partial_failed` 属来源健康账。
+- **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
+- **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
 ### 2026-12-06 自然同步
 
-2026-12-06 02:00 `daily` `partial_failed`：stock 被 W2 fail-closed（东财 `RemoteDisconnected`、旧数据保留），W3 于 02:31 后 `exhausted`；us 名单 925/925 页完成并发布 3,343；行情刷新 02:17 `partial_failed`（fund 2 个失败批次、`weakTypes=[fund]`）；周日热点按星期门正确跳过。该轮属来源健康账，不是新代码缺陷。
-
-### 2026-12-13 自然同步
-
-- **12-13 02:00 `daily` `partial_failed`**：`tookMs=237,666`；fund 30,759、bond 1,068、crypto 249、hk 4,612（HKEX 降级成功）、**stock 失败**。stock 报 `stock list unavailable: eastmoney: ProviderError: eastmoney request failed on all hosts: ('Connection aborted.', RemoteDisconnected)`，新浪诊断同为 `ak.stock_zh_a_spot 超时（120.0s）`。
-- **补试已耗尽**：`retry.state=exhausted`、`attempt=1`、`maxAttempts=1`、`types=["stock"]`，02:33:57 起试、02:42:26 收，note 原文「补试仍失败…今日不再自动重试；旧数据保留」。**旧 stock 数据保留（库内 stock=5,931），未清零**。
-- **归类**：与 12-05／12-06／12-08 同款——东财 A 股列表整源不可用且新浪降级也超时，属**来源健康账**，不是新代码缺陷。W2 fail-closed 与 W3 有界补试均按设计生效（未无限重试、未写脏数据）。
-- **不伪造自然证据**：未 `POST /sync/run?force=true`。要重跑只能记「手动演练」，不影响本行结论。
-- **本日其余腿正常**，`Product` 总数仍 45,962（六类合计一致）。
+- 12-06 02:00 `daily` `partial_failed`：stock 被 W2 fail-closed（东财 `RemoteDisconnected`，旧数据保留），W3 于 02:31 后 `exhausted`；us 名单 925/925 页完成并发布 3,343；行情刷新 02:17 `partial_failed`（fund 2 个失败批次、`weakTypes=[fund]`）；周日热点按星期门正确跳过。属来源健康账，不是新代码缺陷。
 
 ### 2026-12-07／12-08 自然同步与 W4
 
-- **12-07**：行情刷新 `partial_failed`，`weakTypes=[fund,bond,hk]`；stock 5,931／更新 5,858／失败 0，fund 30,724／25,419／2，bond 1,068／311／1（主源冷却，降级 `sina-bond`），crypto 249／248／0，hk 4,609／3,867／5。当日单类页 `/api/search?type=hk` 已读到 stock／bond `unavailable`，全量页 stock `failed`、`since=2026-11-30`——W4 第一次自然命中。
-- **12-08**：宿主 14:34 重启，同步 `startup-catchup` 14:38:29 `partial_failed`。fund 30,729、crypto 249、hk 4,607（HKEX 降级成功）；stock 失败（东财冷却，新浪 hs_a 5,582 只判不完整并拒绝），bond 失败（降级源 327 只 < 1,068×70%，旧数据保留）；us 后台任务 15:00:05 完成 925/925 页、发布 3,343，但同步轮仍以 14:38 的 `partial_failed` 为准。行情刷新 14:54:35 `partial_failed`，`weakTypes=[fund,hk]`。15:2x 装载前单类页仍报 stock／bond `unavailable`，全量页 stock `failed`（`since=2026-11-30`）、bond `failed`（`since=2026-12-06`）。根因与修复见下节 CR10-55；15:35 已装载并复探通过。
+- **12-07**：行情刷新 `partial_failed`，`weakTypes=[fund,bond,hk]`；stock 5,931／更新 5,858／失败 0，fund 30,724／25,419／2，bond 1,068／311／1（主源冷却，降级 `sina-bond`），crypto 249／248／0，hk 4,609／3,867／5。当日 `/api/search?type=hk` 读到 stock／bond `unavailable`，全量页 stock `failed`、`since=2026-11-30` ⇒ **W4 第一次自然命中**。
+- **12-08**：宿主 14:34 重启，同步 `startup-catchup` 14:38:29 `partial_failed`（fund 30,729、crypto 249、hk 4,607 降级成功；stock 因东财冷却且新浪 hs_a 5,582 只不完整被拒；bond 降级源 327 只 < 1,068×70%，旧数据保留）；us 15:00:05 完成 925/925 页、发布 3,343，但同步轮仍记 `partial_failed`；行情刷新 14:54:35 `partial_failed`，`weakTypes=[fund,hk]`。装载前单类页仍报 stock／bond `unavailable`，全量页 stock `failed`（`since=2026-11-30`）、bond `failed`（`since=2026-12-06`）。根因与修复见下节 CR10-55；15:35 已装载并复探通过。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
+
+### 2026-12-13 自然同步
+
+- **12-13 02:00 `daily` `partial_failed`**：`tookMs=237,666`；fund 30,759、bond 1,068、crypto 249、hk 4,612（HKEX 降级成功）、**stock 失败**（东财请求全主机 `RemoteDisconnected`，新浪诊断 `ak.stock_zh_a_spot 超时（120.0s）`）。补试 `retry.state=exhausted`、`attempt=1`、`maxAttempts=1`、`types=["stock"]`，02:33:57 起试、02:42:26 收；旧 stock 数据保留（库内 stock=5,931），未清零。
+- **归类与边界**：与 12-05／12-06／12-08 同款，属**来源健康账**，不是新代码缺陷；W2 fail-closed 与 W3 有界补试按设计生效。未 `POST /sync/run?force=true`（若重跑只能记「手动演练」）。本日其余腿正常，`Product` 总数仍 45,962。
 
 ### 2026-12-06 一致性审计与 CR10-54
 
-- **审计范围**：`be97227`；WP1～WP4、R18～R21 与现值文档只读抽查；未改代码、未触发业务任务或真实 LLM。
-- **结论**：四包实现与修复记录一致，未发现“文档称已实现、代码缺失”的主功能项；文档现值冲突已按审计口径收敛。完整报告见 [审计归档](history/2026-12-06-全项目一致性与文档现值审计.md)，发现原文见 [CODE-REVIEW 追加一百一十一](CODE-REVIEW.md)。
-- **CR10-54（已闭：代码修复、正式装载与真实浏览器复现）**：原缺口是 `web/app/chat/ChatUI.tsx` 的 `openSession()`／`newSession()` 只 abort 历史请求，流式 `handleEvent()` 的 `meta`／`delta`／`status`／`tool_result` 直接改共享 `sessionId`／`items`，切换／新建／删除当前会话后旧流仍写入。
-- **修法**：新增 `streamSeqRef`／`streamAbortRef` 与 `stopStream()`；`openSession()`／`newSession()`（含删除当前会话）先作废旧流；`send()` 每轮分配序号与 `AbortController`，`fetch` 带 `signal`，`handleEvent()`、读取循环、`catch`、`finally` 均按 `live()`／序号守卫；卸载时 abort。迟到事件不再写新界面，旧流收尾不再覆盖新流状态。
-- **测试与验证**：新增可控 SSE reader 与两组用例——“A 流式返回中切到 B”“删除流式中的当前会话”；ChatUI **12/12**、全量 Web **772/772**、tsc 0；完整离线门禁 `gate1-164-1206-2039.out`（树 `8dc72d6`）六步全绿。正式 Web 于 12-06 20:55 切到 `cr1054-1206-cand`（`327ab5cb…`），DS 未动；真实 Chrome 两组通过：A 的 POST 在 7.6 秒时 `ERR_ABORTED`，等待 12 秒后 B 未被 A 的迟到事件改写；删除流式中的当前会话时 POST 在 5.2 秒时 `ERR_ABORTED`、DELETE 200，界面保持空态。**边界**：本次实测中服务端生成随客户端 abort 停止，A 留下工具消息、最终 assistant 为空；这只证明旧流不再展示或写入新会话，不承诺取消后 A 一定得到完整回答，也不等同于四包生产自然轮。见 [装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md)。
+- **审计（`be97227`）**：WP1～WP4、R18～R21 与现值文档只读抽查未发现“文档称已实现、代码缺失”的主功能项，文档现值冲突已收敛；未改代码、未触发业务任务或真实 LLM。见 [审计归档](history/2026-12-06-全项目一致性与文档现值审计.md) 与 [CODE-REVIEW 追加一百一十一](CODE-REVIEW.md)。
+- **CR10-54 已闭**：原缺口是 `openSession()`／`newSession()` 只 abort 历史请求，旧流事件仍改共享 `sessionId`／`items`。修法为 `streamSeqRef`／`streamAbortRef`／`stopStream()` + `AbortController`，流事件、读取循环、`catch`／`finally` 均按 `live()`／序号守卫，卸载 abort；ChatUI 12/12、全量 Web 772/772、tsc 0，门禁全绿；正式 Web 12-06 20:55 切 `cr1054-1206-cand`，真实 Chrome A→B 与删除流式中当前会话两组通过。
+- **CR10-54 边界与证据**：服务端生成随客户端 abort 停止，A 留下工具消息、最终 assistant 为空；只证明旧流不再展示或写入新会话，不承诺取消后完整回答，也不等同四包生产自然轮。见 [装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md)、[修复方案](history/2026-12-06-CR10-54流式会话竞态修复方案.md)。
 
 ### 2026-12-08 CR10-55 单类页误报（已装载并复探通过）
 
-- **现象**：12-07、12-08 连续两天，`/api/search?type=hk` 的 `stale` 出现 stock／bond `unavailable`（`since` 为空），同刻 `/api/search?type=all` 的 stock 仍为 `failed`、`since=2026-11-30`。同一份同步状态在单类页被读成“从未有数据”，在全量页才说真话。
-- **根因**：`browseProducts()` 单类页只查本类 freshness 行，`staleNotes()` 却按全名单遍历；`!row` 分支把“本页没查他类”误判成“库里从未有过数据”。
-- **修法**：`staleNotes()` 增加第 4 个参数 `scope`，只遍历 `BROWSE_TYPES.filter((t) => scope.includes(t))`；`browse.ts` 单类页传 `[opts.type]`、全量页传 `BROWSE_TYPES`。判据位 `todayFailure`／`todayDegradedNote` 不变。
-- **测试**：新建 `web/lib/browse.test.ts` 3 例，`sync-state.test.ts` 增 2 例；定向 **57/57**、全量 Web **777/777**、tsc 0；完整离线门禁 `gate1-165-1208-1529.out` 六步全绿。负向验证：去掉 `browse.ts` 第 4 个实参后测试精确红出他类 `unavailable`。
-- **装载与复探**：12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35:29 Web-only 装载；DS 容器与启动时刻未动，Web `healthy`、`RestartCount=0`。15:36 复探：`/api/search?type=hk` 只剩本类 `hk:degraded`（`since=2026-12-08`），他类 `unavailable` 消失；`/api/search?type=stock` 只剩本类 `stock:failed`（`since=2026-11-30`）；`/api/search?type=all` 仍报 stock `failed`＋bond `failed`；冒烟 **8/8**。该复探不替代四包生产自然轮。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
+- **根因与修法**：`staleNotes()` 按全名单遍历，却只查了单类 freshness 行，把“本页没查他类”误判为“库里从未有数据”；增加第 4 个参数 `scope`，单类页传 `[opts.type]`、全量页传 `BROWSE_TYPES`。定向 57/57、全量 Web 777/777、tsc 0；去掉第 4 个实参时负向验证精确翻红。
+- **装载与复探**：12-08 15:34 构建 `cr1055-1208-cand`，15:35 Web-only 装载；`type=hk` 只剩本类 `degraded`（`since=2026-12-08`），`type=stock` 只剩本类 `failed`（`since=2026-11-30`），`type=all` 仍报 stock＋bond `failed`，冒烟 8/8。该复探不替代四包生产自然轮。见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
 
 ### 2026-12-08 工程卫生收尾（测试临时目录与本地 pnpm 边界）
 
-- **测试临时目录清理**：逐项按白名单核对后，删除仓库根 69 个、`data-service/` 1,988 个，共 **2,057 个**合成测试临时目录（2,657 个文件、3,864,873 B）；`web/pnpm-lock.yaml`、`web/pnpm-workspace.yaml` 保留。未使用 `git clean` 或通配删除，未触碰正式 `runtime/`、数据库、`backups/`。
-- **门禁隔离**：`scripts/gate.mjs` 为 DS 子进程注入 `TEMP`／`TMP`／`TMPDIR=.tmp/gate`，跑前重建、跑后清理，堵住 `tempfile` 回落到仓库根或 `data-service/` 的路径。约束登记为 [CONSTRAINTS C43](CONSTRAINTS.md)；单套件仍应显式传 `dir` 或复用同一环境变量。
-- **pnpm 边界**：正式 Node 依赖只认 `web/package-lock.json`（npm）；两份 pnpm 文件留在本机并被 `.gitignore` 挡住，不提交、不用于 Docker／正式构建。约束登记为 [CONSTRAINTS C42](CONSTRAINTS.md)。
-- **门禁回执**：`gate1-166-1208-1824.out` 六步全绿——tsc 0、Vitest **777/777**（77 文件）、DS **46 套 1771/1771**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0；用时 97s。跑后仓库根与 `data-service/` 新增测试目录均为 **0**，`.tmp/gate` 已清理。
-- **归类收尾**：CR10-55 与 W4 从开放表移除，保留已闭索引及证据。方案与完整执行记录见 [12-08 工程卫生收尾](history/2026-12-08-未闭环盘点与工程卫生收尾方案.md)。
+- 按白名单清理 2,057 个合成测试临时目录（根 69／`data-service/` 1,988，共 2,657 文件、3,864,873 B）；未用 `git clean` 或通配删除，未碰正式 `runtime/`、数据库、`backups/`。`scripts/gate.mjs` 为 DS 子进程注入 `TEMP`／`TMP`／`TMPDIR=.tmp/gate`，跑前重建、跑后清理，登记为 [CONSTRAINTS C43](CONSTRAINTS.md)。正式 Node 依赖只认 npm 的 `web/package-lock.json`，两份本机 pnpm 文件被 `.gitignore` 挡住、不提交不用于 Docker／正式构建（C42）。门禁全绿，跑后两处新增测试目录均为 0。见 [工程卫生收尾](history/2026-12-08-未闭环盘点与工程卫生收尾方案.md)。
 
 ### 2026-12-09 CR10-56 基金空态与行业配置 partial（已装载并复探）
 
-- **现象**：12-09 17:07（北京时间）打开 `018392`（南方上海金 ETF 联接 C），持仓区 amber「持仓数据不可用（fund holdings failed: 018392 (None)）」、行业区 amber「行业配置不可用（eastmoney cooling down (rate-limited)）」。
-- **根因**：
-  - ① 持仓走 `_ak_request`（akshare-obs 族，不被东财熔断拦），2026／2025 两年 `fund_portfolio_hold_em` 都正常返回空表；旧实现走完循环后把仍为 `None` 的 `last_err` 拼进错误串，页面只能把结构性空态标成 amber。
-  - ② 行业走 `_em_ak_request`（东财族），报告清单＋行业配置两次年份共 3 发全被冷却拒绝，`reports`／`industry` 都空 → `ProviderError`；东财 7 日窗 `granted=341/denied=978`，冷却频繁是常态。
-  - ③ 报告清单成功、行业腿失败时旧实现仍回 `degraded=false`／`note=null`，页面会把"这一轮取不到"说成"未披露"。上游事实：`HYPZ` 对 `018392` 2024／2025／2026 三年 `QuarterInfos: []`，该基金行业配置本身未披露。
-  - **装载复探又抓到第二层**：非冷却时行业腿仍抛 pandas `Length mismatch: Expected axis has 1 elements, new values have 17 elements`；原始请求实测 `018392` 2026／2025 均 HTTP 200、`QuarterInfos: []`——akshare 在空表时先建 1 列再套 17 个列名，必然抛错，这是“上游明确答空”，不是取数失败。
-- **修法（DS）**：`get_fund_holdings` 仅在两年都明确答空且零异常时返回 `{holdings: [], quarter: null}`，空结论缓存 30 分钟（`FUND_HOLDINGS_EMPTY_TTL`，失败不缓存）；一年失败一年空仍抛错且原因可读，不再出现 `(None)`。`get_fund_report` 在报告成功、行业腿失败时带 `industryNote`，`degraded` 仍为 false，且 partial 不写 6 小时缓存；另把行业腿中**仅这一种** `Length mismatch`（消息同时含 `Expected axis has`）映射为“明确答空”，其他异常仍走 `industryNote`。
-- **修法（Web／MCP）**：新增 `lib/fund-holdings.ts` 三态（ok／empty／unavailable），页面持仓空态改灰色陈述、行业按 `industryNote` 判 amber「不可用」；MCP `get_fund_holdings` 空但未降级回 `ok:true`，`get_fund_report` 摘要按 `industryNote` 说"行业配置获取失败"。空态文案＝「该基金未披露股票持仓（ETF 联接基金通常只持有目标 ETF）」。
-- **测试与门禁**：DS 定向 `test_p2_m8.py` 160/160、`test_p6_fund_report.py` **21/21**（新增 2 条 Length mismatch 空表用例）；Web 定向 51/51（新增 `fund-holdings.test.ts` 6 例、`fund-industry.test.ts` 1 例、`gateway.test.ts` 3 例）；完整离线门禁 `gate1-170-1209-1910.out` 全绿（tsc 0、Vitest 787/787、DS 46 套 **1785/1785**、docs NEW=0／KNOWN=0/0、断链 0）。C34 反向验证：去掉空结论缓存 ⇒ 缓存用例红；partial 照写缓存 ⇒ "部分失败不写缓存"红；去掉 `industryNote` 分支 ⇒ 行业三态红；`empty` 改回 `unavailable` ⇒ 持仓空态红；去掉 Length mismatch 分支 ⇒ 两条新增用例精确翻红——均已还原。
-- **装载前置**：`deploy-guard-preflight-20261210.json` **9 PASS／1 STOP**——第 8 条最新备份为 12-09 00:01 `startup-catchup`（`dev-20261209-000104.db`，77.3 MB，`integrity=ok`、Product 45,927、迁移 12、SHA-256 `8303f145…`），经主人明确批准作**一次性回退安全点**，不冒充自然 `daily`。隔离 **35/35**。
-- **切换与比对**：正式 DS／Web 切到 `cr1056-1209-cand`（DS `32857529887d`，StartedAt 19:00:32；Web `7af7318f5163`，StartedAt 18:53:40，均北京时间），均 `healthy`、`RestartCount=0`；冒烟 **8/8**；`compare` **18 PASS／2 FAIL**，两项为已知非回归（Web 有意切换；CR10-53 第 11 条的 `sync-refresh-state.json` 是 09:34:03 装载前旧文件，非本次新增）。DS 在首次切换后因上述 Length mismatch 修复又重建一次，最终正式 DS 即 `328575…`；Web 未再重建。
-- **复探**：`/fund/holdings?code=018392` → 200、`degraded=false`、`holdings=[]`、`quarter=null`；`/fund/report?code=018392` → 200、`degraded=false`、`reports=8`、`industry=null`、**无 `industryNote`**；二次调用分别 2 ms／1 ms（空结论与 6 小时缓存均命中）。`/product/fund/018392` 本机与 `https://leo-pc.tailaa3e61.ts.net/product/fund/018392` 均含「该基金未披露股票持仓（ETF 联接基金通常只持有目标 ETF）」与「行业配置未披露」，不含「持仓数据不可用」「行业配置不可用」。冷却／partial amber 未取得自然窗口，仅由单测覆盖。
-- **契约**：`/fund/report` 新增**可选**键 `industryNote`，不进 `requiredTop`；按闸2 纪律把 12-01 十枚快照登记进 `KNOWN_STALE_SNAPSHOTS`（键面只有 `/fund/report` 多这一枚），待下次人工窗口 `window_contract.py --live --write` 重采后整块销账。本次装载未重采现场契约。
-- **边界**：本轮只证当前不冷却态与代码／离线／隔离／冒烟；不证明冷却时真实页面为 amber，也不替代四包生产自然轮。正式库 `integrity=ok`、迁移 12、六类行数与 `runs=0` 未变；未触发同步／热点／备份／恢复。
+- **现象与根因**：`018392` 持仓区 amber「持仓数据不可用」、行业区 amber「行业配置不可用」。① 持仓 `fund_portfolio_hold_em` 两年正常返回空表，旧代码仍把 `last_err`（`None`）拼进错误串；② 行业走东财冷却（7 日窗 `granted=341/denied=978`），报告清单＋行业配置全被拒且上游对 2024／2025／2026 三年 `QuarterInfos: []`，旧实现把取不到说成“未披露”；③ 装载复探又抓到第二层：非冷却时行业腿仍抛 pandas `Length mismatch: Expected axis has 1 elements, new values have 17 elements`——akshare 空表先建 1 列再套 17 列名，属“上游明确答空”而非取数失败。
+- **DS 修法**：`get_fund_holdings` 仅两年都明确答空且零异常时返回 `{holdings: [], quarter: null}`，空结论缓存 30 分钟（`FUND_HOLDINGS_EMPTY_TTL`），失败不缓存；一年失败一年空仍抛错且原因可读。`get_fund_report` 报告成功、行业腿失败时带 `industryNote`、`degraded` 仍 false，且 partial 不写 6 小时缓存；仅把消息含 `Expected axis has` 的该种 `Length mismatch` 映射为明确答空，其他异常仍走 `industryNote`。
+- **Web／MCP 与文案**：`lib/fund-holdings.ts` 三态（ok／empty／unavailable），持仓空态灰色陈述、行业按 `industryNote` 判 amber「不可用」；MCP 持仓空但未降级回 `ok:true`，报告摘要按 `industryNote` 说“行业配置获取失败”。空态文案＝「该基金未披露股票持仓（ETF 联接基金通常只持有目标 ETF）」。
+- **验证**：DS 定向 `test_p2_m8.py` 160/160、`test_p6_fund_report.py` 21/21；Web 定向 51/51；离线门禁全绿；C34 五条反向验证（去掉空结论缓存、partial 写缓存、去掉 `industryNote`、empty 改 unavailable、去掉 Length mismatch 分支）均精确翻红后还原。装载前置 9 PASS／1 STOP，经主人批准以 12-09 00:01 `startup-catchup` 备份（77.3 MB、`integrity=ok`、Product 45,927）作一次性回退安全点（不冒充 `daily`）；隔离 35/35、冒烟 8/8；正式 DS／Web 切 `cr1056-1209-cand`（`32857529887d`／`7af7318f5163`，均 healthy、RestartCount=0）；`compare` 18 PASS／2 FAIL 为已知非回归。
+- **复探与开放边界**：`018392` 当前不冷却态 `/fund/holdings` 200／`degraded=false`／`holdings=[]`、`/fund/report` 200／`degraded=false`／`reports=8`／`industry=null`／无 `industryNote`；本机与 Tailscale 产品页均显示灰色空态文案、不含“不可用”，二次调用命中缓存。**冷却／partial amber 自然窗口未取得**，仅单测覆盖；契约新增**可选**键 `industryNote`（不进 `requiredTop`），按闸2 将 12-01 十枚快照登记进 `KNOWN_STALE_SNAPSHOTS`（仅 `/fund/report` 多此键），待下次人工窗口 `window_contract.py --live --write` 重采后整块销账。本轮未触发同步／热点／备份／恢复，不冒充四包自然轮。
 
 ### 2026-12-11 R22／R23 实施与离线门禁
 
-- **范围**：同日先只读复核现值、定稿 R22／R23 范围与落地计划，**随后按定稿方案实施 R22 A1–A9 与 R23 B1–B7**，并跑完整离线门禁。**未跑真实采集／LLM／研报／热点／备份／恢复／B2 上传**，也未重建或装载容器。门禁回执 `gate1-173-1211-1647.out` 全绿：tsc 0、Vitest **908/908**（91 文件）、DS **48 套 1823/1823**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0。
-- **仓库与容器**：实施前 `git status` 干净，`HEAD=056d3a3`，`dev...origin/dev` 同步。DS／Web 均 `healthy`、`RestartCount=0`，`StartedAt=2026-12-11T05:24:40Z`（北京时间 13:24:40）；镜像 ID 与 `cr1056-1209-cand` 一致（DS `32857529887d`／Web `7af7318f5163`）。**本轮代码未装载，正式服务仍是该镜像**。
-- **健康**：Web `/api/health` 为 `status=ok`、`db=ok`；`daily-2026-12-11` 为 `outcome=completed`，北京时间 09:00:26 结束。DS `/health` 为 `ok`、version `0.5.0`、`abandonedWatchdogs=0`、`inflightWatchdogs=0`、`ingestTokenConfigured=true`；dbBackup `lastRun=2026-12-10T14:16:18+08:00`、`nextRun=2026-12-12 03:30`。
-- **12-11 行情刷新**：stock `5,931／更新 4,571／失败批次 13`；fund `30,763／24,585／3`；bond `1,068／151／6`；crypto `249／248／0`；hk `4,618／4,551／0`。stock／fund／bond 有失败批次，按 E-数据来源健康账记录，**不写成六类全绿**；`lastCompleted` 的 stock 仍为 12-10、bond 仍为 12-08。
-- **正式库**：`integrity=ok`、16 表、迁移 12；`Product=45,972`、`HotspotDigest=158`、`Product_fts=45,972`、`ChatSession=2`、`ChatMessage=57`、`ResearchReport=1`、`Watchlist=2`、`SearchClickLog=8`、`KlineDaily=2,479`、`Product_snapshot_publication=16`。12-09 记录中的 `Product=45,925`／`HotspotDigest=143` 是当时读数，不是现值。
-- **Tailscale 未就绪**：服务进程为 `Running`，但 14:02 `tailscale status --json` 为 `BackendState=NoState`、无 Tailscale IP、`Online=false`；`tailscale serve status` 报 `No serve config`。异地入口本轮未复验，**不据此删除 12-09 的 `tailscale serve` 配置记录**；待下次登录后复核。
-- **R21 补传失败**：`backups/state.json` 最后成功本地备份 `2026-12-10T14:16:18+08:00`，`kept=7`，`dev-20261210-141607.db` 81,063,936 B；计划任务 `InvestManager-B2Upload` 12-11 08:44:47 运行，`LastTaskResult=2`；`backups/upload.log` 显示 12-10、12-11 两次均因 `python.exe` 未找到（Windows Store alias）`EXIT 2`。**上次成功上传为 12-09 09:40，远端在管 6 份；12-10 快照尚未上传**。本轮未触发上传、未改脚本；下次计划 12-12 04:30。
-- **R22 实施（A1–A9）**：研报证据有界返回、`serialize-tool-result.ts` 结构化压缩、深度研究单触发、回答契约、`task` 通知去重；迁移 `20261211090000_r22_investor_memory`（`UserProfile` 单行 `default`＋`ProfileChange`＋`ChatSession.decisionContext`）配 `investor-profile.ts`／`decision-context.ts`／`/api/profile`／`/settings/profile`；A8 固定 **11** 条 bad-case（12-11 实施记录中的 12 为当时误记，现值以 11 为准）＋手动评估脚本；A9 默认 `hybrid`＋温度 env 覆盖。逐套读数见 [12-11 实施记录](history/2026-12-11-R22R23实施与离线门禁.md) §2。
-- **R23 实施（B1–B7）**：迁移 `20261211120000_r23_news_subscription`（15 张表，`ThemeSnapshot`／`Scenario` 仅建表）；受控标签种子＋规则分类（模糊词只进 `candidates`）、订阅 ≤10、URL 哈希去重、简报幂等与预算、证据校验与客观降级、90 天清理；BFF `/api/news/*`＋`/news` 页面；DS 截断前事件投影与 ingest／brief 回调，不改热点 25 条契约。逐套读数见实施记录 §3。
-- **门禁**：`node scripts/gate.mjs --offline` 六步全绿，回执 `data-service/runtime/gate1-173-1211-1647.out`；docs 收口后提交树 `f0c9104`（`dirty=0`）回执 `gate1-174-1211-1650.out` 同样全绿。`npx prisma validate`／`generate` 通过。未执行真实采集、真实 LLM、真实研报、热点、备份、恢复或 B2 上传，也未重建／装载容器。
-- **提交**：`2beba70`（A1–A5／A8–A9）、`30610b8`（A6–A7＋R22 迁移）、`778a12b`（R23 B1 迁移）、`90053f2`（R23 B2–B7）、`6c28152`（DS 投影与回调）；docs 单列一笔。迁移与代码分开提，未用 `git add -A`。
-- **剩余待定与边界**：R23 阶段 C（7 天周比较、30 天主题快照、条件式情景）需真实历史，当前只建表不产出，禁止合成事件补齐；真实 LLM A/B 与 bad-case 评估只留手动脚本，不进离线 CI。
-
-#### 装载与真实链路验证（同日，已装载）
-
-- **装载**：候选 `invest-manager-web:r22r23-1211-cand`／`invest-manager-data-service:r22r23-1211-cand`；隔离验收 `config 10/10`＋`run 35/35`（`isolated-r22r23-1211.out`）；前置 9 PASS／1 STOP（第 8 条 `startup-catchup ≠ daily`）。经主人授权，以在线备份 `dev-20261211-173221.db`（`integrity=ok`、`Product=45972`、迁移 12、SHA-256 `1407cfdd…`）作**一次性回退安全点**，不冒充自然 `daily`。先 Web 后 DS，均 `--no-deps --force-recreate`；`prisma migrate deploy` 应用 `20261211090000_r22_investor_memory`、`20261211120000_r23_news_subscription`，迁移 12→14。
-- **装载后不变量**：`integrity=ok`、33 表、迁移 14、`Product=45,972` 未变；六类行数逐类一致；同步 02:00／备份 03:30 调度与 `SCHEDULERS_ENABLED=1` 未变；`runs=0`、代理为空。`compare` 5 条 FAIL 全部归因为预期或前提不成立（迁移落地、本轮两次真实热点 163→173、安全点是本轮自建、Web 有意切换、第 11 条前后读数完全相同且文件 mtime 早于装载）。
-- **修掉的两个真实缺陷**（都不是装载引起，离线测试未覆盖，真实链路一轮暴露）：
-  1. **简报窗口错位**（`web/lib/news-brief.ts`）：简报是热点 pipeline 最后一阶段，`lastSeenAt` 系统性晚于 `_brief_window_end` 给出的 `windowEnd`，旧实现 `lte: windowEnd` 把本轮自写事件全部排除 ⇒ 每期都记成 `no-new-events`，简报永不产出。改为上界取 `max(windowEnd, now)`，**幂等键仍用 `windowEnd`**；另加「窗口起点之前的事件仍不计入」防连带放宽下界。
-  2. **决策上下文漏抽＋误抽**（`web/lib/decision-context.ts`＋`web/app/api/chat/route.ts`）：只认阿拉伯数字与「已经持有」，用户明说的「三年」「仓位两成」「我持有」全漏并被写进 `missing` 反问；约束子串匹配把「要不要继续拿」「能不能补仓」里的否定词当约束。改为中文数字／成数／口语持有都能抽、疑问短语与问句不记为约束，且 `missing` 只列「本轮没说且档案里也没有」的项。
-- **修复后真实链路复验**：`10:00Z` 那轮 `eventCount=19／generatedCount=4／skippedCount=1／llmCalls=1`，4 条简报均 `degraded=false`、`model=deepseek-flash`，18 条 `EvidenceLink` 与 `evidenceIdsJson` 完全一致、无悬空引用；红利订阅跳过是该窗口无红利事件（数据事实）。`/news` SSR 200 渲染真实摘要正文；保留清理 90 天 0 删除、`days=3` 400、无 token 401。`/api/profile` 读写与白名单／枚举校验通过（`version` 1→2，两条 `applied`）；普通行情查询 `decisionContext=null`；决策对话落库 `horizon=3y`／`weightPct=20`／`held=true`／`constraints=[]`／`missing=[]`。逐项读数见 [装载记录](history/2026-12-11-R22R23装载与真实链路验证.md)。
-- **证据与边界**：两条缺陷各有回归测试并做过反向验证（回退修复后精确翻红、还原后通过）；全量 `916/916`（较装载前 908 增 8 条）；门禁 `gate1-177-1211-1838.out` 全绿；冒烟 8/8。本次是**一次手动触发**，不替代 08:30／16:30 定时窗口的自然证据；未跑 B2 上传、未做恢复演练、未动卷、未跑 R23 阶段 C。详细读数见 [12-11 装载与真实链路验证](history/2026-12-11-R22R23装载与真实链路验证.md)。
+- **范围与门禁**：同日定稿并实施 R22 **A1–A9** 与 R23 **B1–B7**；离线门禁全绿（tsc 0、Vitest 908/908、DS 48 套 1823/1823、docs `NEW=0／KNOWN=0/0`、selftest 46、断链 0）。未跑真实采集／LLM／研报／热点／备份／恢复／B2，也未重建或装载容器。逐项代码、迁移、测试计数见 [12-11 实施记录](history/2026-12-11-R22R23实施与离线门禁.md) §2／§3。
+- **实施前状态**：`HEAD=056d3a3`、工作区干净；DS／Web 均 `healthy`、`RestartCount=0`，仍为 `cr1056-1209-cand`；正式库 `integrity=ok`、16 表、迁移 12、`Product=45,972`、`HotspotDigest=158`。12-11 刷新 stock／fund／bond 有失败批次，按 E-数据来源健康账记录。**Tailscale 未就绪**：`BackendState=NoState`、无 IP、`No serve config`，异地入口待下次登录复核，不删 12-09 配置记录。另测得 R21 12-11 任务 `LastTaskResult=2`（Store alias 未找到 python），12-10 快照未上传，后由 12-12 修复。
+- **实施要点（R22）**：含证据有界返回、结构化压缩、深度研究单触发、回答契约、`task` 通知去重、迁移 `20261211090000_r22_investor_memory`（`UserProfile` 单行＋`ProfileChange`＋`ChatSession.decisionContext`）配档案与决策上下文、A8 固定 **11** 条 bad-case（实施记录曾误记 12，以 11 为准）＋手动评估脚本、A9 默认 `hybrid`＋温度 env 覆盖。
+- **实施要点（R23）与边界**：含迁移 `20261211120000_r23_news_subscription`（15 张表；`ThemeSnapshot`／`Scenario` 仅建表不产出）、受控标签＋规则分类（模糊词只进 `candidates`）、订阅 ≤10、URL 哈希去重、简报幂等与预算、证据校验与客观降级、90 天清理、BFF `/api/news/*`＋`/news` 页面及 DS 截断前事件投影与回调（不改热点 25 条契约）。**边界**：阶段 C 等 7／30 天真实历史，禁止合成事件补齐；真实 LLM A/B 与 bad-case 只留手动脚本、不进离线 CI。
+- **装载与真实链路验证（同日）**：候选 `r22r23-1211-cand`；隔离验收 `config 10/10`＋`run 35/35`；前置 9 PASS／1 STOP（第 8 条 `startup-catchup ≠ daily`），经授权以在线备份 `dev-20261211-173221.db`（`integrity=ok`、Product 45972、迁移 12）作一次性回退安全点（不冒充 `daily`）。先 Web 后 DS，`prisma migrate deploy` 落两条迁移（12→14）；装载后 33 表、迁移 14、`Product=45,972` 未变、六类行数与同步／备份调度和 `SCHEDULERS_ENABLED=1` 未变、`runs=0`、代理为空；`compare` 5 条 FAIL 均属预期或前提不成立。
+- **真实链路暴露并修掉两缺陷**：① 简报窗口错位——`lastSeenAt` 系统性晚于 `windowEnd`，旧 `lte: windowEnd` 把本轮事件全排除；改为上界 `max(windowEnd, now)`、**幂等键仍用 `windowEnd`**，并保留窗口起点前事件不计入。② 决策上下文漏抽＋误抽——只认阿拉伯数字与“已经持有”，漏“三年／仓位两成／我持有”；改为中文数字／成数／口语持有可抽、疑问短语与问句不记为约束，`missing` 只列本轮没说且档案里也没有的项。两条均有回归测试和反向验证。
+- **复验读数（真实链路）**：10:00Z 轮 `eventCount=19／generatedCount=4／skippedCount=1／llmCalls=1`，4 条简报 `degraded=false`、`model=deepseek-flash`，18 条 `EvidenceLink` 与 `evidenceIdsJson` 完全一致、无悬空引用；红利订阅跳过因窗口无红利事件。
+- **复验读数（接口、档案与边界）**：`/news` SSR 200 渲染真实摘要；清理 90 天 0 删除、`days=3` 400、无 token 401；`/api/profile` 读写与白名单／枚举校验通过（`version` 1→2，两条 `applied`）；普通行情查询 `decisionContext=null`；决策对话落库 `horizon=3y`／`weightPct=20`／`held=true`／`constraints=[]`／`missing=[]`。全量 Web 916/916、门禁全绿、冒烟 8/8。**边界**：这是一次手动触发，不替代 08:30／16:30 定时自然证据；未跑 B2 上传、恢复演练、卷操作或阶段 C。见 [装载记录](history/2026-12-11-R22R23装载与真实链路验证.md)。
 
 ### 2026-12-12 重复轮子去重与 ingest 守卫收敛（已装载）
 
-- **范围与提交**：只做两项有真实重复证据的消重，不删服务、不改 MCP 客户端、不启用资讯留存自动调度。提交 `0f8ddb6`（`refactor(bff): 行情复用 dsGet 并收敛 ingest 守卫`）已推送 `origin/dev`。方案与取舍见 [12-12 方案](history/2026-12-12-重复轮子去重与ingest守卫收敛方案.md)。
-- **`/api/quote` 复用 `dsGet`**：保留 `type`／`code` 白名单；`dsGet<Quote>("/quote", { type, code }, QUOTE_TIMEOUT_MS)` 统一超时与非 2xx 解析。映射不变：400／501 透传，其余非 2xx→502，超时／连不上→503；预算仍取 `QUOTE_TIMEOUT_MS` 单一来源。
-- **ingest 守卫收敛**：`web/lib/guard.ts` 新增 `requireIngestToken`；research／hotspots／news ingest、news brief、news retention 五条 POST 接线。未设或空串放行，设值后只认 `x-ingest-token`；`hotspots/ingest` GET 未改，仍供 ds 启动补跑读计数。`research/ingest` 从模块级常量改为请求时读取。
-- **测试与门禁**：`web/app/api/quote/route.test.ts` 增 5 例（dsGet 接线、400／501／502／非 JSON 兜底）；`web/lib/guard.test.ts` 增三态与五路由接线断言；定向 5 文件 **61/61**、tsc 0；完整离线门禁 `gate1-188-1212-1400.out` 全绿（Vitest **936/936**、DS **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。该回执对应基于 `75f5c07`、含本轮 13 个变更路径的提交前工作区，**不是在干净的 `0f8ddb6` 提交树上重跑**；文档修正后在 `0f8ddb6` 之上的 9 路径工作区复跑为 `gate1-189-1212-1430.out`，六步同样全绿。
-- **反向验证**：比较符反转、quote 路径改 `/quotes`、摘掉 retention 守卫调用三处分别精确翻红，之后全部还原并复跑通过。没有为验证制造失败、延迟或重复上游请求。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`，迁移 15）；离线证据不等于容器生效的时点差别已消除。
+- **范围与提交**：只做两项有真实重复证据的消重，不删服务、不改 MCP 客户端、不启用资讯留存自动调度；提交 `0f8ddb6`。`/api/quote` 改走 `dsGet`（400／501 透传、其余非 2xx→502、超时／不可达→503，预算仍取 `QUOTE_TIMEOUT_MS` 单一来源）；`requireIngestToken` 接线 research／hotspots／news ingest、news brief、news retention 五条 POST（未设或空串放行，设值后只认 `x-ingest-token`；`hotspots/ingest` GET 未改，`research/ingest` 改为请求时读取）。
+- **验证与边界**：定向 61/61、tsc 0，完整离线门禁全绿；比较符反转、quote 路径改 `/quotes`、摘掉 retention 守卫调用三处负向验证精确翻红后还原，未制造失败／延迟／重复上游请求。**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`，迁移 15）。见 [去重方案](history/2026-12-12-重复轮子去重与ingest守卫收敛方案.md)。
 
 ### 2026-12-12 搜索状态与资讯窗口小修（已装载）
 
-- **范围**：按评审方案分三批实施，不合并 LLM 客户端／调度器／跨语言工具，不删公开端点；`feed.events` 去留按消费者审计单独处理。方案见 [12-12 修复方案](history/2026-12-12-搜索状态与资讯窗口修复方案.md)。
-- **批次 A（搜索状态）**：`search-cache` 键加入排序并把排序写回最近一次搜索；搜索页不再在挂载时重置页码，分类／排序事件才回第 1 页；查询模式默认 `relevance`、浏览模式默认 `changePct:desc`，URL 显式排序优先且只接受当前模式合法值，查询 URL 持久化 `sort`。新增 `lib/search-cache.test.ts` 与 `app/search/search-client.test.tsx`，覆盖缓存隔离、深链页码、默认排序、URL 往返与模式切换回退。
-- **批次 B（资讯可信度与反馈）**：`getNewsFeed` 默认窗口取最新 run 与最新 digest 中较新者；`windowEnd` 精确匹配 run；新增 `date=YYYY-MM-DD` 按北京时间取当天实际最新窗口，当天无数据返回 `windowEnd:null`；`date` 与 `windowEnd` 互斥且严格校验日历日。客户端按“当前视图”刷新（日期视图跟随当天最新，回到最新清空日期），SSE 依赖当前视图；展示层只采用与 `feed.windowEnd` 同源的 run，补 `running` 文案；窗口／简报／证据时间统一 `beijingStamp`；订阅启停／删除／一键创建按操作 pending。新增 `lib/news-feed.test.ts`，扩展 `NewsFeed.test.tsx` 与 `routes.test.ts`。
-- **批次 C（小修）**：档案保存／恢复／审批改用带类型的 `busy`，恢复与审批显示各自文案，错误块补 `role="alert"`；`lib/currency.ts` 新增 `priceDecimals(type)`，自选、搜索、产品详情三处价格格式统一调用。新增 `app/settings/profile/page.test.tsx` 并扩展 `lib/currency.test.ts`。
-- **feed 去尾（S）**：先审计仓库内调用点与 `E:\person_projects`、桌面／文档／下载目录，未发现仓库外 `/api/news/feed` 消费者；按无消费者分支移除 `feed.events`＋`limit`／`cursor`。读取层不再查询全局 `NewsItem`，路由不再解析分页参数，页面不再传 `limit=20`，响应只保留订阅、当前窗口简报、运行状态与覆盖说明；测试改为断言 `limit`／`cursor` 被忽略。
-- **验证**：三批各自定向通过后跑全量离线门禁；`feed.events` 精简后复跑。最终 `node scripts/gate.mjs --offline` 回执 `gate1-195-1212-1632.out` 六步全绿（tsc 0、Vitest **960/960**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`，迁移 15）。SSE 的 `AbortController` 已由批1 补齐（`NewsFeed` 与 `LatestNews` 双保险），此处「仍无」是当时状态。仓库外 `/api/news/feed` 消费者按本机仓库与常见脚本目录审计为无；若日后出现外部脚本，需要重新评估是否恢复字段。
+- **批次 A（搜索状态）**：`search-cache` 键纳入排序并写回最近搜索；挂载不再重置页码，分类／排序事件才回第 1 页；查询默认 `relevance`、浏览默认 `changePct:desc`，URL 显式排序优先且只接受当前模式合法值，查询 URL 持久化 `sort`；补 `search-cache.test.ts` 与 `search-client.test.tsx`。
+- **批次 B（资讯窗口与反馈）**：`getNewsFeed` 默认窗口取最新 run 与最新 digest 中较新者，`windowEnd` 精确匹配 run；新增 `date=YYYY-MM-DD` 按北京时间取当天实际最新窗口（无数据 `windowEnd:null`），`date` 与 `windowEnd` 互斥并严格校验；客户端按当前视图刷新、展示只采用与 `feed.windowEnd` 同源的 run、补 `running` 文案、时间统一 `beijingStamp`、订阅启停／删除／一键创建按操作 pending；补 `news-feed.test.ts` 并扩 `NewsFeed.test.tsx`／`routes.test.ts`。
+- **批次 C 与 feed 去尾**：档案保存／恢复／审批改带类型 `busy`、恢复与审批各自文案、错误块补 `role="alert"`；`priceDecimals(type)` 统一自选／搜索／产品详情价格格式。仓库内外消费审计未发现 `/api/news/feed` 消费者，故移除 `feed.events`＋`limit`／`cursor`，读取层不再查全局 `NewsItem`，路由不再解析分页，页面不再传 `limit=20`，响应只留订阅／当前窗口简报／运行状态／覆盖说明；测试断言 `limit`／`cursor` 被忽略。**边界**：若日后出现外部脚本需重新评估是否恢复字段；**已随 12-12 五批计划同窗装载**。见 [修复方案](history/2026-12-12-搜索状态与资讯窗口修复方案.md)。
 
 ### 2026-12-12 最新资讯区块（批1，已装载）
 
-- **范围**：兑现 R24（`/news` 页原始资讯流）＋补齐 `NewsFeed` 的 `AbortController`（C5 后半／C32）。方案见 [最新资讯区块方案](history/2026-12-12-最新资讯区块方案.md)。不新增表、不加迁移、不改 data-service、不新增调度。
-- **视图共用**：把 `news-feed.ts:7-18,58-77` 的 `FeedEvent`／`AnyRow`／`eventView` **原样搬移**到 `web/lib/news-items.ts`，`news-feed.ts` 改为 re-export＋import。搬移后先跑既有全量 1006/1006 全绿才继续——两份 url 回退链与 tags 映射一旦分叉，简报证据与资讯流的链接会指向不同地址。
-- **读取层 `web/lib/news-latest.ts`**：排序键 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`。Prisma `orderBy` 表达不了 `COALESCE`，所以用 `$queryRaw` **只取有序 id**，再用 `findMany` 按 `id: { in }` 补水，其余字段由 `eventView` 映射，不写第二份行映射。**`in` 查询不保证返回顺序 ⇒ 必须按第一步的 id 数组重排**（单独钉一条测试，测试替身故意反转返回）。
-- **分页**：offset（`page` 1 起、`limit` 1..50，缺省 1／20）＋`total`／`hasMore`；非法入参 400，不静默兜底；页码越界返回空列表＋正确 `total`，**不回落到第 1 页**（把用户点的页码悄悄改掉比空页更糟）。
-- **刷新**：`LatestNews` 订阅 `news-event`／`news-brief`；`page === 1` 才自动重拉，`page > 1` 只立「有新资讯，回到最新」提示，避免翻页内容中途位移。切上方简报的日期**不触碰**资讯流状态（两块数据各自 SSR、各自 try/catch、各自 `role="alert"`）。
-- **C5 后半**：`NewsFeed.load` 与 `LatestNews.load` 都补 `AbortController`（重载前 abort 上一次、卸载时 abort），与既有请求序号构成双保险——序号防「旧响应覆盖新状态」，abort 防「白等一个不要的结果」。
-- **文案边界**：`publishedAt` 为空写「发布时间未知」，**不拿 `fetchedAt` 冒充发布时间**；空态写「留存期内还没有资讯」，不写「没有消息」；标题下固定说明「不随上方日期切换、保留 90 天、只有摘录与原文链接」。
-- **验证**：定向新增 `lib/news-items.test.ts`（8）、`lib/news-latest.test.ts`（10）、`app/api/news/latest/route.test.ts`（8）、`app/news/LatestNews.test.tsx`（16）、`app/news/page.test.tsx`（5），扩展 `app/news/NewsFeed.test.tsx`（+2）。`tsc --noEmit` 0；全量离线门禁 `gate1-200-1212-1933.out` 六步全绿（Vitest **1055/1055**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`，见上文「五批计划装载」）。`COALESCE` 用不上 `NewsItem_publishedAt_idx`，走全表扫描＋排序——当前 52 行可接受，涨一个量级需手写表达式索引（Prisma schema 表达不了）。资讯流的行为已由装载后的 `GET /api/news/latest` 与 `/news` 页面实测核对（`total=52`、越界页返回空页不回落）；未做真实浏览器交互验证，只有 jsdom、注入桩与页面 HTML 证据。
+- **范围与共用**：兑现 R24（`/news` 原始资讯流）＋补齐 `NewsFeed` 的 `AbortController`；不新增表、迁移、DS 改动或调度。把 `FeedEvent`／`AnyRow`／`eventView` 原样搬到 `web/lib/news-items.ts` 并 re-export，搬移后先跑全量 1006/1006 再继续，避免两份 url 回退链与 tags 映射分叉。`web/lib/news-latest.ts` 用 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`，因 Prisma `orderBy` 表达不了 `COALESCE`，以 `$queryRaw` 只取有序 id 再用 `findMany` 补水并按 id 数组重排（测试替身故意反转），不写第二份行映射。
+- **分页与刷新**：offset（`page` 1 起、`limit` 1..50，缺省 1／20）＋`total`／`hasMore`；非法入参 400，越界返回空列表＋正确 `total`，**不回落到第 1 页**。`LatestNews` 订阅 `news-event`／`news-brief`，`page===1` 自动重拉，`page>1` 只立「有新资讯，回到最新」提示；切简报日期不触碰资讯流状态；`NewsFeed` 与 `LatestNews` 均补 `AbortController`，与请求序号形成双保险。文案边界：`publishedAt` 空写「发布时间未知」不拿 `fetchedAt` 冒充；空态写「留存期内还没有资讯」；固定说明「不随上方日期切换、保留 90 天、只有摘录与原文链接」。
+- **验证与边界**：新增／扩展 `news-items.test.ts`、`news-latest.test.ts`、`/api/news/latest` route、`LatestNews.test.tsx`、`news/page.test.tsx`、`NewsFeed.test.tsx`；tsc 0、离线门禁全绿（Vitest 1055/1055、DS 1823/1823）。**已随 12-12 五批计划同窗装载**；装载后 `GET /api/news/latest` 与 `/news` 页面实测 `total=52`、越界空页不回落，**未做真实浏览器交互验证**（仅 jsdom／注入桩／页面 HTML）。`COALESCE` 用不上 `publishedAt` 索引，当前 52 行可接受，涨一个量级需手写表达式索引。见 [方案](history/2026-12-12-最新资讯区块方案.md)。
 
 ### 2026-12-12 五批计划装载（DS＋Web 双侧，迁移 14→15）
 
-- **范围**：把 12-12 五批计划（批3 聊天结构化摘要卡、批1 R24 最新资讯区块、批2 采集账与来源失败上屏、批4 LLM 用量账本、批5 设计稿差异收口）装进正式容器。前四批有代码，批5 纯文档。**这是 12-12 唯一一次改动正式容器**。记录见 [装载记录](history/2026-12-12-五批计划装载记录.md)。
-- **与 12-11 装载的形态差异**（不套用旧脚本判据的理由）：① **两侧代码都改了**（DS `pipeline.py`；Web `llm.ts`／`news-brief.ts`／`news-ingest.ts`／`NewsFeed.tsx`／`LatestNews.tsx` 等）；② **带一条新迁移**（`20261212190000_chat_message_summary_json`，14→15）；③ **Web 必然重建** ⇒ `compare` 的「Web 镜像与启动时刻未变」判据本轮**结构上不适用**。故新建 `.tmp/deploy-r23r24-1212.ps1`（借旧脚本的分段纪律，判据按本窗形态重写），未改造旧脚本。
-- **候选与前置**：Web `invest-manager-web:r23r24-1212-cand`（`9b18df613236`）、DS `invest-manager-data-service:r23r24-1212-cand`（`6e6959d5a08c`）；两侧依赖文件自 `a9b3405` 起零变化（`package-lock.json`／`requirements-lock.txt`／两个 Dockerfile 都未改）⇒ deps 层复用，`next build` 与 DS 依赖安装未重跑。前置十条 **9 PASS／1 STOP**，唯一 STOP 是第 8 条 `trigger=startup-catchup ≠ daily`（`/backup/state.json`，12-12 18:35 容器重启的补备）——**与 12-11 同款**。
-- **第 8 条的放行方式**：经主人本轮明确授权，以 `backups/dev-20261212-183504.db`（81,063,936 B、`integrity=ok`、14 迁移、`Product=45962`、`NewsItem=52`、`HotspotDigest=173`、33 表、SHA-256 `8fc15299d18b419f…`）作**一次性回退安全点**，**不冒充自然 `daily`**。脚本用 `-AcceptStartupCatchupBackup` 显式开关放行，且**先断言 STOP 行数恰为 1 且命中「备份新鲜」**才放行——其余九条照判，不许拿这个开关当「跳过所有前置」。
-- **迁移验证（先离线、后正式）**：正式库是 `backups/dev-20261212-183504.db` 的 sqlite3 backup 副本，先在 `.tmp/mig15-verify.db` 上跑 `prisma migrate deploy`：15 迁移、`ChatMessage` 多出 `summaryJson`、99 行旧数据全 `NULL`、`integrity=ok`、`Product=45962`／`NewsItem=52` 不变。正式切换时由 Web entrypoint 的 `prisma migrate deploy` 落地，事后逐名核对 `20261212190000_chat_message_summary_json` 已在 `_prisma_migrations` 内。
-- **切换顺序与身份复核**：先 Web（跑迁移、起服务、确认 `healthy` 且实际 image ID＝候选）后 DS（`depends_on: web healthy`）。全程 `up -d --no-build --no-deps --force-recreate`，**不 `down`、不动 `prisma-data` 卷、不动 `backups/`、不删旧镜像**。最终 DS＝Web＝候选 ID，`RestartCount=0`。
-- **`compare` 3 条 FAIL，逐条归因均非回归**：
-
-| FAIL | 归因 |
-|---|---|
-| `基线不变：migrations` 14→15 | **预期**：本窗就是要落这条迁移 |
-| `Web 镜像与启动时刻未变` `imageSame=False startedAtSame=False` | **预期**：本窗有意重建 Web（批1–批4 的 Web 代码要靠它生效） |
-| `第 11 条：无预置摘要且旧轮走兼容路径` | **前提本轮不成立**：`sync-refresh-state.json` 装载前后字节完全相同（`exists=true, bytes=6340`），`lastRefreshOutcome` 与 `weakTypes` 亦逐字相同，mtime 早于本窗 6 小时。**`lastRefreshSource` 是 `null → "disk"`**（`sync_scheduler.status()` 派生量，DS 重启必然翻转），不是既有读数 ⇒ 判据缺陷已立 C1，见 [修复方案](history/2026-12-12-装载守卫判据修复方案.md)。 |
-
-- **判定 `3 条不通过 ⇒ 评估回退` 是护栏的保守默认输出，不是自动回退指令**；上表即人工复核结论。
-- **装载后只读验证**（不触发真实 LLM／同步／热点／外呼）：DS 侧 **16/16**（`_emit_retention_stage` 存在且只在 `post-market` 跑、`merge_news` 出结构形 `failures`、四枚 `news*` 键全剔除、正式库 15 迁移／`summaryJson` 就位且旧行全 NULL／行数不变）；Web 侧 **14/14**（`/api/news/latest` 返回 `total=52` 真实标题、越界页返回空页且 `page` 仍是 9999 不回落、`feed` 有 `collection` 键、`sessions` GET 200、health `db=ok`）；镜像产物内含 `inputTokens`（批4 写入点）与 `summaryJson`（批3 契约）。
-- **页面级验证**：`GET /news` 200，页面渲染出「最新资讯」「本期采集」「本期来源失败」三段。批2 的硬口径在真实页面上生效——当前无采集账，文案是「本期还没有采集账（老版本回调或本窗口未采集），因此无法判断来源是否失败」／「来源状态未知（无采集账）」，**没有说成「无异常」**。
-- **冒烟 8/8**（`/api/health`、`/api/quote`、`/api/kline`、`/api/search`、`/api/tools/status`、容器内 DS `/health`）。
-- **仍未取得自然证据的三项**（不冒充）：① R23 的 90 天清理要等**下一次 16:30 热点轮**才真正跑（本轮只有注入桩证据）；② 批4 的真实上游 `usage` 形状未被真实 LLM 调用核对过；③ 批2 的采集账要等下一次真实采集才落第一行（`CollectionRun=0`）。
-- **回退**：第一回退＝`r22r23-1211-cand`（迁移 15 已应用，回退镜像本身不撤迁移——`summaryJson` 是纯增列，旧代码不读它，故不需回退数据）。
-- **门禁**：文档收口后跑全量离线 `gate1-204-1212-2030.out` 六步全绿（tsc 0、Vitest **1097/1097**、DS 48 套 **1838/1838**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）；`docs-scan` 三次（`--baseline --print` NEW=0／KNOWN=0/0、无参 报警 0／表格 80 表 756 行错位 0／断链 0、`--selftest` PASS 46）。**本窗只有文档改动，故测试读数与装载前一批相同**——装载本身零代码变更，是预期而非漏跑。
+- **范围与候选**：将批3 摘要卡、批1 最新资讯区块、批2 采集账与来源失败上屏、批4 LLM 用量账本、批5 设计稿差异收口（纯文档）装进正式容器；前四批有代码，**这是 12-12 唯一一次改动正式容器**。候选 Web `r23r24-1212-cand`（`9b18df613236`）、DS `r23r24-1212-cand`（`6e6959d5a08c`）；依赖文件自 `a9b3405` 起零变化，deps 层复用。前置 9 PASS／1 STOP（第 8 条 `startup-catchup ≠ daily`，12-12 18:35 补备）；经授权以 `dev-20261212-183504.db`（`integrity=ok`、14 迁移、`Product=45962`、`NewsItem=52`、`HotspotDigest=173`、33 表）作一次性回退安全点（不冒充 `daily`，脚本须断言 STOP 恰 1 条且命中备份新鲜才放行）。
+- **迁移与切换**：先在 `.tmp/mig15-verify.db` 跑 `prisma migrate deploy`：15 迁移、`ChatMessage` 多 `summaryJson`、99 行旧数据全 `NULL`、`integrity=ok`、`Product=45962`／`NewsItem=52` 不变；正式由 Web entrypoint 落库并事后逐名核对 `20261212190000_chat_message_summary_json`。切换先 Web（跑迁移、healthy、实际 image ID 对候选）后 DS，全程 `up -d --no-build --no-deps --force-recreate`，不 `down`、不动 `prisma-data` 卷与 `backups/`、不删旧镜像；最终双容器＝候选 ID、`RestartCount=0`。
+- **`compare` 3 条 FAIL 均非回归**：迁移 14→15（预期）；Web 镜像与启动时刻变化（本窗有意重建 Web）；“第 11 条无预置摘要且旧轮走兼容路径”前提不成立——`sync-refresh-state.json` 前后字节相同、`lastRefreshOutcome`／`weakTypes` 逐字相同、mtime 早于本窗 6 小时，`lastRefreshSource` 的 `null→"disk"` 是 DS 重启派生量，已立 **C1**（见 [修复方案](history/2026-12-12-装载守卫判据修复方案.md)）。护栏“3 条不通过 ⇒ 评估回退”是保守默认输出，非自动回退指令。
+- **装载后验证**：DS 侧 16/16（`_emit_retention_stage` 仅在 `post-market` 跑、`merge_news` 出结构形 `failures`、四枚 `news*` 键剔除、正式库 15 迁移／`summaryJson` 就位且旧行全 NULL）；Web 侧 14/14（`/api/news/latest` `total=52`／越界不回落、`feed` 有 `collection`、sessions 200、health `db=ok`）；页面 `/news` 200 显示「最新资讯」「本期采集」「本期来源失败」，无采集账时写“来源状态未知（无采集账）”、未说成无异常；冒烟 8/8。**首批未取得的自然证据**（R23 90 天清理、真实上游 `usage` 形状、首行 `CollectionRun`）后来由 **12-14 A1／A2／A3** 取得，见顶部与 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
+- **回退与门禁**：第一回退＝`r22r23-1211-cand`；**回退只退代码不退库**，`summaryJson` 是纯增列、旧代码不读，故无需回退数据（B2 已实测旧镜像 `migrate deploy` 只检查自带迁移）。文档收口后全量离线门禁全绿（Vitest 1097/1097、DS 48 套 1838/1838），docs 三跑（baseline 0、表格错位 0、断链 0、selftest 46）。见 [装载记录](history/2026-12-12-五批计划装载记录.md)。
 
 ### 2026-12-12 设计稿差异收口（批5，零代码，随批1–批4 同窗生效）
 
-- **范围**：把 12-12 只读核对发现的「设计稿写了、代码没有」逐项**定案**，不留「按目标读」这种含糊话。方案见 [设计稿差异收口方案](history/2026-12-12-设计稿差异收口方案.md)。**零代码、零迁移、零测试变更**。
-- **六项定案不做 ＋ 一项表述校准**：`ProductTag`（表已建、零消费方、零行；两种解读都无真实场景，接线＝死代码）；`license`（需三家来源真实许可事实，**不编**；§5.7 的实质约束已由「只存摘录与链接」满足）；资讯 FTS（无入口消费，为无人使用的功能建 FTS5＋同步是纯负债）；简报三阶段 prepare（两阶段已在 12-11 真实链路跑通，「长任务可恢复」由 `running` 态＋10 分钟幂等窗口覆盖）；冲突来源（数据模型无此语义，把「多来源不同标题」渲染成冲突是造假）；SSE `id:`／`Last-Event-ID` 续传（服务端不发 `id:`，补齐＝加持久化事件日志，而重拉整 feed 本就是正确的最终一致行为）。第七项＝`PLAN` R23 需求 ② 的 `CollectionRun` 表述：批 2 已把它从「建了表」兑现成真实写入点。
-- **为什么这不算「欠账」**：这六项都是**明确的取舍**而非漏做，每项都写了「翻转它需要什么」（新判定规则、站点常量表、持久化事件日志…）。把取舍写成欠账，会让后来的人以为「补一下就行」，实际每次都是新功能。
-- **文档面**：`AI-ENHANCEMENTS` §5.2 三行（`ProductTag`／`NewsSource`／FTS 限制句）、§5.6 证据抽屉行、§5.8 回调段、§5.9 测试覆盖行、§6.3 新增 6 行＋改写 2 行、阶段 B 的 B1／B6 验收行加注；`PLAN` R23 新增事实层与「设计稿差异收口」段。
-- **验证**：`docs-scan` 三次（`--baseline --print` NEW=0／KNOWN=0/0；无参 报警 0／表格 79 表 751 行错位 0／断链 0；`--selftest` PASS 46）；全量离线门禁 `gate1-203-1212-2006.out` 六步全绿（Vitest **1097/1097**、DS 48 套 **1838/1838**）。本批不动代码，故测试读数与批 4 相同——这是预期，不是漏跑。
-- **边界**：零代码批，无容器动作可做；其六项「不做」的定案**不依赖装载**。批1–批4 的代码已随同窗装载（正式 DS／Web `r23r24-1212-cand`，迁移 15），本批的文档表述与装载后的实际行为一致（已用 `/news` 页面与 `/api/news/latest` 实测核对）。
+- **六项不做＋一项校准**：`ProductTag`（表已建零消费零行，接线＝死代码）；`license`（需三家来源真实许可事实，不编；只存摘录与链接已满足实质约束）；资讯 FTS（无入口消费，为无人使用功能建 FTS5＋同步是纯负债）；简报三阶段 prepare（两阶段已在 12-11 真实链路跑通，`running` 态＋10 分钟幂等窗口覆盖可恢复性）；冲突来源（模型无此语义，把多来源不同标题渲染成冲突是造假）；SSE `id:`／`Last-Event-ID` 续传（服务端不发 `id:`，补齐＝加持久化事件日志，重拉整 feed 已是正确最终一致行为）；第七项为 `PLAN` R23 需求 ② 的 `CollectionRun` 表述，批2 已把它兑现成真实写入点。
+- **口径与边界**：六项都是**明确取舍而非漏做**，每项写明翻转条件（新判定规则、站点常量表、持久化事件日志等），把取舍写成欠账会误导后来者以为“补一下就行”。零代码、零迁移、零测试变更；文档面更新见 [方案](history/2026-12-12-设计稿差异收口方案.md)。验证为 docs 三跑全绿＋离线门禁全绿（Vitest 1097/1097、DS 1838/1838），测试读数与批4 相同是预期；不做定案不依赖装载，文档表述与装载后行为一致。
 
 ### 2026-12-12 LLM 用量账本（批4，已装载）
 
-- **范围**：`AI-ENHANCEMENTS` §5.4 第 466 行要求用量账本记「模型、调用次数、耗时、输入／输出 token、错误」。五项里调用次数与错误早在写，模型只记进成功 `Digest`，**token 字段在 `NewsBriefRun` 里存在但零写入点**，耗时连字段都没有。本批只兑现 **token**（唯一有客观来源的一项：上游 `usage`）。方案见 [LLM 用量账本方案](history/2026-12-12-LLM用量账本方案.md)。
-- **根因**：`web/lib/llm.ts` 的 `chatJson` 只返回 `choices[0].message.content` 的解析结果，**把上游 `usage` 丢了**。新增 `chatJsonWithUsage()` 返回 `{data, usage, model, tookMs}`，`chatJson` 改成它的**薄壳**——旧签名、旧解析、旧降级逐字节不变，`search.ts`／`chat-summary.ts`／`chat/route.ts` 三个调用点零改动（这条承诺由 `llm-json.test.ts` ⑥ 逐例同值 + 既有三套全绿共同验收）。
-- **三条账本口径**：① **缺 usage 写 `null` 不写 0**——上游不给 `usage` 时 `Number(null)` 与 `Number("")` 都是 0，直接转数字会把「没给」读成「明确给了 0」；② **多批缺一批就整列 `null`**，不写「部分和」（100 只是第一批的真值，半个真相比「不知道」更危险，读的人会拿它核算成本）；③ **未配置 LLM 不算一次调用**（`model` 为 `null` ⇒ 请求没发出），既有的「未配置不扣预算」口径不变。
-- **用量只由默认路径贡献**：注入 `opts.chat` 的替身没有 usage 契约，编不出用量，也不该让离线测试看起来花过 token ⇒ 替身路径 token 列保持 `null`。
-- **不做的三项**：耗时（字段都没有，`updatedAt − createdAt` 是**整轮**耗时含 DB 读写与事件查询，写成「LLM 耗时」方向永远偏大且偏多少不可知 ⇒ R16 禁的含义错的数）；模型名（同一 `taskKey` 下的成功 `Digest.model` 已逐条记，账本再记是同一事实的第二个写点）；费用（无单价，§5.4 已要求记 `null` 而非 0 ⇒ 现在是合规不是漏做）。三项都登记 §6.3。
-- **零迁移**：`inputTokens`／`outputTokens` 两列早已存在（`schema.prisma:362-363`），本批只是补写入点。
-- **验证**：新增 `web/lib/llm-json.test.ts`（10 条：合法 usage／缺 usage／负数与字符串归一／未配置不触 fetch／非 JSON 内容仍透出 usage／非 2xx／fetch 抛异常／薄壳逐例同值／signal 参数不丢），扩展 `web/lib/news-brief.test.ts`（+6：单批累加／两批累加／第二批缺 usage 整列 null／注入替身 null／`no-new-events` 早退 null 且零调用／未配置 model null 不计数）。`tsc --noEmit` 0；全量离线门禁 `gate1-202-1212-1959.out` 六步全绿（Vitest **1097/1097**、DS 48 套 **1838/1838**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`）。**真实上游 `usage` 形状仍未核对过**（不触发真实 LLM）；测试只钉「我们怎么读」，不钉「上游一定这么给」。装载后正式库里两条历史 `NewsBriefRun` 的 token 列仍为 `NULL`——它们早于接线，属正确读数而非漏写。聊天流式／摘要卡／搜索兜底三条 LLM 链路没有账本表可落，本批不新开表。
+- **范围与口径**：兑现 §5.4 五项里的 token（唯一有客观来源；调用次数与错误早在写，模型已记进成功 `Digest`）。`chatJsonWithUsage()` 返回 `{data, usage, model, tookMs}`，`chatJson` 改薄壳，旧签名／解析／降级逐字节不变（三个调用点零改动）。三条账本口径：**缺 usage 写 `null` 不写 0**；**多批缺一批整列 `null`**，不写部分和；**未配置 LLM 不算调用**（`model=null` 不发请求、不扣预算）。注入 `opts.chat` 替身没有 usage 契约，token 列保持 `null`。
+- **刻意不做三项**：耗时（字段都没有；`updatedAt−createdAt` 是整轮耗时含 DB 与事件查询，写成 LLM 耗时会永远偏大且偏多少不可知，属 R16 禁的含义错的数）；模型名（成功 `Digest.model` 已逐条记，账本再记是同一事实第二写点）；费用（无单价，§5.4 已要求记 `null` 而非 0，现为合规）。均登记 AI-ENHANCEMENTS §6.3。**零迁移**（两列早已存在）。
+- **验证与边界**：新增 `llm-json.test.ts` 10 条、扩展 `news-brief.test.ts` +6；tsc 0、离线门禁全绿（Vitest 1097/1097、DS 1838/1838）。**已随 12-12 五批计划同窗装载**；装载时两条历史 `NewsBriefRun` 的 token 列仍为 `NULL`（早于接线，属正确读数）。12-12 时真实上游 `usage` 形状尚未核对，**12-14 08:30 自然轮 A2 已取得真实 `usage`（见顶部）**。聊天流式／摘要卡／搜索兜底没有账本表可落，本批不新开表。见 [方案](history/2026-12-12-LLM用量账本方案.md)。
 
 ### 2026-12-12 采集账与来源失败上屏（批2，已装载）
 
-- **范围**：补齐 R23 需求 ② 的「采集运行落库」（`CollectionRun` 建了表、0 行、零写入点）、§5.6 的「来源失败单独说明」（`/news` 写着这句话但没有那个状态）、以及 B7 的 90 天留存自动触发（`cleanupNewsRetention` 只有手动 POST 入口）。方案见 [采集账与来源失败上屏方案](history/2026-12-12-采集账与来源失败上屏方案.md)。**零迁移、零新端点**。
-- **账本写入方**：`web/lib/news-ingest.ts` 的 `writeCollectionRun`。ingest 回调本身就是采集落地点，`inserted`／`skipped`／`byDomain` 正好是账本要的全部字段，另立「采集回调」只是把同一份数据再传一遍。`taskKey = news-collect:<windowEnd>`（schema 上 `@unique`）⇒ 同窗口多轮**先读再改写**累加 `rounds`／`totalInserted`（`upsert` 的 update 读不到旧值，累加只能靠先读；DS 侧单飞保证不并发，不加锁）。
-- **失败只降级**：账本写失败**不**让整批 ingest 500——那会把「记账失败」升级成「采集失败」，DS 看到 5xx 会认为是自己的问题。结果单独报 `collectionRun: {ok, taskKey, reason?}`。旧账 `countsJson` 坏了不阻塞新账，本轮从空白重新累加。
-- **`startedAt` 必须由 DS 送**（拍板时没提，实施时发现必须补）：`CollectionRun.startedAt` 若只写「Web 开始处理回调的时刻」，记的是几十毫秒的落库耗时，而真实采集要跑几分钟——任何读这两列的人都会得出「这一轮采集只花了 40ms」。DS 起点现成（`run_pipeline` 的 `started`），随同一个 POST body 送。**缺失时不编造**：`startedAt` 退化为 `finishedAt`，`countsJson.startedAtSource = "unknown"`，读侧据此不展示耗时。
-- **DS 侧**：`merge_news` 返回体加结构形 `failures: [{source, reason}]`（与给人看的 `missing` 文案**同源同处**，`note` 继续用 `missing`）；`run_pipeline` 把 `newsSourceFailures`／`newsStartedAt` 塞进 payload；`emit_ingest` 把这两枚与会 `newsEvents`／`newsWindowEnd` 一起从热点落库体里剔除；`_emit_news_stage` 收下并随 ingest body 送出。
-- **90 天清理自动触发**（决策 0 选 A）：新增 `_emit_retention_stage`，**只在 `post-market` 轮**发 `POST /api/news/retention`，其它轮返回 `{skipped: true, reason: "not-post-market"}` 且零写库（手动轮是排障动作，不该顺手写库；留存按天不按轮，盘前跑无增量）。失败只写 `result["retention"].error`，不改热点结局。热点轮顶层异常时走不到这里＝少删一天，这是刻意取舍：**少删一天不产生任何错误数据，删错一次证据链断开不可逆**。
-- **Web 上屏**：`/news` 的「覆盖与来源」区新增「本期采集」与「本期来源失败」两段。硬口径：**无账本时不写「本期来源无异常」**，只写「来源状态未知」——「不知道」和「没有」是两件事（R16）。原 `NewsFeed.tsx` 那句「来源失败与无新增资讯分开显示」在本次之前是假话，现已闭环。账本与屏上窗口**同源**（`taskKey` 由同一 `windowEnd` 派生，不做「全局最新」回落，否则切到 12-10 会显示今天的采集数）；不同源时不拿它解释这一屏。
-- **诊断字段不 400**：`POST /api/news/ingest` 对 `sourceFailures`／`startedAt` 收形状不对就丢弃（丢空 `source`、只留两个字符串字段、封顶 20 条），照常处理事件。把「来源失败字段坏了」升级成「整批资讯没落库」是拿主链陪葬。
-- **验证**：DS 三套 —— `test_news_brief.py` 23→**35/35**（ingest body 带 `sourceFailures`／`startedAt`、`emit_ingest` 剥键、清理只在盘后、清理失败隔离）、`test_opt2_news_fusion.py` 99→**100/100**（钉住真 `merge_news` 的 `failures` 形状）、`test_w1_http_egress.py` 61→**62/62**（`_emit_retention_stage` 进「国内源族直连」表）。
-- **Web 实测**：新增 `lib/news-collection.test.ts`（5），扩展 `lib/news-ingest.test.ts`（+7）、`lib/news-feed.test.ts`（+5）、`app/api/news/routes.test.ts`（+4）、`app/news/NewsFeed.test.tsx`（+5）；`tsc --noEmit` 0。
-- **门禁**：全量离线 `gate1-201-1212-1951.out` 六步全绿（Vitest **1081/1081**、DS 48 套 **1838/1838**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
-- **附带决定**：`NewsSource.baseUrl` 仍是「首次见到该来源的首篇文章 origin」（`cls → finance.eastmoney.com`、`tavily → ifnews.com`，有误导性）——**不改**，全仓 `baseUrl` 零读取方，改它没有可见收益也无从验证；等真需要按来源展示站点或做许可台账时一并改，已登记 §6.3。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`）。但 retention 的调度证据只有「post-market 分支会发这条 POST」的注入桩证据，**不等于**某天 16:30 真的跑过——真实生效要等下一次 16:30 热点轮，不冒充自然轮。装载后 `/api/news/feed` 的 `collection` 为 `null`、`CollectionRun` 仍 0 行，同样是因为本窗未跑采集；页面对此的文案是「本期还没有采集账…因此无法判断来源是否失败」／「来源状态未知（无采集账）」，**没有说成「无异常」**——这条硬口径已在真实页面核对。
+- **账本写入**：`writeCollectionRun` 在 ingest 回调落地，`taskKey=news-collect:<windowEnd>`（schema `@unique`）同窗口先读再改写累加 `rounds`／`totalInserted`（`upsert` 的 update 读不到旧值；DS 单飞不并发，不加锁）。**账本失败只降级**，不让整批 ingest 500，结果单独报 `collectionRun: {ok, taskKey, reason?}`；旧账 `countsJson` 坏了不阻塞新账。
+- **`startedAt` 与 DS 侧**：`CollectionRun.startedAt` 必须由 DS 送 `run_pipeline` 的 `started` 起点，缺失时退化为 `finishedAt` 且 `countsJson.startedAtSource="unknown"`，读侧不展示耗时（否则把落库几十毫秒记成采集耗时）。`merge_news` 返回结构形 `failures: [{source, reason}]`（与 `missing` 同源同处），`run_pipeline` 将 `newsSourceFailures`／`newsStartedAt` 塞进 payload，`emit_ingest` 剥离 `news*` 键，`_emit_news_stage` 随 ingest body 送出。
+- **清理与 Web 上屏**：`_emit_retention_stage` 仅在 `post-market` 轮发 `POST /api/news/retention`，其他轮 `{skipped: true, reason: "not-post-market"}` 且零写库；失败只写 `result["retention"].error`，不改热点结局（顶层异常会少删一天，这是刻意取舍：少删一天不产生错误数据，删错一次证据链断裂不可逆）。`/news` 新增「本期采集」「本期来源失败」，**无账本写「来源状态未知（无采集账）」，不写“无异常”**；账本与屏上窗口同源（同一 `windowEnd` 派生，不做全局最新回落）。`POST /api/news/ingest` 对形状不对的 `sourceFailures`／`startedAt` 丢弃而非 400（丢空 source、只留两个字符串字段、封顶 20 条），避免诊断字段坏了拖垮主链。
+- **验证、取舍与边界**：DS 三套 `test_news_brief.py` 35/35、`test_opt2_news_fusion.py` 100/100、`test_w1_http_egress.py` 62/62；Web 新增／扩展 5 套测试；tsc 0、离线门禁全绿（Vitest 1081/1081、DS 1838/1838）。`NewsSource.baseUrl` 仍是首篇文章 origin（有误导性）但全仓零读取，**不改**，待按来源展示站点或做许可台账时一并改（已登记 AI §6.3）。**已随 12-12 五批计划同窗装载**；retention 调度与首行 `CollectionRun` 的真实自然证据后来由 **12-14 A1／A3** 取得（见顶部）。见 [方案](history/2026-12-12-采集账与来源失败上屏方案.md)。
 
 ### 2026-12-12 聊天结构化摘要卡（批3，已装载）
 
-- **范围**：兑现 `AI-ENHANCEMENTS` §4.3.2 的输出结构（结构化结果 + 失败回退）。方案见 [12-12 摘要卡方案](history/2026-12-12-聊天结构化摘要卡方案.md)。只做这一个批次，不并入 LLM 用量账本（另立批4）。
-- **形态**：流式正文一个字节不改；正文结束后在**同一个 SSE 流内**追加一次非流式 `chatJson` 调用产出摘要卡。不新增端点、不新增鉴权面、客户端不回传正文。
-- **迁移 `20261212190000_chat_message_summary_json`**：`ALTER TABLE "ChatMessage" ADD COLUMN "summaryJson" TEXT;`。派生视图，只写成功卡；不加索引（唯一读路径 `where sessionId` 已有两枚复合索引）。**在备份库副本上验证**（`backups/dev-20261212-183504.db` → 15 迁移、列就位、99 行旧数据全 `NULL`、`Product` 45,962 未变）；本地 `web/prisma/dev.db` 只有 12 迁移，照旧不动。
-- **模块**：`web/lib/chat-summary-view.ts`（同构、零依赖：`SummaryKind`／`StoredSummary`／`DecisionCard`／`parseDecisionCard`／`parseStoredSummary`）＋ `web/lib/chat-summary.ts`（服务端：`BUILDERS` 注册表／`wantedSummaries`／`buildSummaries`，依赖 `decision-context`→`prisma`）。拆两文件的理由：客户端 import 后者会把 Prisma 打进 bundle。
-- **事件契约**：`summary_pending {kinds}` → `summary {ok:true,kind,summary,tookMs} | {ok:false,kind,reason}` → `done`。顺序固定；`done` 之后客户端退出事件循环，发晚即丢。`done` 载荷不变。
-- **出卡范围**：v1 只对决策类，判据复用 `isDecisionRequest`（与 A7 抽取同源）。信封 `{v:1,kind:"decision",asOf,card}` 为判别式，加新类别＝`SummaryKind` 加一项 + `BUILDERS` 加一项；未知 kind／`v > SUMMARY_VERSION` 解析成 `null`，前端不渲染不报错。
-- **失败软着陆**：模型空／输出不可解析／`conclusion` 为空 → `summary {ok:false,reason}` 弱提示；正文保留、`done` 照常。卡片阶段独立 try/catch。`attachMessageSummary` 写库失败只记日志返回 false。
-- **预算**：卡片超时 `8_000ms`；服务端已耗时 `> 150_000ms` 跳过不出卡（150s+8s < 客户端 180s deadline）。不留这条线，接近上限的长回答会因卡片撞上「本条可能不完整」，而那句话本身就成了假话（R16）。
-- **四条硬边界**：① `finalMessageId` 有两个产出点（自然结束 + 工具轮耗尽强制总结），两处都记，否则超限长回答永远没有卡片 ② 挂载判据写成 `if (status === "ok" && finalMessageId)`，兼容 `appendMessage` 替身解析为 `undefined` ③ `LlmMessage` 映射不 spread，有字面断言测试钉住 ④ `sessions PUT` 的 body 白名单**不接受** `summaryJson`（C33），卡片只能由服务端生成后写入。
-- **验证**：迁移在副本上 `migrate deploy` 通过后 `prisma generate`；定向 5 文件 **79/79**（新增 `lib/chat-summary.test.ts` 28 条、`lib/chat.test.ts` 8 条，扩展 route 8 条、ChatUI 6 条、sessions 1 条）；`tsc --noEmit` 0；全量离线门禁 `gate1-198-1212-1922.out` 六步全绿（Vitest **1006/1006**、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`，迁移 15）；但未调用真实 LLM，卡片生成链路只有注入桩证据。
+- **范围与形态**：兑现 §4.3.2 结构化结果＋失败回退；流式正文一字节不改，正文结束后在同一 SSE 流追加一次非流式 `chatJson`，不新增端点／鉴权面，客户端不回传正文。迁移 `20261212190000_chat_message_summary_json` 加可为空 `summaryJson`（不建索引，唯一读路径已有复合索引；先在备份副本验证 15 迁移、旧 99 行全 NULL、`Product=45962` 未变，本地 dev.db 不动）。拆 `chat-summary-view.ts`（同构零依赖）与 `chat-summary.ts`（服务端，避免客户端把 Prisma 打进 bundle）。
+- **事件与出卡**：`summary_pending {kinds}` → `summary {ok:true,kind,summary,tookMs} | {ok:false,kind,reason}` → `done`，顺序固定，`done` 后客户端退出事件循环、晚到即丢，`done` 载荷不变。v1 只做决策类，判据复用 `isDecisionRequest`（与 A7 同源）；信封 `{v:1,kind:"decision",asOf,card}`；未知 kind 或 `v>SUMMARY_VERSION` 解析 `null`、前端不渲染不报错；加类别＝`SummaryKind` 加项＋`BUILDERS` 加项。
+- **失败与预算**：模型空／不可解析／`conclusion` 为空 → `summary {ok:false,reason}` 弱提示，正文保留、`done` 照常；卡片阶段独立 try/catch，`attachMessageSummary` 写库失败只记日志返回 false。超时 8,000ms；服务端已耗时 >150,000ms 跳过出卡（150s+8s<客户端 180s deadline），否则会撞上“本条可能不完整”的假话。
+- **四条硬边界**：① `finalMessageId` 在自然结束与工具轮耗尽强制总结两处都记；② 挂载判据 `status==="ok" && finalMessageId`，兼容 `appendMessage` 替身返回 `undefined`；③ `LlmMessage` 映射不 spread（有字面断言测试）；④ `sessions PUT` body 白名单不接受 `summaryJson`（C33），只能服务端写入。定向 5 文件 79/79、tsc 0、离线门禁全绿（Vitest 1006/1006、DS 1823/1823）。**已随五批计划装载（迁移 15）**；**未调用真实 LLM，卡片生成仅注入桩证据；A4 仍被动未出现**。见 [方案](history/2026-12-12-聊天结构化摘要卡方案.md)。
 
 ### 2026-12-12 文档现值核对（只读，设计差异入账）
 
-- **范围**：对照 `0f8ddb6` 的代码、提交和离线回执，修正 README／PROGRESS／PLAN／AI-ENHANCEMENTS／备份手册中停在上一次实施或装载前的现值描述；不改运行代码与业务行为。
-- **已修正**：README 的 R22／R23“未实施”与旧镜像／旧门禁；PROGRESS 的最新门禁、12-12 事件、Git 与“装载待验”矛盾；AI 设计稿把实施前问题写成当前行为、以及“未装载”旧边界；PLAN 的 R5–R23／M1–M10 导航和 A8 case 数；备份手册缺 Python 解释器故障分支。
-- **已知实施差异**：A7 只做决策上下文的抽取／保存／注入，没有独立决策回答 schema 与 Markdown 回退；R23 的 `product_type` 是覆盖声明、不参与标题匹配，SSE 不做游标续传，LLM 用量账本未写 token，历史运行态固定取最新一轮，采集级分来源失败未独立上屏；A8 fixture 实为 **11** 条。逐项证据见 [AI-ENHANCEMENTS §6.3](AI-ENHANCEMENTS.md#63-实施边界与设计目标差异2026-12-12-只读核对)。
-- **读法**：这些差异说明设计稿中的部分验收愿景尚未兑现，不能写成“全部已实现”；它们不改变 A1–A9／B1–B7 已装载与一次真实链路验证的事实，也不新增本轮代码阻塞。
-- **5 条设计差异的分类处置（2026-12-12 复核）**：
-  - **已入账，本轮只补机制事实**：`product_type` 覆盖声明（§6.3 该行补「只勾产品类型的订阅在 `matchesSubscription` 恒 false、`eventsForSub` 恒空且不报错」）；SSE 无游标续传（§6.3 该行补「`web/lib/sse.ts:31` 的广播不发 `id:`、流端点无 `Last-Event-ID`，服务端无游标可续；聊天流的 `AbortController` 属 CR10-54，不适用资讯流」）。
-  - **已是现值，只校对未改写**：LLM 用量账本不记 token（AI §5.4、§6.3 与 `NewsBriefRun` 字段现状一致）；A8 固定 11 条 case（PLAN M9 与 AI §6.3 已是 11）。
-  - **本轮新增入账**：`update_investor_profile` 刻意不进 `AGENT_TOOLS`，`/api/tools/status` 的 `builtin` 恒 9、看不到该工具；该端点无 UI 面板，消费方是端点自身、`gateway.test.ts`、`test-p6.mjs`、`eval-skill-router.mjs`。落 AI-ENHANCEMENTS §6.3 新增一行、PLAN M7 补计数口径、CONSTRAINTS §B 新增契约行。
-  - **已拍板并实施（选 (a)，2026-12-12）**：校验层拒绝只含 `product_type` 的标签组合——`validateSubscriptionTags` 增一条判定，返回「产品类型只是覆盖声明，请至少再选一个领域或主题事件」，经 `/api/news/subscriptions` 原样上屏；资讯页表单同口径先拦，产品类型 legend 加「需配合领域或主题事件」。提交 `5027924`，门禁 `gate1-197-1212-1822.out`（Vitest 962/962）。匹配语义与读取路径未动，只堵保存入口，见 §[12-12 订阅标签校验](#2026-12-12-订阅标签校验已装载)。
-- **验证**：`node scripts/gate.mjs --offline` 回执 `gate1-189-1212-1430.out`，对基于 `0f8ddb6`、含本轮 9 个改动路径的工作区出具，六步全绿（tsc 0、Vitest 936/936、DS 48 套 1823/1823、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）。该回执不是干净提交树重跑，也不替代装载后运行态证据。
+- 对照 `0f8ddb6` 修正 README／PROGRESS／PLAN／AI-ENHANCEMENTS／备份手册中停在实施或装载前的描述，不改运行代码与业务行为；差异说明设计稿部分验收愿景尚未兑现，不改变 A1–A9／B1–B7 已装载与一次真实链路验证，也不新增代码阻塞。逐项证据见 [AI-ENHANCEMENTS §6.3](AI-ENHANCEMENTS.md#63-实施边界与设计目标差异2026-12-12-只读核对同日批1最新资讯区块批2采集账与来源失败批3决策结构化回答批4llm-用量账本批5设计稿差异收口已更新)。
+- 当时差异处置：`product_type` 覆盖声明与 SSE 无游标续传补机制事实；LLM 用量账本 token 与 A8 固定 11 条已校对（token 后由批4 落地）；新增 `update_investor_profile` 刻意不进 `AGENT_TOOLS`，`/api/tools/status` 的 `builtin` 恒 9，落 AI §6.3、PLAN M7 与 CONSTRAINTS §B；只含 `product_type` 的订阅组合由校验层拒绝（选 (a)，见下节）。本轮门禁回执对脏工作区出具，不是干净提交树重跑，也不替代装载后运行态证据。
 
 ### 2026-12-12 订阅标签校验（已装载）
 
-- **问题**：只勾 `product_type` 的订阅能保存、能启用，但 `matchesSubscription` 跳过 `product_type` 后无类别可判、简报 `eventsForSub` 同样返回空 ⇒ 永不产出且不报错；`validateSubscriptionTags` 当时只要求"至少选一个标签"，既拦不住也不提示。
-- **口径（主人 2026-12-12 拍板选 (a)）**：在校验层拒绝该组合，不新增表／字段／端点／迁移，不改匹配语义与读取路径。
-- **实现**：`web/lib/news-tags.ts` 在逐 slug 校验之后加一条判定，不满足返回 `{ ok: false, error: "产品类型只是覆盖声明，请至少再选一个领域或主题事件" }`，由 `/api/news/subscriptions` 的 `{ error }` 原样上屏；`web/app/news/NewsFeed.tsx` 的 `save()` 同口径先拦（不发请求），产品类型 legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。
-- **测试与门禁**：`web/lib/news-tags.test.ts` 增 1 例（`["etf","a_stock"]`／`["etf"]` 被拒且文案含"覆盖声明"，`["etf","gold"]`／`["etf","supply_demand"]` 通过）；`web/app/news/NewsFeed.test.tsx` 增 1 例（只勾产品类型直接拦下、`lastBody` 仍为 `null`）。`node scripts/gate.mjs --offline` 回执 `gate1-197-1212-1822.out` 六步全绿（tsc 0、Vitest **962/962**／95 文件、DS 48 套 **1823/1823**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）；该回执对基于 `6a3d0c5`、`dirtyPaths=5` 的脏工作区出具，不是在干净 `5027924` 树上重跑。
-- **docs 门禁**：本轮 docs 落笔后 `python scripts/docs-scan.py` 报警 0、断链 0、表格 79 表／742 数据行错位 0；`--selftest` SELFTEST PASS（46 判据）。
-- **边界**：**已随 12-12 五批计划同窗装载**（正式 DS／Web `r23r24-1212-cand`）。存量不受影响——线上 5 条活跃订阅各只挂 1 个 domain 标签；读取路径不重新校验，旧行即便只有 `product_type` 也不会在新的读路径被拒。
+- **问题与口径**：只勾 `product_type` 的订阅可保存、可启用，但 `matchesSubscription` 与 `eventsForSub` 均无类别可判，永不产出也不报错。主人拍板选 (a)：校验层拒绝，不新增表／字段／端点／迁移，不改匹配语义与读取路径。
+- **实现与边界**：`web/lib/news-tags.ts` 在逐 slug 校验后增加判定，返回 `{ok:false,error:"产品类型只是覆盖声明，请至少再选一个领域或主题事件"}`，由 `/api/news/subscriptions` 原样上屏；`NewsFeed.tsx` 保存前同口径拦截且不发请求，legend 改为「产品类型（覆盖声明，需配合领域或主题事件）」。测试增加被拒与通过用例及前端拦截用例；离线门禁全绿；**已随 12-12 五批计划同窗装载**。存量不受影响——线上 5 条活跃订阅各只挂 1 个 domain 标签，读取路径不重新校验，旧行即便只有 `product_type` 也不会在新读路径被拒。
 
 ### 2026-12-12 深夜 验收尾款三笔（B1／B2／R21，勿重新装载）
 
-- **范围**：把 [装载后验收尾款与执行清单](history/2026-12-12-装载后验收尾款与执行清单.md) 里**可主动补**的三项做完——B1 `/news` 真实浏览器交互、B2 回退演练、R21 上传脚本解释器与补传。**只改宿主机脚本与测试，未重建、未装载**：正式 DS／Web 仍为 `r23r24-1212-cand`（`6e6959d5a08c`／`9b18df613236`）、迁移 15、`healthy`；演练前后正式库 `ChatSession=7`／`ChatMessage=99`／`Product=45962` 逐字未变。
-- **B1（`test-script/news-browser-b1.mjs`）**：CDP 驱动本机真 Chrome（`--headless=new`），**不引入 playwright／puppeteer**（零新增依赖）。实测 **19 判据 = 19 PASS / 1 SKIP**：首屏 20 条且 `第 1 页 · 共 52 条`、`上一页` disabled；翻页后标题确实更换并实见 `page=2` 请求；第 3 页末页 `下一页` 自动 disabled、回退后复 disabled；`page=9999` 返回空且不回跳；SSE 已订阅。逐项读数见 [执行清单](history/2026-12-12-装载后验收尾款与执行清单.md) §3 B1。
-- **B1 第 4 条 SKIP，原因是缺事件不是缺代码**：真实 `news-event` 只能由 DS 自然轮采集落库（08:30／16:30）或真简报生成触发，`broadcast("news-event", …)` 的唯一调用点在写库路径。**刻意不注入、不伪造**——否则会把「我没测到」记成「测到了」。前置条件已单独验到（首屏 2 个 `/api/hotspots/stream` 实例 `readyState=1`、翻到第 2 页后仍 OPEN、`newsEvents=0`、已有新资讯提示=false）。脚本已留 `--wait-sse <秒>` 挂机模式，自然轮到来时直接复跑即可判该条。
-- **B2（`scripts/verify-rollback-rehearsal.mjs`）**：放 `scripts/` 而非 `test-script/`——它建容器与卷，违反后者「只放只读观测脚本」的纪律。全自动：正式库 `VACUUM INTO` 只读一致性副本 → 灌独立命名卷 → 用回退目标镜像起隔离栈 → 验 24 项 → 停容器留证。实测 **24/24 PASS**：被测镜像 `r22r23-1211-cand`（`680340914918…`）迁移 **14**／当前 **15**；库副本 `migrations=15`／`Product=45962`／`ChatSession=7`／`ChatMessage=99`／`has_summaryJson=True`；`/api/health` 200 且 `db=ok`；会话列表读出 7 条既有会话；建会话→追加消息→读回全通；`summaryJson` 列仍在；迁移表仍 15 条未减。
-- **B2 最重要的一条发现**：旧镜像 entrypoint 会跑 `prisma migrate deploy`，而库里有它不认识的迁移 15。实测它打印 `14 migrations found in prisma/migrations` / `No pending migrations to apply.` 就继续启动——**`migrate deploy` 只检查「镜像自带的迁移有没有落」，不校验库里是否多出别的**。这才是「回退只退代码、不退库」能成立的真实机制前提；旧文档的「纯增列所以安全」只说了数据结构层面，现在两层都有证据。
-- **B2 两处测量错误已修正并记账**（都是「我以为」而不是「我读到」）：① 卷名必须带 compose 的 project 前缀（`<project>_prisma-data`），第一版按 `<project>-data` 灌库 ⇒ compose 自建空卷、整套演练跑在空库上，「会话列表 0 条」当场被误判成回退缺陷；② `docker compose images` 输出带表头，第一版取「第一行非空」取到表头 ⇒ 判据恒红，改 `docker inspect --format {{.Image}}` 逐字比镜像 ID。另有一处环境坑：卷根目录属 `root:root` 时非 root 的旧镜像写不了 WAL/journal，报 `attempt to write a readonly database`，灌库须一并 `chown /data`。
-- **B2 反向验证**：把被测镜像指成当前版本 `r23r24-1212-cand`，三条判据精确翻红（「不是同一镜像」「迁移数更少」「实际用的镜像 ID」），其余不受影响。演练容器与卷已 `--cleanup` 清干净，正式卷内临时副本已删（`/app/data/` 只剩 `dev.db` 与 `runtime`）。
-- **无人值守核对已落成文档并实测定时器**：剩 4 项 A 类只能等自然事件且项目无自动告警，故在执行清单新增 **§9「无人值守核对」**——冻结基线（12-12 23:40 实测九格读数）、四个唤醒时刻（12-13 04:40、12-14 08:15／16:35／17:15）、每格的可直接粘贴命令、通过判据、以及回填纪律（**全部对上才动手改 `docs/` 并提交；有一项不对只写 `.tmp/verification-<日期>.md` 待人判**）。同时更正 A1 原文一处写法错误：`lastRun` 是**字符串**（时刻）不是对象，`trigger` 只在 `lastResult.trigger`，按原文写 `lastRun.trigger` 永远取不到值。**定时器宿主做了实证**：23:42 建一条一次性 shell 自检任务、预定 23:42:57 触发、实际 23:42:58 写出时间戳文件，验完即删——不实测就排任务等于把「我以为它会响」当成「它会响」。
-- **R21**：解释器改实证式、新增 `-SpecificSnapshot`、补传 4 份（远端该 tag **6 → 10**）。归因、反例与两个 PowerShell 坑见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)。
-- **一处如实记账的越界**：B2 首次灌库用 `alpine` 做中转，本地无该镜像 ⇒ 触发了 `docker pull`，违反本轮「不触发真实网络」的约束；本可改用本地已有的 DS 镜像（后续都改了）。后果仅为本地多一个 `alpine:latest` 镜像，未影响任何数据与判据。
-- **门禁**：全量离线 `gate1-207-1212-2255.out` 六步全绿（tsc 0、Vitest **1097/1097**、DS 48 套 **1855/1855**、docs NEW=0／KNOWN=0/0、selftest 46、断链 0）；`docs-scan` 三跑（`--baseline --print` NEW=0／KNOWN=0/0、无参 报警 0／表格 80 表 758 行错位 0／断链 0、`--selftest` PASS 46）。**Vitest 读数不变是对的**——本轮只加宿主机脚本，`test-script/` 与 `scripts/` 不进 Vitest 分母。收口提交后在 `d0a3a9e` 的干净树（`dirty=0`）复跑，回执 `gate1-212-1212-2346.out` 同样全绿；该回执对被测树出具，晚于它的纯文档提交只改本节与指针，不改读数。
+- **范围与 B1**：做完 [执行清单](history/2026-12-12-装载后验收尾款与执行清单.md) 中可主动补的 B1／B2／R21；只改宿主机脚本与测试，**未重建／装载**，正式 DS／Web 仍 `r23r24-1212-cand`、迁移 15、healthy。B1 脚本 `test-script/news-browser-b1.mjs` 用 CDP 驱动本机真 Chrome（不引入 playwright／puppeteer），首轮 19 判据＝19 PASS／1 SKIP（首屏 20 条、翻页换标题、末页禁用、`page=9999` 空页不回跳、SSE 已订阅）；第 4 条 SKIP 因缺真实 `news-event`（不注入、不伪造），脚本留 `--wait-sse <秒>`，**12-14 08:30 自然轮复跑 22/22 PASS**（见顶部）。
+- **B2 回退演练**：`scripts/verify-rollback-rehearsal.mjs` 放 `scripts/`（建容器与卷，不属只读 `test-script/`）：正式库 `VACUUM INTO` 只读副本 → 独立命名卷 → 回退镜像起隔离栈 → 24/24 PASS；被测 `r22r23-1211-cand` 迁移 14／当前 15，库副本迁移 15、`Product=45962`、`ChatSession=7`、`ChatMessage=99`、`has_summaryJson=True`，健康 200、会话读写全通、迁移表仍 15 条。
+- **B2 机制与测量修正**：旧镜像 entrypoint 的 `migrate deploy` 只检查自带迁移，不校验库里多出的迁移 15，打印 `no pending` 后正常启动 ⇒ “回退只退代码不退库”有两层证据。两处测量错误已修正（卷名须带 compose project 前缀 `<project>_prisma-data`；镜像 ID 用 `docker inspect --format {{.Image}}` 而非 `docker compose images` 表头）；卷根属 `root:root` 时须 `chown /data` 避免只读库。反向验证替换当前镜像后 3 条判据精确翻红，演练容器／卷已清理。
+- **无人值守**：执行清单新增 **§9 无人值守核对**（12-12 23:40 冻结基线、四个唤醒时刻、可粘贴命令、判据与回填纪律：全对才改 `docs/` 并提交，一项不对只写 `.tmp/verification-<日期>.md` 待人判）；更正 A1 原文 `lastRun` 是字符串、`trigger` 只在 `lastResult.trigger`；定时器宿主做过一次性任务实测定时触发（验完即删）。
+- **R21 与越界记账**：R21 解释器改实证式（`import sqlite3` 退出 0 才采用）＋`-SpecificSnapshot` 手工补传（只跳过与 `lastRun` 对齐，其余护栏不放宽，担保降档并 WARN），补传 4 份使远端该 tag **6→10**。**一处越界如实记账**：B2 首次灌库用 `alpine` 中转触发 `docker pull`，后续改用本地 DS 镜像；后果仅多一个 `alpine:latest` 镜像。见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)；12-13／12-14 自然复跑连续两日通过（见顶部）。
+- **门禁**：收口后全量离线门禁全绿（Vitest 1097/1097、DS 48 套 1855/1855、docs NEW=0／断链 0、selftest 46）；Vitest 不变是对的（新增宿主机脚本不进 Vitest 分母）。
 
 ### 2026-12-06 研报终态与会话反馈四包（已装载）
 
-| 项 | 修复前 | 代码修复 | 测试证据 |
-|---|---|---|---|
-| **WP1 研报失败真实性** | 研究经理未产出时仍回落“中性”并 `ok=True`，任务层写 `done`；辩论失败不降级；note 以 `calls >= MAX_LLM_CALLS` 反推熔断 | `engine.py`：`_Budget` 记首次真实拒绝原因；经理无有效评级 ⇒ `ok=False`，不生成默认评级；经理调用后复查总时限；辩论未产出 ⇒ `ok=True + degraded + note`；恰用完预算且结果有效不误报熔断。`tasks.py`／`research.ts` 既有 `report.ok` 分流未改 | 新增 `test_research_terminal_truth.py` **27/27**（旧实现会红）；既有 `test_cr7_research.py` **32/32**、`test_cr10_25_research_rejections.py` **5/5** |
-| **WP2 研报会话归属** | 模型 function calling 调 `deep_research` 时未带会话 ID，`watchResearch()` 不登记，完成／失败推不回原会话 | `tools.ts` 新增服务端 `ToolContext`，仅 `deep_research` 消费；`gateway.ts` 内置工具透传、MCP 不接收；`chat/route.ts` function calling 分支传 `{ sessionId: sid }`。schema 与 LLM 可见参数不变 | 新增 `tools-context.test.ts`、`gateway-context.test.ts` 并扩展 `route.test.ts`；WP2 定向 **28/28**（含 schema 不含 sessionId、MCP 不接收） |
-| **WP3 阶段工具事件归因** | `get_phase_analysis` 描述承诺“可能相关事件”，实现只返回 `detectPhases()` 的阶段划分 | `web/lib/tools.ts` 复用 `pickEventDates()`／`fetchEvents()`／`narrowByDates()`：按阶段结束日与大波动日选日，事件收窄后封顶 30 条；返回 `eventsDegraded`／`eventsNote`，事件源失败时阶段仍可用；保留转债 `fromStock`／`mapStatus`。不新增端点、不改 Provider／限速、不新增 LLM 调用 | 新增 `web/lib/tools-phase-analysis.test.ts` 6 例；WP3 定向 **34/34** |
-| **WP4 首页与聊天加载反馈** | 根首页强制动态且无 `loading.tsx`；会话列表失败被静默吞掉呈空；历史切换无 pending 且旧响应可覆盖新会话；删除无 pending／失败反馈 | 新增 `web/app/loading.tsx`（复用 `Skeleton`）；`web/app/chat/ChatUI.tsx` 增加 `sessionsLoading`／`sessionsError`（失败可重试）、`historyLoading`／`historyError`、`deletingSessionId`／`deleteError`；历史请求用序号＋`AbortController`，新会话、发送与卸载使在途请求失效 | 新增 `web/app/loading.test.tsx` 与 `web/app/chat/ChatUI.test.tsx`，共 **11/11**（可控 Promise 验证列表加载／失败重试／空态、历史 pending、A→B 迟到响应不覆盖、新会话作废旧请求、删除 pending 与失败、卸载取消） |
-
-**全量与离线**：四包完成后 `node scripts/gate.mjs --offline` 全绿——tsc 0、Vitest **770/770**（76 文件）、DS **46 套 1771/1771**、docs `NEW=0／KNOWN=0/0`、selftest PASS 46、断链 0，回执 `gate1-159-1206-1908.out`；文档收口后提交树回执 `gate1-163-1206-2000.out` 同样全绿。提交：`4a282cd`（方案）、`d3f5104`（WP1）、`8bf517d`（WP2）、`7ea5cfe`（WP3）、`48f05c7`（WP4）。
-
-**装载（2026-12-06 19:47）**：正式 DS／Web 均切到 `wp1-4-1206-cand`（`ae125dbd52f9`／`cd652f3e8fa1`），均 `healthy`、`RestartCount=0`。前置 9/10：第 8 条因当日 03:30 未开机、只有 11:18 补备而 STOP；经主人批准以该补备（`integrity=ok`、`Product=45924`、迁移 12）作一次性回退安全点，不冒充 `daily`。隔离 **35/35**、冒烟 **8/8**；`compare` **18 PASS／2 FAIL**，两项均为已知非回归（Web 有意切换；CR10-53 第 11 条在装载前后形状完全相同）。`runs=0`、六类行数与 DB 不变量未变、无新同步／备份／热点、调度与代理未改。
-
-**边界**：四包装载窗口未调用真实 LLM／研报链路；后续 CR10-54 复现已真实调用聊天 LLM 与行情工具，但未覆盖研报与阶段事件分支。WP1 经理失败、WP2 实际 function calling 会话归属、WP3 真实事件源失败尚待自然使用观察；WP4 的真实 Chrome 交互已取得会话列表、A→B、删除当前会话与空态，根 loading、列表加载失败重试、删除失败分支仍未取得（见 [CR10-54 装载与复现](history/2026-12-06-CR10-54装载与真实浏览器复现.md)）。round4 已通过的真实 LLM／完整研报不覆盖这些新分支；CR10-54 的两组复现不替代 WP4 其余分支；不为验证 WP1 制造经理失败。详见 [装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md)。
+- **WP1 研报失败真实性**：经理无有效评级改 `ok=False`、不生成默认中性评级，预算记首次真实拒绝原因，经理后复查总时限；辩论未产出 `ok=True + degraded + note`；恰用完预算不误报熔断。新增 `test_research_terminal_truth.py` 27/27；既有 `test_cr7_research.py` 32/32、`test_cr10_25_research_rejections.py` 5/5 通过。
+- **WP2 研报会话归属**：`tools.ts` 新增服务端 `ToolContext` 供 `deep_research` 消费，`gateway.ts` 内置工具透传、MCP 不接收，`chat/route.ts` function calling 分支传 `{sessionId: sid}`；schema 与 LLM 可见参数不变；定向 28/28。
+- **WP3 阶段工具事件归因**：`get_phase_analysis` 复用 `pickEventDates()`／`fetchEvents()`／`narrowByDates()`，按阶段结束日与大波动日选日、事件收窄后封顶 30 条，返回 `eventsDegraded`／`eventsNote`，事件源失败时阶段仍可用，保留转债 `fromStock`／`mapStatus`；新增 6 例、定向 34/34。
+- **WP4 首页与聊天加载反馈**：新增 `web/app/loading.tsx`（复用 `Skeleton`）；`ChatUI.tsx` 增加 `sessionsLoading`／`sessionsError`（失败可重试）、`historyLoading`／`historyError`、`deletingSessionId`／`deleteError`；历史请求用序号＋`AbortController`，新会话／发送／卸载使在途请求失效；共 11/11。
+- **验证与装载**：四包后离线门禁全绿（Vitest 770/770、DS 46 套 1771/1771）；提交 `4a282cd`／`d3f5104`／`8bf517d`／`7ea5cfe`／`48f05c7`。12-06 19:47 正式 DS／Web 切 `wp1-4-1206-cand`，均 healthy、RestartCount=0；前置 9/10，经批准以当日 11:18 补备作一次性回退安全点（不冒充 `daily`）；隔离 35/35、冒烟 8/8；`compare` 18 PASS／2 FAIL 为已知非回归；`runs=0`、六类行数与 DB 不变量未变。**边界**：生产自然分支（WP1 经理失败、WP2 实际 FC 归属、WP3 真实事件源失败、WP4 根 loading／列表加载失败重试／删除失败）未取得，见开放表；round4 与 CR10-54 复现均不外推。见 [装载记录](history/2026-12-06-研报终态与会话反馈四包装载记录.md)。
 
 ## 开放、半闭与验收尾款
 
@@ -287,7 +159,7 @@
 |---|---|---|
 | **CR10-56** | **已装载并复探通过**（2026-12-09）。现象、两层根因与装载读数见 §[12-09 CR10-56](#2026-12-09-cr10-56-基金空态与行业配置-partial已装载并复探)；DS 定向 `test_p2_m8.py` 160/160、`test_p6_fund_report.py` 21/21，Web 定向 51/51，离线门禁 `gate1-170-1209-1910.out` 全绿；C34 五条反向验证均精确翻红后还原。 | 剩余：冷却／partial amber 的自然窗口未取得（仅单测覆盖），不写“两态均已自然验证”；契约十枚仍登记 `KNOWN_STALE_SNAPSHOTS`，待人工窗口重采销账。 |
 | **12-06 四包生产自然分支** | **已装载，未闭环**。WP1～WP4 的代码、定向测试、离线门禁与装载均完成。 | WP1 真实经理失败、WP2 实际 FC 会话归属、WP3 真实事件源失败未取得；WP4 真实 Chrome 已取得会话列表、A→B、删除当前会话与空态，根 loading、列表加载失败重试、删除失败分支未取得。不得用 jsdom、受控档或 round4 外推；CR10-54 的两组浏览器复现不替代 WP4 其余分支。 |
-| **R21 补传失败（12-10／12-11）** | **已结清（12-12 深夜）**。根因＝`Resolve-Python` 命中了 Windows Store 的 App Execution Alias 占位符（`Get-Command` 有返回值故前置检查放行，非交互调用 exit 9009）。已改**实证式**解析（逐个候真实跑 `import sqlite3`，退出码 0 才采用，候选含项目 venv），并新增 `-SpecificSnapshot` 手工补传入口。**补传 4 份**（12-10／12-11×2／12-12），远端该 tag **6 → 10 份**，逐份复核 `integrity=ok`。 | 见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)：含 12-12 12:40 那次「容差 SKIP 是另一道闸」的辨析、`-SpecificSnapshot` 的**担保降档与 WARN**、三条反例读数，以及两个 PowerShell 坑。**自然复验已连续两日取得（12-13、12-14 04:30，均通过）**：准点、`LastTaskResult=0`、`python 采用 …venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag 11→**12 份** ⇒ 修复在计划任务环境里同样生效；「连续多日」继续观察（下一复验点 12-15 04:30）。**Tailscale 仍单独未闭环**：12-11 14:02 为 `NoState`／无 IP／`No serve config`，异地入口待下次登录复核，不删 12-09 配置记录。 |
+| **R21 补传失败（12-10／12-11）** | **已结清（12-12 深夜）**。根因＝`Resolve-Python` 命中了 Windows Store 的 App Execution Alias 占位符（`Get-Command` 有返回值故前置检查放行，非交互调用 exit 9009）。已改**实证式**解析（逐个候真实跑 `import sqlite3`，退出码 0 才采用，候选含项目 venv），并新增 `-SpecificSnapshot` 手工补传入口。**补传 4 份**（12-10／12-11×2／12-12），远端该 tag **6 → 10 份**，逐份复核 `integrity=ok`。 | 见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)：含 12-12 12:40 那次「容差 SKIP 是另一道闸」的辨析、`-SpecificSnapshot` 的**担保降档与 WARN**、三条反例读数，以及两个 PowerShell 坑。**自然复验已连续两日取得（12-13、12-14 04:30，均通过）**：准点、`LastTaskResult=0`、`python 采用 …venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag 11→**12 份** ⇒ 修复在计划任务环境里同样生效；「连续多日」继续观察（12-13／12-14 已连续两日通过，后续复验按被动观察记录，最近已记账截至 12-14）。**Tailscale 仍单独未闭环**：12-11 14:02 为 `NoState`／无 IP／`No serve config`，异地入口待下次登录复核，不删 12-09 配置记录。 |
 | **CR10-6** | 腾讯备源日 K 窄窗已落修、真实上游行为正确、修复已装载；现场判据仍为 **`inconclusive`**，不得翻 ✅。 | 等上游下次真出现陈旧快照，检查窄窗是否仍含当日。出现即记录，不设截止、不排自动化、不重试。离线回归只证明“上游请求参数不得随调用窗口漂移”。 |
 | **CR10-8①** | **半闭**。原“crypto 该类从未有价”已被自然轮推翻；②③已结清。crypto 当轮 `failedBatches==0`，四个成因位按设计不写。 | 等一次真实 crypto 快照失败，读取 `failedHttp/failedNoAnswer/failedEmpty/failedWrite/failNote`。不可制造失败。仪器有效性已由 fund 真失败证明，不欠仪器验证。 |
 | **CR10-29（取消／竞态）** | **跨日子项已结清；自然取消／竞态未取得**。12-03 08:30 已取得 `digestChangedDate=true`、5 行；11-30／12-01／12-02／12-03 四次观察均 `anyCanceled=false`，属运气项。 | 转被动观察：不排期、不设截止、不制造延迟；撞上即记时间、读数与判据位，撞不上写“未出现”。B2 正式 Chrome 已覆盖普通链路与可控生命周期，不等于真实热点运行中。 |
@@ -306,7 +178,7 @@
 | 档 | 项 | 做法 |
 |---|---|---|
 | **已取得** | W4 四态展示 | 12-07／12-08 自然命中（失败当天单类页与全量页均已读到）；根因 CR10-55 已修复、**已装载复探通过**（12-08 15:35）。不再等自然窗口 |
-| **纯被动** | CR10-6、CR10-8①、OPT-3、C1、C3、bond 仪器盲区、E-数据健康账、CR10-29 取消／竞态、R21 准点与连续多日 | 不安排任何动作；撞上即记，撞不上不记。CR10-6 的 `inconclusive` 不因时间流逝改判 |
+| **纯被动** | CR10-6、CR10-8①、OPT-3、C1、C3、bond 仪器盲区、E-数据健康账、CR10-29 取消／竞态、R21 连续多日 | 不安排任何动作；撞上即记，撞不上不记。CR10-6 的 `inconclusive` 不因时间流逝改判。R21 已取得 12-13／12-14 连续两日通过，后续自然轮按被动观察记录。 |
 
 | 项 | 保留口径与判据 |
 |---|---|
@@ -324,13 +196,13 @@
 
 | 项 | 当前登记与触发条件 |
 |---|---|
-| **R22／R23（2026-12-11 已实施 A1–A9／B1–B7，同日装载并真实链路验证）** | **已装载、已真实链路验证；仅剩阶段 C**。R22 A1–A9：证据链、结构化序列化、回答契约、全局个人档案＋默认新手、会话决策上下文、评估集、技能 `hybrid`＋温度覆盖；A6／A7 合并迁移 `20261211090000_r22_investor_memory`。R23 B1–B7：五领域受控标签、共享采集与截断前事件投影、原始资讯与证据回链、简报幂等与预算、90 天清理；迁移 `20261211120000_r23_news_subscription`。正式 DS／Web 均为 `r22r23-1211-cand`，迁移 14。装载后真实链路查出并修掉 2 个真实缺陷（简报窗口错位、决策上下文漏抽＋误抽）。**仅剩 C 阶段**（7 天周比较／30 天主题快照／条件式情景），触发条件＝积累到真实历史，当前只建表不产出，不用合成事件补齐。真实 LLM A/B 与 bad-case 评估只留手动脚本。详见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) §6.1 与 [PLAN.md](PLAN.md) R22／R23。 |
+| **R22／R23（2026-12-11 已实施 A1–A9／B1–B7，同日装载并真实链路验证）** | **已装载、已真实链路验证；仅剩阶段 C**。R22 A1–A9：证据链、结构化序列化、回答契约、全局个人档案＋默认新手、会话决策上下文、评估集、技能 `hybrid`＋温度覆盖；A6／A7 合并迁移 `20261211090000_r22_investor_memory`。R23 B1–B7：五领域受控标签、共享采集与截断前事件投影、原始资讯与证据回链、简报幂等与预算、90 天清理；迁移 `20261211120000_r23_news_subscription`。该次装载为 `r22r23-1211-cand`／迁移 14；12-12 五批计划后正式为 `r23r24-1212-cand`／迁移 15（最新运行态以顶部当前状态为准）。装载后真实链路查出并修掉 2 个真实缺陷（简报窗口错位、决策上下文漏抽＋误抽）。**仅剩 C 阶段**（7 天周比较／30 天主题快照／条件式情景），触发条件＝积累到真实历史，当前只建表不产出，不用合成事件补齐。真实 LLM A/B 与 bad-case 评估只留手动脚本。详见 [AI-ENHANCEMENTS.md](AI-ENHANCEMENTS.md) §6.1 与 [PLAN.md](PLAN.md) R22／R23。 |
 | **OPT-2 阈值与刀4（2026-11-30 已拍板：冻结）** | 阈值 `NEWS_DEDUPE_MIN_SIM=0.5`／`NEWS_DEDUPE_MIN_OVERLAP=0.8` 冻结，刀4 四路不启用。**12-01 18:30 零出网复盘已做，结案＝维持现状**：`mergedPairs` 11 对全为同事件、未见误合；`nearMiss` 2 对为边界漏合；`boardPaths` `byName=1` ⇒ 令牌已拿到，板块成分全空源于东财概念腿 `other` 失败后转新浪且板块名未匹配，不是令牌争抢。阈值与刀4 一字未动。见 [12-01 报告 §6.4](history/2026-12-01-CR10-52两层验证与Docker自更新扰动.md)。 |
 | **W1 正式代理（2026-12-01 决策结案）** | 正式实例继续不配 `HTTP_PROXY`／`HTTPS_PROXY`，保持 `NO_PROXY=127.0.0.1,localhost,::1`。隔离实网验证已于 11-29 通过（[报告](history/2026-11-29-W1显式代理隔离实网验证.md)）；**W1 正式自然证据不再作为欠账**。未来若正式启用代理，另开窗口重取自然证据。 |
 | **CR10-48 扩展（2026-12-01 决策结案）** | **不做 `r_` 全量试验**（4,596 只全量刷新／长期配额）。已装载的实时区现价修复保持；分时与日K 继续走延迟 `hk` 符号（端点不接 `r_`，已实测 200 空体），`r_` 长期配额与全量刷新可行性仍记为未验证，不再单独排期。 |
 | **根 README p6 口径** | **A2 已闭**：根 `README.md` 已更正 `test_p6_mcp.py` 非离线口径；未运行该实网套件。 |
 | **凌晨调度是否改期（11-27 复核；2026-11-30 已拍板：不改）** | **维持同步 02:00、备份 03:30 每天跑**，不改期、不加星期门；备份保持每天。重开条件（任意一条）：明确要求周末完全不碰上游／搬迁 VPS 后调整时段／长期无法保证 02:00 前开机且希望换窗口。重开时须同批改 cron、启动补跑星期门、`legStaleness` 与 W3 补试边界四处。见 [三项边界决策](history/2026-11-30-三项决策-调度-OPT2-远程部署.md)。 |
-| **R21 异机／异地加密备份（2026-12-05；功能已交付，12-06／12-08／12-12 补传，12-10／12-11 失败已修，12-13 自然复跑通过）** | **B2 + restic 已打通并实证可恢复**；调用层、七场景与补传读数见 §[R21 备份明细](#r21-备份明细)。12-06 11:29:56 首次开机补传 `9f95f5c5…`（`dataAdded=78,922,969 B`）；**12-08 14:43 补传 12-07 快照 `4f26b9d2…`（`dataAdded=80,643,486 B`）后复核阶段被旧脚本误杀，15:14 由加固脚本复核通过**。**12-10／12-11 两次失败已归因并修复（12-12 深夜）**：`Resolve-Python` 命中的是 Store 占位符（非交互 exit 9009），改实证式解析后补传 4 份，**远端该 tag 6 → 10 份**，逐份复核 `integrity=ok`；详见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)。**12-13 04:30 计划任务自然复跑通过**：准点、`LastTaskResult=0`、`python 采用 …venv…`、整链到 `EXIT 0`、远端该 tag **11 份**；⇒ ②「准点」第一枚自然证据已取得，「连续多日」仍继续观察。**状态现值**：①restic 密码已于 12-06 由主人确认手动独立保存；②准点已取得一枚（12-13），连续多日待观察（下一复验点 12-14 04:30）；③恢复按约束手动抽查，12-05 已实证一次，属既定边界。清理需 `deleteFiles`，**按 CONSTRAINTS §D 不自动 prune**，要清须单独授权并先跑取回验证。 |
+| **R21 异机／异地加密备份（2026-12-05；功能已交付，12-06／12-08／12-12 补传，12-10／12-11 失败已修，12-13／12-14 连续两日自然复跑通过）** | **B2 + restic 已打通并实证可恢复**；调用层、七场景与补传读数见 §[R21 备份明细](#r21-备份明细)。12-06 11:29:56 首次开机补传 `9f95f5c5…`（`dataAdded=78,922,969 B`）；**12-08 14:43 补传 12-07 快照 `4f26b9d2…`（`dataAdded=80,643,486 B`）后复核阶段被旧脚本误杀，15:14 由加固脚本复核通过**。**12-10／12-11 两次失败已归因并修复（12-12 深夜）**：`Resolve-Python` 命中的是 Store 占位符（非交互 exit 9009），改实证式解析后补传 4 份，**远端该 tag 6 → 10 份**，逐份复核 `integrity=ok`；详见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)。**12-13／12-14 04:30 计划任务连续两日自然复跑通过**：均准点、`LastTaskResult=0`、`python 采用 …venv…`、整链到 `EXIT 0`、`sha256` 独立复核一致，远端该 tag **11 → 12 份**；⇒ ②「准点」已取得连续两日自然证据，「连续多日」继续观察（最近已记账截至 12-14）。**状态现值**：①restic 密码已于 12-06 由主人确认手动独立保存；②准点连续两日通过（12-13／12-14），后续按被动观察记录；③恢复按约束手动抽查，12-05 已实证一次，属既定边界。清理需 `deleteFiles`，**按 CONSTRAINTS §D 不自动 prune**，要清须单独授权并先跑取回验证。 |
 
 ### R21 备份明细
 
@@ -340,13 +212,15 @@
 
 **12-06 首次自然补传**：宿主 11:17:49 开机（04:30 未开机，任务靠 `StartWhenAvailable` 补跑）；DS 11:18:56 启动补跑生成 `dev-20261206-111846.db`（78,909,440 B／SHA-256 `035C6D66…3E9DED`，`integrity=ok`、`Product=45,924`、迁移 12）；任务 11:25:32 触发、11:29:56 完成上传，远端新增 snapshot `9f95f5c5…`，`dataAdded=78,922,969 B`（新数据，非去重跳过）。
 
-**12-08 补传与脚本加固**：本地最新 `dev-20261207-205459.db`（80,629,760 B／SHA-256 `4AE1A0F9…AC1A`，`integrity=ok`、`Product=45,924`、迁移 12）；旧脚本 14:42:58 补跑，14:43:03 已将快照传成 `4f26b9d2…`（`dataAdded=80,643,486 B`），但复核阶段 `TLS handshake timeout` 被 PowerShell 原生 stderr 包装成终止错误，`LastTaskResult=1` 且台账未落。加固后 `scripts/backup-upload.ps1`（559 行／25,946 B／SHA-256 `9849C390…5E1E`，UTF-8 BOM）：原生 stderr 隔离、复核 4×10s、`pendingVerification`、`backups/upload.log`；15:14:12 按 pending 跳过重传，15:14:35 复核通过，`lastUpload` 前移，远端 5 份。**准点 04:30 与连续多日仍未取得自然证据，不占待办。**
+**12-08 补传与脚本加固**：本地最新 `dev-20261207-205459.db`（80,629,760 B／SHA-256 `4AE1A0F9…AC1A`，`integrity=ok`、`Product=45,924`、迁移 12）；旧脚本 14:42:58 补跑，14:43:03 已将快照传成 `4f26b9d2…`（`dataAdded=80,643,486 B`），但复核阶段 `TLS handshake timeout` 被 PowerShell 原生 stderr 包装成终止错误，`LastTaskResult=1` 且台账未落。加固后 `scripts/backup-upload.ps1`（559 行／25,946 B／SHA-256 `9849C390…5E1E`，UTF-8 BOM）：原生 stderr 隔离、复核 4×10s、`pendingVerification`、`backups/upload.log`；15:14:12 按 pending 跳过重传，15:14:35 复核通过，`lastUpload` 前移，远端 5 份。**截至 12-08，准点 04:30 与连续多日尚未取得自然证据；后续 12-13／12-14 已连续两日取得，见下。**
 
 **12-10／12-11 补传失败**：12-09 09:40 上次成功上传后，远端在管 **6 份**。12-10 14:16:18 本地生成 `dev-20261210-141607.db`（81,063,936 B，`backups/state.json` 最后成功 `lastRun`，`kept=7`）；12-10 14:20:58 与 12-11 08:44:47 两次计划任务运行均 `LastTaskResult=2`，`backups/upload.log` 记录 `python.exe` 未找到（Windows Store alias）并 `EXIT 2`，**12-10 快照尚未上传**。
 
 **12-12 修复与四份补传（已结清）**：解释器改为**实证式**（逐个候选真实跑 `import sqlite3`，退出码 0 才采用；命中项目 venv `sqlite 3.49.1`），并新增 `-SpecificSnapshot <文件名>` 做手工补传（只跳过「与 `lastRun` 对齐」，其余护栏一律不放宽，且**担保降一档并打 WARN**——`state.json` 的 `ok=true` 只担保最新一轮）。补传 4 份：`dev-20261210-141607.db` → `28490b19…`、`dev-20261211-162441.db` → `02bb8e9e…`、`dev-20261211-173221.db` → `c271d2c1…`（`dataAdded=2,803,430 B`，去重生效）、`dev-20261212-183504.db` → `0a571f0d…`。**远端 `--tag invest-manager-db` 由 6 份增至 10 份**。逐份读数、三条反例、两个 PowerShell 坑见 [R21 补传解释器修复](history/2026-12-12-R21补传解释器修复.md)。
 
 **12-13 04:30 计划任务自然复跑（修复后首个自然证据，通过）**：`LastRunTime=2026/12/13 4:30:01`（**准点**）、`LastTaskResult=0`、`NumberOfMissedRuns=0`。`upload.log` 于 04:30:03 打出 `python 采用 …\data-service\.venv\Scripts\python.exe（sqlite 3.49.1）` ⇒ 实证式解析在「PATH 被裁剪＋非交互」的计划任务环境里同样命中项目 venv，**不再落到 Store 占位符**。整链走完：目标 `dev-20261213-033000.db`（81,063,936 B、距 `lastRun` 偏 11s）、只读校验 `integrity=ok Product=45962 migrations=15`、`sha256=ECA7B34E…`、04:32:23 得 snapshot `9148d38c…`、04:32:29 远端复核通过（该 tag **11 份**）、台账前移、`EXIT 0`。**独立复核**：自己重算 `Get-FileHash` 与台账逐字相同；`history` 10 条、`pendingVerification=null`。⇒ ②「准点 04:30」的**第一枚自然证据已取得**；「连续多日」仍需继续观察，不据此销账。
+
+**12-14 04:30 计划任务自然复跑（连续第二日，通过）**：`LastRunTime=2026/12/14 4:30:01`、`LastTaskResult=0`、`…venv（sqlite 3.49.1）`、整链 `EXIT 0`、远端该 tag **12 份**、`sha256` 独立复核一致；同日 D2 继续 `daily/ok`（03:30、`trigger=daily`、`ok=true`、`judge_backup_fresh` 判 `problems=[]`）。⇒ 连续两日自然复跑通过；后续按被动观察继续记录，不据此声明“连续多日”已完结。
 
 ## 对外开放前置
 
