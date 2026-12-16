@@ -1,7 +1,7 @@
 # 性能与冗余优化方案（2026-12-16）
 
 > **来源**：基于一次只读代码审查（基线 `dev @ b46e9ad`，工作区干净）整理的性能与冗余清理方案。
-> **状态**：待实施；其中 P1-1 的取数合并方式与 P3-4 的工具并行范围标为待拍板，不构成立项或已修结论。
+> **状态**：待实施。P1-1 已于 2026-12-17 拍板采用「详情页 fresh 取数」，具体方案见 §3.1；P3-4 保持暂不立项，先取得只读工具分类与真实调用分布证据。其余候选项待排期；均不构成已修结论。
 > **边界**：本文件只放优化候选项、最小安全修法、必须保留的语义与验证方式；不替代 [FIX-LEDGER.md](FIX-LEDGER.md) 的逐项状态账本，也不替代 [PLAN.md](PLAN.md) 的需求口径。
 > **行号口径**：下列行号均为 `b46e9ad` 时现查；开始实施前请重新核对当前代码行号与测试接线。
 > **约束**：实施时必须遵守 [CONSTRAINTS.md](CONSTRAINTS.md) C1–C43；已避开 [CODE-REVIEW.md](CODE-REVIEW.md) 附录误报清单与 [FIX-LEDGER.md](FIX-LEDGER.md) 已闭环项。
@@ -21,7 +21,7 @@
 
 | 编号 | 优先级 | 位置 | 确定性问题 | 收益方向 | 回归风险 |
 |---|---|---|---|---|---|
-| **P1-1** | P1 | `web/app/product/[type]/[code]/page.tsx:67-91,122` | stock 详情并行两次取重叠 K 线窗口，随后重复 `detectPhases` | 去掉重复读取/回源与重复阶段计算 | 中，需同步改接线测试 |
+| **P1-1** | P1 | `web/app/product/[type]/[code]/page.tsx:67-91,122` | stock 详情并行两次取重叠 K 线窗口，随后重复 `detectPhases`；暖缓存 30 分钟内不刷新最新 | 详情页每次加载刷新最新、失败回退缓存；图表与 PE 共享快照并去掉重复阶段计算 | 中，改 fresh 取数层、路由参数与接线测试 |
 | **P1-2** | P1 | `web/lib/news-ingest.ts:411-473` | 单批最多 60 条事件逐条串行写库与查询 | 收敛 N+1 往返 | 中，需守恒计数与幂等 |
 | **P1-3** | P1 | `web/lib/kline.ts:274-281,389-396` | 暖缓存无写入时同条件 `findMany` 执行两次 | 固定少一次 DB 读 | 低 |
 | **P2-1** | P2 | `web/lib/news-brief.ts:402-427,493-515` | 活跃订阅查询串行，evidenceLink 逐条串行创建 | 缩短批处理墙钟时间 | 中，预算与幂等待保护 |
@@ -33,13 +33,13 @@
 | **P3-3** | P3 | `web/app/product/[type]/[code]/page.tsx:122` | 重复计算 `detectPhases` | 去掉一次 O(n) 计算 | 低 |
 | **P3-4** | P3 候选 | `web/app/api/chat/route.ts:287-317` | 多工具调用逐个 await | 仅只读工具可评估 | 高，暂不直接改 |
 
-**推荐顺序**：先落低风险的 P1-3 → P3-3 → P3-2 → P2-2；再做中等语义面的 P1-2 → P2-1 → P2-3 → P2-4；最后处理需要拍板的 P1-1 与单独排期的 P3-1、P3-4。
+**推荐顺序**：先落低风险的 P1-3 → P3-3 → P3-2 → P2-2；再做中等语义面的 P1-2 → P2-1 → P2-3 → P2-4；最后处理已拍板待实施的 P1-1 与单独排期的 P3-1；P3-4 暂不立项。
 
 ---
 
 ## 3. 逐项方案
 
-### 3.1 P1-1 stock 详情页重复取 K 线 + 重复阶段计算
+### 3.1 P1-1 详情页 K 线 fresh 取数（2026-12-17 拍板）
 
 **位置**：`web/app/product/[type]/[code]/page.tsx:67-91,122`，`web/lib/kline.ts:420-425`。
 
@@ -49,27 +49,44 @@
 - 每次 `getKlineRange` 都执行至少两次同窗口 DB 读取（`kline.ts:274-281`、`:389-396`），并各自执行一次 `detectPhases`。
 - `:122` 又对 `kline.candles` 再调用一次 `detectPhases`，而 `getKlineRange` 已返回 `phases`（`kline.ts:420-425`）。
 
-**影响**：冷缓存时同一请求可并发触发两条重叠的东财 K 线回源/写库（源码注释已承认“冷缓存首访＝2 发东财 K 线”）；暖缓存时仍有 4 次同范围 DB 读取与 3 次阶段计算。这是详情页首屏固定路径开销。
+**影响**：冷缓存时同一请求可并发触发两条重叠的东财 K 线回源/写库（源码注释已承认“冷缓存首访＝2 发东财 K 线”）；暖缓存时仍有 4 次同范围 DB 读取与 3 次阶段计算。此外暖缓存 30 分钟内直接读缓存，盘中/收盘后的最新 bar 最多可能旧 30 分钟；失败后 30 分钟负缓存也会阻止恢复后立即重试。
 
-**最小安全修法**：
-1. 对 stock 取一次覆盖近 3 年的宽窗口 `getKlineRange`；PE 使用完整 `candles`，图表使用按默认 90 天区间过滤后的切片，并为切片计算或复用对应 `phases`。
-2. 若严格保留“PE 失败不拖累图表”的独立降级，在 `kline.ts` 增加双窗口结果接口：用一次缓存读取/回源计划生成 90 天与 3 年两套结果及各自 `note`，沿用现有失败窗口记账，不绕过 `RECHECK_MS`。
-3. `page.tsx:122` 直接使用 `kline ? kline.phases : []`，不再重复调用 `detectPhases`。
-4. 同步更新 `web/lib/metrics.test.ts:137-141` 中锁定第 7 腿 `peRange ? getKlineRange(...)` 的源码字面接线断言，避免函数正确但接线断言失效。
+**拍板结论（2026-12-17）**：
+
+| 决策点 | 结论 |
+|---|---|
+| 范围 | 只给详情页 fresh：首屏 SSR、1W/1M/3M/6M/1Y、自定义区间与叠加对比。`/api/kline` 默认调用、工具、研究保持原 30 分钟复查与失败窗口；验证无问题后再讨论扩面 |
+| 首屏 | 同步刷新 + 等待上限 `FRESH_WAIT_MS = 5_000`；超时立即回退缓存并标注「刷新超时，数据截至 X」，无缓存则明确空态；成功后更新缓存与现有成功复查时间 |
+| 失败退避 | 刷新失败/超时进入 `FRESH_BACKOFF_MS = 10_000` 短退避：10 秒内再加载直接用缓存并标注，超过 10 秒立即重试，成功清除；不复用也不污染默认 30 分钟 `lastFailed` |
+| 宽失败回退 | 并行。暖缓存 stock 只发 1 发 3 年宽刷新，图表切片与 PE 用同一快照；冷缓存 stock 同时发 3 年宽与 90 天窄（2 发）：宽成功则图表/PE 都用宽快照，宽失败/超时则用已并发在途的窄结果出图、PE 为空；两者都失败才显示空态。非 stock 详情页只有图表腿，冷/暖都只发窄窗口 |
+
+**具体方案**：
+
+1. `web/lib/kline.ts`：保留 `getKlineRange` 默认行为不动；新增 fresh 取数层与两个导出入口 `getFreshKlineRange`、`getFreshKlineSnapshot`。`getFreshKlineSnapshot` 返回图表 `KlineResult` 与 PE 用的宽窗口 `candles`。
+2. fresh 尾刷新：`end >= todayIso()` 时每次强制从缓存末日（含同日）回源到 `end`，沿用 `refreshExisting` 的 `ON CONFLICT DO UPDATE`；`end < todayIso()` 的历史自定义区间不强制每次重刷，避免终点落在周末时每次加载空打上游。传入 `fetchDs` 的超时取 `FRESH_WAIT_MS`，到点即取消本次回源，不留下后台任务继续刷新。
+3. 宽窄并行与切片：stock 快照先判断图表窗口是否有缓存；暖缓存只发宽刷新，冷缓存并行发宽与窄。图表优先用宽快照切片；宽失败时用窄结果。切片重算 `flatOhlc`/`valueOnly`/`phases`；`cachedDays`/`fetchedDays` 不沿用宽窗口总数（无法准确归属时置 0，不虚报）。
+4. 短退避与单飞：fresh 失败/超时写独立短退避表，键按 `type:code` 与腿区分；成功清除。同范围并发 fresh 请求用挂在 `globalThis`（C27）的单飞表合并，settle 即删，不做跨请求结果缓存。所有新增进程内状态挂 `Symbol.for`。
+5. 数据保护与缺口：尾部返回的最大日期早于缓存最大日期时视为陈旧响应，不覆盖缓存。fresh 头部缺口仍走原 30 分钟头补窗口、不强制每次刷新；头部缺口空响应按「没有更早交易日」处理，不写失败。
+6. `web/app/product/[type]/[code]/page.tsx`：stock 的图表与 PE 改为一次 `getFreshKlineSnapshot`，非 stock 仍一次 fresh 取数；删除页面重复的 `detectPhases`，直接使用结果的 `phases`；PE 在 `peView=null` 时的隐藏口径不变。
+7. `web/app/api/kline/route.ts` 与 `ProductCharts.tsx`：前者识别内部 `fresh=1` 并分派 fresh 取数，默认调用仍走 `getKlineRange`；后者主图、切档、自定义与对比请求都带 `fresh=1`。
+8. `web/lib/metrics.test.ts`：同步更新第 7 腿源码接线断言到新快照接线，保留 `computePePercentile`、`peView=null` 与口径说明断言。
+9. 文档：实施时在 `CONSTRAINTS.md` 记录 fresh 对 C11/C28/C34 的显式例外与对称记账，并更新 `PLAN.md` R20、`BACKLOG-PLAN.md` 中「暖缓存 0 发」的现值表述。
 
 **必须保留**：
-- `ProductCharts` 收到的 90 天 `initialKline` 与 `phases`。
-- PE 槽位在数据不足或失败时 `peView=null`，不显示槽位与口径说明。
-- 图表与 PE 两个结果槽互不崩溃；共享失败时的降级口径必须显式定义并测试。
-- `RECHECK_MS` 30 分钟、头尾双向失败窗口、`lastChecked/lastCheckedTail/lastFailed` 写入对称、`INSERT OR IGNORE` 与 `ON CONFLICT DO UPDATE` 语义不变。
-- C11/C27/C28/C34：不得把失败窗口改回只写成功，不得把跨请求缓存移出 `globalThis`。
+- 默认 `getKlineRange` 的全部分支与 C11/C28/C34 既有语义：30 分钟 `RECHECK_MS`、头尾失败窗口、成功/失败对称记账、`INSERT OR IGNORE` 与 `ON CONFLICT DO UPDATE`。
+- fresh 失败只写独立短退避，不写默认 30 分钟失败窗口；fresh 成功更新缓存与现有成功复查时间。
+- 不新增表、字段、端点；只新增内部查询参数 `fresh=1` 与 `globalThis` 进程内表。
+- 降级语义：有缓存绝不空白；宽失败图表仍可用窄结果；PE 数据不足或宽失败时 `peView=null`，不伪造；超时/失败 note 含「超时」等可被 `klineEmptyReason` 识别的字样。
+- 不把宽窗口缓存/拉取天数带入 90 天切片；不新增未被要求的 UI 或开关。
 
 **验证方式**：
-- 单测 mock `getKlineRange`：宽窗口成功时 stock 只调用一次，切片与 PE 历史正确；宽窗口失败时两槽按约定降级且不产生未处理拒绝。
-- 覆盖 90 天 `ProductCharts` 阶段输入与 PE 输入一致性；`metrics.test.ts` 接线断言同步更新后通过。
-- 相关 K 线测试覆盖暖缓存、头补、尾补、失败窗口。
+- fresh 单测：暖缓存二次加载仍触发尾刷新；失败/超时回退缓存并标注截至日期；10 秒内不重复回源、过期立即重试、成功清除退避；头部缺口空响应不判失败。
+- 并行与切片：冷缓存宽成功时图表与 PE 同快照；宽失败/超时窄成功仍出图且 PE 为空；全失败显式空态；切片重算 `flatOhlc`/`valueOnly`/`phases` 且计数不泄露宽窗口总数。
+- 并发与保护：并发相同 fresh 请求单飞只发 1 次；陈旧快照不覆盖更新缓存；自定义历史终点不强制尾刷新。
+- 回归：默认 `getKlineRange` 的 kline 测试全部通过；`metrics.test.ts` 更新后通过；`/api/kline` 不带 `fresh` 行为不变。
+- 门禁：`cd web && npx tsc --noEmit && npx vitest run`；收尾跑 `docs-scan.py` 与 `--selftest`。
 
-**待拍板**：是否接受“一次宽窗口取数、失败时两槽相关”的降级变化；若不接受，采用 `kline.ts` 双窗口结果接口，把改动面限定在取数层并补失败隔离测试。
+**扩面条件**：本次只落详情页 fresh。上线后先观察一轮真实请求量、超时回退率、东财限流排队与耗时，确认没有明显增加上游压力后，再讨论是否把 fresh 扩到工具或 `/api/kline` 默认调用。
 
 ---
 
@@ -342,7 +359,7 @@
 
 ### 批次 C：需拍板或改接线断言
 
-1. P1-1 详情页 K 线取数合并：先确定是否接受共享失败降级；若由 `kline.ts` 双窗口接口承接，先补失败隔离测试，再同步更新 `metrics.test.ts` 接线断言。
+1. P1-1 详情页 K 线 fresh 取数：按 §3.1 已拍板方案实施，先补 fresh 专项测试与失败隔离测试，再同步更新 `metrics.test.ts` 接线断言；默认 `getKlineRange` 与既有 30 分钟窗口测试保持不动。
 2. P3-1 `ingestDigests` 查询预取。
 3. P3-4 仅在工具只读分类与调用证据齐备后另行立项。
 
@@ -353,7 +370,7 @@
 以下不纳入本方案实施项：
 
 - `docs/CODE-REVIEW.md` 附录已核验误报清单与 `docs/FIX-LEDGER.md` 已闭环项，不重提。
-- 既有取舍按原口径保留：`page.tsx` 冷缓存 2 发东财的注释背景、`news-ingest` 来源台账失败降级、`news-brief` 幂等键/并发唯一冲突跳过/预算、`news-feed` 的 `collectionRun` 失败降级为 `null`、K 线双向失败窗口与 30 分钟复查、chat `trimContext`/工具循环收尾/assistant 单落库、pipeline 新闻 fusion 逐源尝试与令牌桶、`mcp` 单飞/连接缓存等。
+- 既有取舍按原口径保留：默认 K 线路径的 `page.tsx` 冷缓存 2 发东财背景与 30 分钟复查/双向失败窗口（详情页 fresh 为 §3.1 拍板的显式例外）、`news-ingest` 来源台账失败降级、`news-brief` 幂等键/并发唯一冲突跳过/预算、`news-feed` 的 `collectionRun` 失败降级为 `null`、chat `trimContext`/工具循环收尾/assistant 单落库、pipeline 新闻 fusion 逐源尝试与令牌桶、`mcp` 单飞/连接缓存等。
 - 未验证候选，暂不列入确定改动：
   - `web/lib/search.ts:160-179` `llmFallback` 最多 3 次串行 `scoreQuery`：仅 FTS/LIKE 无结果且 LLM 可用时触发，缺少触发频率与延迟证据。
   - `web/app/api/profile/route.ts` 等低频读路径顺序 await / 串行审计记录：未确认热点价值。
