@@ -401,6 +401,8 @@ US_LIST_PAGES=913
 
 > **⚠️ 现值更正（2026-11-12，本节 PE 那半已执行＝R20；上面底稿原句不回改）**＝两处更正：**①** 签名不是两参 `computePePercentile(peTtm, history)` 而是**三参** `(peTtm, priceNow, history)`——缺现价算不出历史 PE 折算；**②** 「数据完全够（历史价在 KlineDaily）」不成立：11-12 只读 SQL 现查 KlineDaily 全库仅 **741 行**（600519 仅 123 根）⇒ 实落**新增一条 3 年 SSR 取数腿**（详情页第 7 腿 `getKlineRange`，冷缓存首访 2 发东财、暖缓存 0 发），不是只读库。数学事实＝peTtm>0 时 PE 分位恒等于价格分位（盈利不变假设）；peTtm≤0／有效 bar<120 一律 null；窗口标签按实得跨度说。主人 11-12 拍板「接受近似并如实标注」⇒ 需求条目见 [PLAN.md](PLAN.md) R20，执行记录见 [history/2026-11-12-cr10-20-r20-美股乙轮明细.md](history/2026-11-12-cr10-20-r20-美股乙轮明细.md)。
 
+> **⚠️ 现值更正（2026-12-17，只增这一段；上面 11-12 那段原句不回改）**＝详情页 K 线改走 fresh 取数后，R20 PE 的 3 年宽窗不再单开第 7 腿：stock 图表与 PE 共用 `getFreshKlineSnapshot`，暖缓存每次加载 1 发 3 年宽刷新，冷缓存宽窄并行 2 发；宽失败时冷缓存用窄结果出图、PE 为空。默认 `getKlineRange`（工具／研究／`/api/kline` 不带 fresh）仍按 30 分钟复查窗口，暖缓存 0 发。详见 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1。
+
 ---
 
 ### 2.6 native TradingAgents（不建议）

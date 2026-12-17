@@ -196,6 +196,8 @@
 
 > **C28 现值更正之二（2026-11-13，只增这一段；上面 10-30 那段原句不回改）**＝CR10-27 后尾部分支条件现值 `kline.ts:360`（`maxCached <= end`，含缓存末日），`lastCheckedTail` 现有**三处写点**——同日顺延 `:369`（本请求已为头部回源且尾部无新日）／成功 `:376`／失败 `:379`，对称记账不变；头部双判语义不变（成功写 `lastChecked`、失败/空响应写 `lastFailed`，`headFetchAttempted` 标记在 `:340`）。CR-05 拆分保留：尾部有新日时头部不压制尾部。
 
+> **P1-1 fresh 例外（2026-12-17，只增这一段；上面 C11/C28/C34 原句不回改）**＝详情页 K 线改走 `getFreshKlineRange` / `getFreshKlineSnapshot`（`web/lib/kline.ts`，内部 `/api/kline?fresh=1`）：仅 `end >= todayIso()` 时每次强制从缓存末日（含同日）尾刷新，`FRESH_WAIT_MS=5_000` 超时即取消回源；失败/超时写独立短退避 `FRESH_BACKOFF_MS=10_000`（键按 `type:code:腿`，挂 `globalThis`），**不写**默认 30 分钟 `lastFailed`，成功清除退避并更新 `lastCheckedTail`；头部缺口仍走原 30 分钟 `lastChecked` 窗口，空响应按「无更早交易日」写 `lastChecked` 而不写 `lastFailed`；尾部返回最大日期早于缓存最大日期视为陈旧、不覆盖缓存；宽窄并行与切片见 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1。默认 `getKlineRange`（工具/研究/`/api/kline` 不带 fresh）的 C11/C28/C34 语义一字不变。
+
 > **CR5 修复的需求映射**（CR5 未新增需求编号，其修复回填到既有需求）：
 > CR5-1 → R15；CR5-2 → R16（新增）；CR5-3 → R17（新增）；CR5-P5 → R5/R16；
 > CR5-P1 → C17/C27；CR5-P2/P3/P6 → R10/C33；CR5-D1 → R13（暂不处理）；
