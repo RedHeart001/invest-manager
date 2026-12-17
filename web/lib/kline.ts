@@ -77,6 +77,30 @@ const lastChecked = lastCheckedBox.current; // 头部缺口补全的复查窗口
 const lastCheckedTail = lastCheckedTailBox.current; // 尾部增量的复查窗口（CR-05 拆分）
 const lastFailed = lastFailedBox.current; // 失败负缓存（整段回源失败的窗口抑制）
 
+// P1-1（2026-12-17）：详情页 fresh 取数层。默认 getKlineRange 的 30 分钟复查/失败窗口
+// 保持不变；fresh 只在 end >= today 时强制尾刷新，失败/超时写独立的短退避表，
+// 不污染 lastFailed，也不复用默认的失败窗口。
+export const FRESH_WAIT_MS = 5_000;
+export const FRESH_BACKOFF_MS = 10_000;
+
+type FreshBackoffEntry = { at: number; reason: string };
+type FreshState = {
+  backoff: Lru<string, FreshBackoffEntry>;
+  inflight: Map<string, Promise<unknown>>;
+};
+type FreshStateRef = { current: FreshState };
+const FRESH_STATE_KEY = Symbol.for("invest-manager.kline.freshState");
+const freshStateBox: FreshStateRef = ((globalThis as unknown as Record<symbol, FreshStateRef | undefined>)[
+  FRESH_STATE_KEY
+] ??= {
+  current: {
+    backoff: new Lru<string, FreshBackoffEntry>(500),
+    inflight: new Map<string, Promise<unknown>>(),
+  },
+});
+const freshBackoff = freshStateBox.current.backoff;
+const freshInflight = freshStateBox.current.inflight;
+
 function dayStart(iso: string): Date {
   return new Date(`${iso}T00:00:00.000Z`);
 }
@@ -138,6 +162,7 @@ async function fetchDs(
   startIso: string,
   endIso: string,
   interval: string,
+  timeoutMs = 45_000,
 ): Promise<DsKline> {
   const ymd = (iso: string) => iso.replaceAll("-", "");
   return dsGet<DsKline>(
@@ -149,7 +174,7 @@ async function fetchDs(
       end: interval === "1d" ? ymd(endIso) : undefined,
       interval,
     },
-    45_000,
+    timeoutMs,
   );
 }
 
@@ -426,5 +451,359 @@ export async function getKlineRange(
     cachedDays: Math.max(0, rows.length - fetched),
     fetchedDays: fetched,
     note: notes.length > 0 ? notes.join("；") : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// P1-1 详情页 fresh 取数层（2026-12-17 拍板，见 docs/OPTIMIZATION-PLAN.md §3.1）
+// - 只给详情页与内部 `/api/kline?fresh=1`；默认 getKlineRange 语义不动。
+// - end >= today 时每次强制从缓存末日（含同日）回源到 end，超时上限 FRESH_WAIT_MS。
+// - 失败/超时写独立短退避（FRESH_BACKOFF_MS），不写 lastFailed。
+// - 同范围并发请求用 globalThis 上的单飞表合并，settle 即删。
+// ---------------------------------------------------------------------------
+
+type CachedKlineRow = {
+  date: Date;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+  source: string;
+};
+
+type FreshWindow = {
+  rows: CachedKlineRow[];
+  fetched: number;
+  fetchedSource: string;
+  notes: string[];
+  wrote: boolean;
+  refreshOk: boolean;
+};
+
+export type FreshKlineSnapshot = {
+  kline: KlineResult;
+  peCandles: Candle[];
+};
+
+async function queryCachedRows(
+  type: string,
+  code: string,
+  start: string,
+  end: string,
+): Promise<CachedKlineRow[]> {
+  return prisma.klineDaily.findMany({
+    where: {
+      type,
+      code,
+      date: { gte: dayStart(start), lte: dayStart(end) },
+    },
+    orderBy: { date: "asc" },
+  });
+}
+
+function rowsToCandles(rows: CachedKlineRow[]): Candle[] {
+  return rows.map((r) => ({
+    date: r.date.toISOString().slice(0, 10),
+    open: r.open,
+    high: r.high,
+    low: r.low,
+    close: r.close,
+    volume: r.volume,
+  }));
+}
+
+function buildFreshResult(
+  type: string,
+  code: string,
+  rows: CachedKlineRow[],
+  fetched: number,
+  fetchedSource: string,
+  notes: string[],
+  counts?: { cachedDays: number; fetchedDays: number },
+): KlineResult {
+  const candleList = rowsToCandles(rows);
+  const flat = isFlatOhlcSeries(candleList);
+  return {
+    type,
+    code,
+    interval: "1d",
+    valueOnly: flat,
+    flatOhlc: flat,
+    source: rows.length > 0 ? (fetchedSource || rows[rows.length - 1].source) : "cache",
+    candles: candleList,
+    phases:
+      candleList.length >= 2
+        ? detectPhases(candleList.map((c) => ({ ...c, volume: c.volume ?? 0 })))
+        : [],
+    cachedDays: counts ? counts.cachedDays : Math.max(0, rows.length - fetched),
+    fetchedDays: counts ? counts.fetchedDays : fetched,
+    note: notes.length > 0 ? notes.join("；") : null,
+  };
+}
+
+function sliceCachedRows(
+  rows: CachedKlineRow[],
+  start: string,
+  end: string,
+): CachedKlineRow[] {
+  return rows.filter((r) => {
+    const d = r.date.toISOString().slice(0, 10);
+    return d >= start && d <= end;
+  });
+}
+
+function freshFailReason(e: unknown): "超时" | "失败" {
+  const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
+  return /timeout|超时|AbortError/i.test(msg) ? "超时" : "失败";
+}
+
+function freshBackoffHit(key: string): FreshBackoffEntry | null {
+  const entry = freshBackoff.get(key);
+  if (!entry) return null;
+  return Date.now() - entry.at < FRESH_BACKOFF_MS ? entry : null;
+}
+
+function freshSingleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = freshInflight.get(key);
+  if (existing) return existing as Promise<T>;
+  const p = fn().finally(() => {
+    freshInflight.delete(key);
+  });
+  freshInflight.set(key, p);
+  return p;
+}
+
+async function loadFreshWindow(
+  type: string,
+  code: string,
+  start: string,
+  end: string,
+  leg: string,
+  initialCached?: CachedKlineRow[],
+): Promise<FreshWindow> {
+  const forceTail = end >= todayIso();
+  const cached = initialCached ?? (await queryCachedRows(type, code, start, end));
+  const cacheKey = `${type}:${code}`;
+  const tailKey = `${type}:${code}:${leg}`;
+  const headKey = `${type}:${code}:${leg}:head`;
+  const notes: string[] = [];
+  let fetched = 0;
+  let fetchedSource = "";
+  let wrote = false;
+  let refreshOk = false;
+
+  if (cached.length === 0) {
+    const backoff = freshBackoffHit(tailKey);
+    if (backoff) {
+      notes.push(`刷新${backoff.reason}（无缓存，短暂退避中）`);
+      return { rows: [], fetched: 0, fetchedSource: "", notes, wrote: false, refreshOk: false };
+    }
+    try {
+      const ds = await fetchDs(type, code, start, end, "1d", FRESH_WAIT_MS);
+      const candles = ds.candles ?? [];
+      if (candles.length === 0) {
+        freshBackoff.set(tailKey, { at: Date.now(), reason: "空数据" });
+        notes.push(`上游返回空数据${ds.source ? `（源：${ds.source}）` : ""}`);
+        return { rows: [], fetched: 0, fetchedSource: "", notes, wrote: false, refreshOk: false };
+      }
+      wrote = true;
+      fetched = await upsertCandles(type, code, candles, ds.source);
+      fetchedSource = ds.source;
+      const now = Date.now();
+      lastChecked.set(cacheKey, now);
+      lastCheckedTail.set(cacheKey, now);
+      freshBackoff.delete(tailKey);
+      refreshOk = true;
+    } catch (e) {
+      const reason = freshFailReason(e);
+      freshBackoff.set(tailKey, { at: Date.now(), reason });
+      notes.push(`刷新${reason}：${e instanceof Error ? e.message : "unknown"}`);
+      if (!wrote) {
+        return { rows: [], fetched: 0, fetchedSource: "", notes, wrote: false, refreshOk: false };
+      }
+    }
+    const rows = wrote ? await queryCachedRows(type, code, start, end) : [];
+    return { rows, fetched, fetchedSource, notes, wrote, refreshOk };
+  }
+
+  // 头部缺口：仍走原 30 分钟头补窗口，不强制每次刷新；空响应按「没有更早交易日」处理，不写失败。
+  const minCached = cached[0].date.toISOString().slice(0, 10);
+  const maxCached = cached[cached.length - 1].date.toISOString().slice(0, 10);
+  if (minCached > start) {
+    const recentlyChecked = Date.now() - (lastChecked.get(cacheKey) ?? 0) < RECHECK_MS;
+    if (recentlyChecked) {
+      notes.push("历史区间回源近期已复查（限流/故障），窗口期内跳过补齐");
+    } else {
+      const headBackoff = freshBackoffHit(headKey);
+      if (headBackoff) {
+        notes.push(`历史区间刷新${headBackoff.reason}（短暂退避中）`);
+      } else {
+        try {
+          const ds = await fetchDs(type, code, start, isoAddDays(minCached, -1), "1d", FRESH_WAIT_MS);
+          const candles = ds.candles ?? [];
+          if (candles.length === 0) {
+            lastChecked.set(cacheKey, Date.now());
+            notes.push("历史区间上游无更早交易日");
+          } else {
+            wrote = true;
+            fetched += await upsertCandles(type, code, candles, ds.source);
+            fetchedSource = ds.source;
+            lastChecked.set(cacheKey, Date.now());
+            freshBackoff.delete(headKey);
+          }
+        } catch (e) {
+          const reason = freshFailReason(e);
+          freshBackoff.set(headKey, { at: Date.now(), reason });
+          notes.push(`历史区间刷新${reason}：${e instanceof Error ? e.message : "unknown"}`);
+        }
+      }
+    }
+  }
+
+  // 尾部：end >= today 时每次强制刷新（含同日），历史自定义终点不强制。
+  if (forceTail) {
+    const backoff = freshBackoffHit(tailKey);
+    if (backoff) {
+      notes.push(`刷新${backoff.reason}（数据截至 ${maxCached}，短暂退避中）`);
+    } else {
+      try {
+        const ds = await fetchDs(type, code, maxCached, end, "1d", FRESH_WAIT_MS);
+        const candles = ds.candles ?? [];
+        if (candles.length === 0) {
+          lastCheckedTail.set(cacheKey, Date.now());
+          freshBackoff.delete(tailKey);
+          refreshOk = true;
+          notes.push(`上游无新增数据（数据截至 ${maxCached}）`);
+        } else {
+          const maxFetched = candles.reduce(
+            (m, c) => (c.date > m ? c.date : m),
+            "",
+          );
+          if (maxFetched < maxCached) {
+            // 陈旧响应不得覆盖更新缓存（例如上游回退到旧快照）。
+            freshBackoff.set(tailKey, { at: Date.now(), reason: "陈旧" });
+            notes.push(
+              `上游返回陈旧数据（截至 ${maxFetched}），已保留缓存（数据截至 ${maxCached}）`,
+            );
+          } else {
+            wrote = true;
+            fetched += await upsertCandles(type, code, candles, ds.source, true);
+            fetchedSource = fetchedSource || ds.source;
+            lastCheckedTail.set(cacheKey, Date.now());
+            freshBackoff.delete(tailKey);
+            refreshOk = true;
+          }
+        }
+      } catch (e) {
+        const reason = freshFailReason(e);
+        freshBackoff.set(tailKey, { at: Date.now(), reason });
+        notes.push(`刷新${reason}（数据截至 ${maxCached}）`);
+      }
+    }
+  }
+
+  const rows = wrote ? await queryCachedRows(type, code, start, end) : cached;
+  return { rows, fetched, fetchedSource, notes, wrote, refreshOk };
+}
+
+function loadFreshWindowSingleFlight(
+  type: string,
+  code: string,
+  start: string,
+  end: string,
+  leg: string,
+  initialCached?: CachedKlineRow[],
+): Promise<FreshWindow> {
+  const key = `${type}:${code}:${leg}:${start}:${end}`;
+  return freshSingleFlight(key, () =>
+    loadFreshWindow(type, code, start, end, leg, initialCached),
+  );
+}
+
+/** 详情页/内部 fresh 取数：end >= today 时强制尾刷新，超时/失败回退缓存并写短退避。 */
+export async function getFreshKlineRange(
+  type: string,
+  code: string,
+  start: string,
+  end: string,
+  interval = "1d",
+): Promise<KlineResult> {
+  if (interval !== "1d" || end < todayIso()) {
+    // 分钟透传与历史自定义区间保持默认路径（历史终点不强制每次重刷）。
+    return getKlineRange(type, code, start, end, interval);
+  }
+  const win = await loadFreshWindowSingleFlight(type, code, start, end, "narrow");
+  return buildFreshResult(type, code, win.rows, win.fetched, win.fetchedSource, win.notes);
+}
+
+/**
+ * stock 详情页快照：图表窗口 + PE 宽窗口共用一次取数。
+ * - 暖缓存（图表窗口有缓存）：只发 1 发宽刷新，图表切片与 PE 共用宽快照。
+ * - 冷缓存：宽与窄并行（2 发）；宽成功则图表/PE 都用宽快照，宽失败/超时用窄结果出图、PE 为空。
+ * - 两者都失败：显式空态。
+ */
+export async function getFreshKlineSnapshot(
+  type: string,
+  code: string,
+  start: string,
+  end: string,
+  peStart: string,
+  peEnd: string,
+): Promise<FreshKlineSnapshot> {
+  const wideCached = await queryCachedRows(type, code, peStart, peEnd);
+  const chartHasCache = wideCached.some((r) => {
+    const d = r.date.toISOString().slice(0, 10);
+    return d >= start && d <= end;
+  });
+
+  const wideP = loadFreshWindowSingleFlight(type, code, peStart, peEnd, "wide", wideCached);
+
+  if (chartHasCache) {
+    const wide = await wideP;
+    const sliced = sliceCachedRows(wide.rows, start, end);
+    if (sliced.length > 0) {
+      return {
+        kline: buildFreshResult(type, code, sliced, 0, wide.fetchedSource, wide.notes, {
+          cachedDays: 0,
+          fetchedDays: 0,
+        }),
+        peCandles: rowsToCandles(wide.rows),
+      };
+    }
+    const narrow = await loadFreshWindowSingleFlight(type, code, start, end, "narrow");
+    return {
+      kline: buildFreshResult(type, code, narrow.rows, narrow.fetched, narrow.fetchedSource, narrow.notes),
+      peCandles: [],
+    };
+  }
+
+  const narrowP = loadFreshWindowSingleFlight(type, code, start, end, "narrow");
+  const [wideRes, narrowRes] = await Promise.allSettled([wideP, narrowP]);
+  const wide = wideRes.status === "fulfilled" ? wideRes.value : null;
+  const narrow = narrowRes.status === "fulfilled" ? narrowRes.value : null;
+
+  if (wide && wide.rows.length > 0) {
+    const sliced = sliceCachedRows(wide.rows, start, end);
+    if (sliced.length > 0) {
+      return {
+        kline: buildFreshResult(type, code, sliced, 0, wide.fetchedSource, wide.notes, {
+          cachedDays: 0,
+          fetchedDays: 0,
+        }),
+        peCandles: rowsToCandles(wide.rows),
+      };
+    }
+  }
+  if (narrow && narrow.rows.length > 0) {
+    return {
+      kline: buildFreshResult(type, code, narrow.rows, narrow.fetched, narrow.fetchedSource, narrow.notes),
+      peCandles: [],
+    };
+  }
+  const notes = [...(narrow?.notes ?? []), ...(wide?.notes ?? [])];
+  return {
+    kline: buildFreshResult(type, code, [], 0, "", notes),
+    peCandles: [],
   };
 }
