@@ -30,6 +30,8 @@ const startResearch = vi.fn().mockResolvedValue({ status: "queued" });
 const chatStream = vi.fn();
 const chatJson = vi.fn().mockResolvedValue(null);
 const chatStreamCalls: unknown[] = [];
+const loadSkills = vi.fn();
+const createSkillLoader = vi.fn();
 
 const hoisted = vi.hoisted(() => ({
   researchTarget: null as null | { code: string; type: string },
@@ -56,7 +58,8 @@ vi.mock("@/lib/gateway", () => ({
 }));
 vi.mock("@/lib/skills", () => ({
   skillRouterMode: () => "keyword",
-  createSkillLoader: () => ({ def: null, run: () => ({ ok: true, summary: "" }), loaded: () => [] }),
+  loadSkills: (...a: unknown[]) => loadSkills(...a),
+  createSkillLoader: (...a: unknown[]) => createSkillLoader(...a),
 }));
 vi.mock("@/lib/chat", () => ({
   appendMessage: (...a: unknown[]) => appendMessage(...a),
@@ -96,6 +99,14 @@ beforeEach(() => {
   chatStreamCalls.length = 0;
   hoisted.researchTarget = null;
   hoisted.systemPromptArgs.length = 0;
+  loadSkills.mockReset();
+  loadSkills.mockReturnValue([]);
+  createSkillLoader.mockReset();
+  createSkillLoader.mockImplementation(() => ({
+    def: null,
+    run: () => ({ ok: true, summary: "" }),
+    loaded: () => [],
+  }));
   appendMessage.mockClear();
   appendMessage.mockResolvedValue(undefined);
   attachMessageSummary.mockClear();
@@ -459,5 +470,39 @@ describe("批3：结构化摘要卡接线", () => {
     expect(historyBlock).toContain("role: m.role, content: m.content");
     expect(historyBlock).not.toContain("...m");
     expect(historyBlock).not.toContain("summary");
+  });
+});
+
+describe("P2-2：技能目录单请求单次扫描", () => {
+  it("单次 chat 请求只调用一次 loadSkills，loader 与 system prompt 复用同一份清单", async () => {
+    const skills = [
+      {
+        name: "alpha",
+        description: "甲技能",
+        triggers: ["你好"],
+        tools: [],
+        dir: "/tmp/alpha",
+        bodyChars: 4,
+        updatedAt: 0,
+        body: "BODY",
+      },
+    ];
+    loadSkills.mockReturnValue(skills);
+
+    const res = await POST(req({ message: "你好" }));
+    await res.text();
+
+    expect(loadSkills).toHaveBeenCalledTimes(1);
+    expect(createSkillLoader).toHaveBeenCalledTimes(1);
+    expect(createSkillLoader.mock.calls[0]?.[0]).toBe(skills);
+    const args = hoisted.systemPromptArgs[0] as unknown[];
+    expect(args[0]).toBe("你好");
+    expect(args[2]).toBe(skills);
+  });
+
+  it("连续两次请求各扫描一次（不跨请求缓存技能清单）", async () => {
+    await (await POST(req({ message: "第一问" }))).text();
+    await (await POST(req({ message: "第二问" }))).text();
+    expect(loadSkills).toHaveBeenCalledTimes(2);
   });
 });

@@ -11,7 +11,7 @@
 
 import { AGENT_TOOLS, executeTool, type ToolContext } from "./tools";
 import { mcpLlmTools, callMcpTool, mcpStatus } from "./mcp";
-import { loadSkills, selectSkills, skillRouterMode, skillsBodyPrompt, skillsMetaPrompt, skillsStatus } from "./skills";
+import { loadSkills, selectSkills, skillRouterMode, skillsBodyPrompt, skillsMetaPrompt, skillsStatus, type Skill } from "./skills";
 import type { LlmToolDef } from "./llm";
 
 export type ToolSource = "builtin" | "skill" | "mcp";
@@ -76,8 +76,8 @@ export async function executeAgentTool(
 export function buildSystemPrompt(
   message: string,
   contextPrompt?: string,
+  all: Skill[] = loadSkills(),
 ): { prompt: string; activeSkills: string[] } {
-  const all = loadSkills();
   const mode = skillRouterMode();
   const extra = contextPrompt ? `\n\n${contextPrompt}` : "";
   if (mode === "llm") {

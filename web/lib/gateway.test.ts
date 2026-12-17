@@ -302,6 +302,61 @@ describe("技能注入（llm 档，OPT-1 路线 C）", () => {
   });
 });
 
+describe("buildSystemPrompt 复用技能清单（P2-2）", () => {
+  beforeEach(() => {
+    process.env.SKILL_ROUTER = "keyword";
+  });
+  afterEach(() => {
+    delete process.env.SKILL_ROUTER;
+  });
+
+  it("显式传入 all 时直接使用该清单，不再扫描目录", () => {
+    const custom = [
+      {
+        name: "custom-skill",
+        description: "自定义",
+        triggers: ["暗号"],
+        tools: [],
+        dir: "/tmp/custom",
+        bodyChars: 4,
+        updatedAt: 0,
+        body: "BODY",
+      },
+    ];
+    const hit = buildSystemPrompt("暗号", undefined, custom);
+    expect(hit.activeSkills).toEqual(["custom-skill"]);
+    expect(hit.prompt).toContain("custom-skill：自定义");
+    expect(hit.prompt).toContain("BODY");
+    expect(hit.prompt).not.toContain("hotspot-daily：");
+
+    const empty = buildSystemPrompt("暗号", undefined, []);
+    expect(empty.prompt).not.toContain("可用技能");
+    expect(empty.activeSkills).toEqual([]);
+  });
+
+  it("技能文件变更后下一次 buildSystemPrompt 读到新内容", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "skill-hot-"));
+    const oldDir = process.env.SKILLS_DIR;
+    process.env.SKILLS_DIR = dir;
+    try {
+      fs.mkdirSync(path.join(dir, "hot"), { recursive: true });
+      const file = path.join(dir, "hot", "SKILL.md");
+      fs.writeFileSync(file, "---\nname: hot\ndescription: 旧\ntriggers:\n  - 热\n---\nOLD", "utf8");
+      const before = buildSystemPrompt("热");
+      expect(before.activeSkills).toEqual(["hot"]);
+      expect(before.prompt).toContain("OLD");
+
+      await new Promise((r) => setTimeout(r, 30));
+      fs.writeFileSync(file, "---\nname: hot\ndescription: 新\ntriggers:\n  - 热\n---\nNEW", "utf8");
+      const after = buildSystemPrompt("热");
+      expect(after.prompt).toContain("NEW");
+      expect(after.prompt).not.toContain("OLD");
+    } finally {
+      process.env.SKILLS_DIR = oldDir;
+    }
+  });
+});
+
 describe("状态面板", () => {
   it("三分命名空间齐全，且不回传技能正文", async () => {
     const status = await gatewayStatus();

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { LlmNotConfiguredError, type LlmMessage, type LlmToolCall, chatJson, chatStream } from "@/lib/llm";
 import { buildSystemPrompt, executeAgentTool, getAgentTools } from "@/lib/gateway";
-import { createSkillLoader, skillRouterMode } from "@/lib/skills";
+import { createSkillLoader, loadSkills, skillRouterMode } from "@/lib/skills";
 import { appendMessage, attachMessageSummary, createSession, getMessages } from "@/lib/chat";
 import { repairToolPairing } from "@/lib/chat-history";
 import { startResearch } from "@/lib/research";
@@ -118,8 +118,10 @@ export async function POST(req: NextRequest) {
         // - llm：正文不注入；每请求一个 load_skill 加载器
         // - hybrid（默认）：高置信触发词直接注入正文，长尾仍由模型 load_skill
         const mode = skillRouterMode();
-        const loader = createSkillLoader();
-        const sys = buildSystemPrompt(message, contextPrompt);
+        // P2-2（2026-12-17）：每请求只扫描一次技能目录，loader 与 system prompt 复用同一份实时清单。
+        const all = loadSkills();
+        const loader = createSkillLoader(all);
+        const sys = buildSystemPrompt(message, contextPrompt, all);
         // 工具集：内置（名字不变）+ 受限档案工具 + 已连接的 MCP + load_skill（keyword 档不注册）
         const tools = [
           ...(await getAgentTools()),
