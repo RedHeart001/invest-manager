@@ -4,6 +4,22 @@ const db = vi.hoisted(() => {
   const items = new Map<string, { id: string; urlHash: string; lastSeenAt: Date; title: string }>();
   const observations = new Set<string>();
   const links = new Set<string>();
+  const sources = new Map<string, { name: string; baseUrl: string | null }>();
+  const calls = {
+    newsSourceFindMany: 0,
+    newsSourceUpsert: 0,
+    newsItemFindMany: 0,
+    newsItemFindUnique: 0,
+    newsItemCreate: 0,
+    newsItemUpdate: 0,
+    newsItemUpdateMany: 0,
+    observationFindMany: 0,
+    observationCreateMany: 0,
+    observationCreate: 0,
+    linkFindMany: 0,
+    linkCreateMany: 0,
+    linkCreate: 0,
+  };
   // R23 批2：采集账（`CollectionRun`）。stub 与 schema 同形：taskKey 唯一、countsJson 是 TEXT。
   const runs = new Map<
     string,
@@ -15,12 +31,16 @@ const db = vi.hoisted(() => {
     items,
     observations,
     links,
+    sources,
+    calls,
     runs,
     reset() {
       items.clear();
       observations.clear();
       links.clear();
+      sources.clear();
       runs.clear();
+      for (const key of Object.keys(calls) as (keyof typeof calls)[]) calls[key] = 0;
       seq = 0;
     },
     prisma: {
@@ -42,10 +62,40 @@ const db = vi.hoisted(() => {
             category: slug === "supply_demand" ? "event" : "domain",
           })),
       },
-      newsSource: { upsert: async () => ({}) },
+      newsSource: {
+        findMany: async ({ where }: { where: { name: { in: string[] } } }) => {
+          calls.newsSourceFindMany += 1;
+          return [...sources.values()]
+            .filter((s) => where.name.in.includes(s.name))
+            .map((s) => ({ name: s.name }));
+        },
+        upsert: async ({
+          where,
+          create,
+        }: {
+          where: { name: string };
+          create: { name: string; baseUrl?: string | null };
+        }) => {
+          calls.newsSourceUpsert += 1;
+          if (!sources.has(where.name)) {
+            sources.set(where.name, { name: where.name, baseUrl: create.baseUrl ?? null });
+          }
+          return {};
+        },
+      },
       newsItem: {
-        findUnique: async ({ where }: { where: { urlHash: string } }) => items.get(where.urlHash) ?? null,
+        findMany: async ({ where }: { where: { urlHash: { in: string[] } } }) => {
+          calls.newsItemFindMany += 1;
+          return [...items.values()]
+            .filter((r) => where.urlHash.in.includes(r.urlHash))
+            .map((r) => ({ id: r.id, urlHash: r.urlHash }));
+        },
+        findUnique: async ({ where }: { where: { urlHash: string } }) => {
+          calls.newsItemFindUnique += 1;
+          return items.get(where.urlHash) ?? null;
+        },
         create: async ({ data }: { data: Record<string, unknown> }) => {
+          calls.newsItemCreate += 1;
           const hash = String(data.urlHash);
           if (items.has(hash)) throw { code: "P2002" };
           const row = {
@@ -58,21 +108,65 @@ const db = vi.hoisted(() => {
           return { id: row.id };
         },
         update: async ({ where, data }: { where: { id: string }; data: { lastSeenAt: Date } }) => {
+          calls.newsItemUpdate += 1;
           for (const row of items.values()) {
             if (row.id === where.id) row.lastSeenAt = data.lastSeenAt;
           }
           return {};
         },
+        updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: { lastSeenAt: Date } }) => {
+          calls.newsItemUpdateMany += 1;
+          let count = 0;
+          for (const row of items.values()) {
+            if (where.id.in.includes(row.id)) {
+              row.lastSeenAt = data.lastSeenAt;
+              count += 1;
+            }
+          }
+          return { count };
+        },
       },
       newsObservation: {
+        findMany: async ({ where }: { where: { observationKey: { in: string[] } } }) => {
+          calls.observationFindMany += 1;
+          return where.observationKey.in
+            .filter((k) => observations.has(k))
+            .map((k) => ({ observationKey: k }));
+        },
+        createMany: async ({ data }: { data: { observationKey: string }[] }) => {
+          calls.observationCreateMany += 1;
+          const rows = Array.isArray(data) ? data : [data];
+          if (rows.some((r) => observations.has(r.observationKey))) throw { code: "P2002" };
+          for (const r of rows) observations.add(r.observationKey);
+          return { count: rows.length };
+        },
         create: async ({ data }: { data: { observationKey: string } }) => {
+          calls.observationCreate += 1;
           if (observations.has(data.observationKey)) throw { code: "P2002" };
           observations.add(data.observationKey);
           return {};
         },
       },
       newsItemTag: {
+        findMany: async ({ where }: { where: { newsItemId: { in: string[] } } }) => {
+          calls.linkFindMany += 1;
+          return [...links]
+            .filter((k) => where.newsItemId.in.includes(k.split(":")[0]))
+            .map((k) => {
+              const [newsItemId, tagId] = k.split(":");
+              return { newsItemId, tagId };
+            });
+        },
+        createMany: async ({ data }: { data: { newsItemId: string; tagId: string }[] }) => {
+          calls.linkCreateMany += 1;
+          const rows = Array.isArray(data) ? data : [data];
+          const keys = rows.map((r) => `${r.newsItemId}:${r.tagId}`);
+          if (keys.some((k) => links.has(k))) throw { code: "P2002" };
+          for (const k of keys) links.add(k);
+          return { count: keys.length };
+        },
         create: async ({ data }: { data: { newsItemId: string; tagId: string } }) => {
+          calls.linkCreate += 1;
           const key = `${data.newsItemId}:${data.tagId}`;
           if (links.has(key)) throw { code: "P2002" };
           links.add(key);
@@ -360,5 +454,128 @@ describe("R23 批2：采集账（CollectionRun）", () => {
     const c = counts(WINDOW);
     expect(c.rounds).toBe(1);
     expect(c.totalInserted).toBe(1);
+  });
+});
+
+describe("P1-2：批量预取与写入", () => {
+  it("多事件单批：预取一次、来源只写缺失、观察与标签批量写入，计数一致", async () => {
+    const r = await ingestNewsItems({
+      items: [
+        raw({ url: "https://example.com/a", via: ["cls", "eastmoney-news"] }),
+        raw({ url: "https://example.com/b", title: "半导体设备新订单", via: ["cls"] }),
+        raw({ url: "https://example.com/c", title: "晶圆代工产能利用率回升", via: ["cls"] }),
+      ],
+    });
+    expect(r.inserted).toBe(3);
+    expect(r.skipped).toBe(0);
+    expect(r.observations).toBe(4);
+    expect(r.invalid).toBe(0);
+    expect(r.itemIds).toHaveLength(3);
+    expect(db.calls.newsSourceFindMany).toBe(1);
+    expect(db.calls.newsSourceUpsert).toBe(2); // cls、eastmoney-news 各一次
+    expect(db.calls.newsItemFindMany).toBe(1);
+    expect(db.calls.newsItemFindUnique).toBe(0);
+    expect(db.calls.newsItemCreate).toBe(3);
+    expect(db.calls.observationFindMany).toBe(1);
+    expect(db.calls.observationCreateMany).toBe(1);
+    expect(db.calls.observationCreate).toBe(0);
+    expect(db.calls.linkFindMany).toBe(1);
+    expect(db.calls.linkCreateMany).toBe(1);
+    expect(db.calls.linkCreate).toBe(0);
+    expect(db.links.size).toBeGreaterThan(0);
+
+    const before = { ...db.calls };
+    const again = await ingestNewsItems({
+      items: [raw({ url: "https://example.com/a", via: ["cls", "eastmoney-news"] })],
+    });
+    expect(again.inserted).toBe(0);
+    expect(again.skipped).toBe(1);
+    expect(again.observations).toBe(0);
+    expect(db.calls.newsSourceFindMany).toBe(before.newsSourceFindMany + 1);
+    expect(db.calls.newsSourceUpsert).toBe(before.newsSourceUpsert); // 已存在来源不再写
+    expect(db.calls.newsItemFindUnique).toBe(before.newsItemFindUnique); // 预取命中，无逐条回查
+    expect(db.calls.newsItemUpdate).toBe(before.newsItemUpdate);
+    expect(db.calls.newsItemUpdateMany).toBe(before.newsItemUpdateMany + 1);
+    expect(db.calls.observationCreateMany).toBe(before.observationCreateMany); // 已存在键全过滤
+    expect(db.calls.linkCreateMany).toBe(before.linkCreateMany); // 已存在关联全过滤
+  });
+
+  it("同批混合已有与新增：预取命中已有项，itemIds 顺序与计数保持一致", async () => {
+    const first = await ingestNewsItems({ items: [raw({ url: "https://example.com/a" })] });
+    const existingId = first.itemIds[0];
+    const r = await ingestNewsItems({
+      items: [
+        raw({ url: "https://example.com/b", title: "半导体设备新订单" }),
+        raw({ url: "https://example.com/a" }),
+        raw({ url: "https://example.com/c", title: "晶圆代工产能利用率回升" }),
+      ],
+    });
+    expect(r.inserted).toBe(2);
+    expect(r.skipped).toBe(1);
+    expect(r.itemIds).toHaveLength(3);
+    expect(r.itemIds[1]).toBe(existingId);
+    expect(new Set(r.itemIds).size).toBe(3);
+    expect(db.calls.newsItemFindUnique).toBe(0);
+    expect(db.calls.newsItemUpdateMany).toBe(1);
+  });
+
+  it("来源台账预查或写入失败都不阻塞资讯落库", async () => {
+    const originalFind = db.prisma.newsSource.findMany;
+    const originalUpsert = db.prisma.newsSource.upsert;
+    db.prisma.newsSource.findMany = async () => {
+      throw new Error("source db down");
+    };
+    db.prisma.newsSource.upsert = async () => {
+      throw new Error("source write down");
+    };
+    try {
+      const r = await ingestNewsItems({ items: [raw()] });
+      expect(r.inserted).toBe(1);
+      expect(r.observations).toBe(1);
+      expect(db.items.size).toBe(1);
+    } finally {
+      db.prisma.newsSource.findMany = originalFind;
+      db.prisma.newsSource.upsert = originalUpsert;
+    }
+  });
+
+  it("批量写撞 P2002 时回退逐条 create：跳过已存在项并保持 observations 计数", async () => {
+    const originalObsCreateMany = db.prisma.newsObservation.createMany;
+    const originalLinkCreateMany = db.prisma.newsItemTag.createMany;
+    db.prisma.newsObservation.createMany = async ({ data }) => {
+      const rows = Array.isArray(data) ? data : [data];
+      db.observations.add(rows[0].observationKey);
+      throw { code: "P2002" };
+    };
+    db.prisma.newsItemTag.createMany = async ({ data }) => {
+      const rows = Array.isArray(data) ? data : [data];
+      db.links.add(`${rows[0].newsItemId}:${rows[0].tagId}`);
+      throw { code: "P2002" };
+    };
+    try {
+      const r = await ingestNewsItems({
+        items: [raw({ via: ["cls", "eastmoney-news"] })],
+      });
+      expect(r.inserted).toBe(1);
+      expect(r.observations).toBe(1); // 2 个来源中 1 个撞并发唯一键，只计另 1 个
+      expect(db.observations.size).toBe(2);
+      expect(db.calls.observationCreate).toBe(2); // 回退逐条尝试两条
+      expect(db.calls.linkCreate).toBeGreaterThanOrEqual(1);
+    } finally {
+      db.prisma.newsObservation.createMany = originalObsCreateMany;
+      db.prisma.newsItemTag.createMany = originalLinkCreateMany;
+    }
+  });
+
+  it("批量写非唯一异常照旧上抛（不吞错）", async () => {
+    const original = db.prisma.newsObservation.createMany;
+    db.prisma.newsObservation.createMany = async () => {
+      throw new Error("db down");
+    };
+    try {
+      await expect(ingestNewsItems({ items: [raw()] })).rejects.toThrow("db down");
+    } finally {
+      db.prisma.newsObservation.createMany = original;
+    }
   });
 });
