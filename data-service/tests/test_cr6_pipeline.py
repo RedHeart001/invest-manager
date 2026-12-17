@@ -27,8 +27,10 @@ def check(name: str, cond, detail: str = "") -> None:
 
 
 def _topics() -> list[dict]:
+    # P2-4：每 topic 用互不相同的板块名，保留「不同板块 10 次映射 ⇒ byCode=10」的原断言语义。
     return [
-        {"title": f"topic{i}", "summary": "", "boards": ["B1", "B2", "B3"]} for i in range(5)
+        {"title": f"topic{i}", "summary": "", "boards": [f"B{i}a", f"B{i}b", f"B{i}c"]}
+        for i in range(5)
     ]
 
 
@@ -110,6 +112,89 @@ def test_build_items_within_deadline() -> None:
           paths["savedRequestsEstimate"]
           == paths["byCode"] * (paths["requestsPerNamePath"] - paths["requestsPerCodePath"]),
           str(paths)[:200])
+
+
+def test_build_items_dedupes_boards_across_topics() -> None:
+    """P2-4：跨 topic 同一板块只映射一次；每个 topic 仍拿到相关成分；统计只记真实调用。"""
+    calls: list[str] = []
+    orig = pl.map_board_products
+    topics = [
+        {"title": "t1", "summary": "", "boards": ["B1", "B2", "B3"]},
+        {"title": "t2", "summary": "", "boards": ["B1", "B2"]},
+    ]
+
+    def _ok(board):
+        calls.append(board)
+        note = "B1 降级说明" if board == "B1" else None
+        return {
+            "stocks": [{"code": f"code-{board}", "name": f"name-{board}"}],
+            "note": note,
+            "pathForms": ["code"],
+            "legOutcomes": ["em-concept:ok"],
+        }
+
+    pl.map_board_products = _ok
+    try:
+        items, notes, paths = pl.build_items(topics, {"items": []}, deadline=time.monotonic() + 999)
+    finally:
+        pl.map_board_products = orig
+
+    check("P2-4：重复板块只调用一次映射（B1、B2 各一次）", calls == ["B1", "B2"], str(calls))
+    check("P2-4：每个 topic 仍拿到相关成分（按 board 标签保留）",
+          all(len(i["relatedCodes"]) == 2 for i in items)
+          and [r["board"] for r in items[0]["relatedCodes"]] == ["B1", "B2"]
+          and [r["board"] for r in items[1]["relatedCodes"]] == ["B1", "B2"],
+          str([i["relatedCodes"] for i in items])[:240])
+    check("P2-4：boardTags 与 relatedCodes 截断语义不变",
+          items[0]["boardTags"] == ["B1", "B2", "B3"]
+          and all(len(i["relatedCodes"]) <= 12 for i in items),
+          str([i["boardTags"] for i in items]))
+    check("P2-4：降级 note 不丢失（每个命中该板块的 topic 各记一次）",
+          notes.count("B1 降级说明") == 2, str(notes))
+    check("P2-4：统计只记真实发起的映射（去重后 byCode=2 而非 4）",
+          paths["byCode"] == 2 and paths["byName"] == 0, str(paths)[:200])
+    check("P2-4：legs 只记真实发起的调用",
+          paths["legs"]["attempts"] == 2
+          and paths["legs"]["byClass"].get("em-concept:ok") == 2,
+          str(paths.get("legs"))[:200])
+
+
+def test_build_items_deadline_checked_before_cache_hit() -> None:
+    """P2-4：即使板块已缓存，也先做当前 deadline 判断；超时即停并标注降级。"""
+    calls: list[str] = []
+    orig = pl.map_board_products
+    orig_mono = pl.time.monotonic
+    topics = [
+        {"title": "t1", "summary": "", "boards": ["B1", "B2"]},
+        {"title": "t2", "summary": "", "boards": ["B1", "B2"]},
+    ]
+    clock = iter([0.0, 10.0, 100.0, 100.0])
+
+    def _ok(board):
+        calls.append(board)
+        return {
+            "stocks": [{"code": f"code-{board}", "name": f"name-{board}"}],
+            "note": None,
+            "pathForms": ["code"],
+            "legOutcomes": ["em-concept:ok"],
+        }
+
+    pl.map_board_products = _ok
+    pl.time.monotonic = lambda: next(clock)
+    try:
+        items, notes, paths = pl.build_items(topics, {"items": []}, deadline=50.0)
+    finally:
+        pl.map_board_products = orig
+        pl.time.monotonic = orig_mono
+
+    check("P2-4：缓存命中前先判 deadline，超时后不再映射（B1/B2 只在 t1 各调一次）",
+          calls == ["B1", "B2"], str(calls))
+    check("P2-4：超时后每个 topic 仍产出，t2 的 relatedCodes 为空",
+          len(items) == 2 and len(items[0]["relatedCodes"]) == 2
+          and items[1]["relatedCodes"] == [],
+          str([i["relatedCodes"] for i in items])[:200])
+    check("P2-4：超时 note 保留", any("超时" in n for n in notes), str(notes))
+    check("P2-4：超时后统计不虚增（byCode=2）", paths["byCode"] == 2, str(paths)[:200])
 
 
 def test_run_pipeline_deadline_env() -> None:
@@ -638,7 +723,11 @@ def test_board_paths_reach_state_file_from_the_event_path() -> None:
         pl.fetch_news = lambda **kw: {"items": [], "source": "t", "sources": ["t"], "note": None,
                                       "degraded": False, "stats": STUB_STATS, "samples": STUB_SAMPLES}
         pl.structure_topics = lambda items, **kw: {
-            "topics": [{"title": "甲", "boards": ["B1", "B2"]}], "engine": "llm", "note": None}
+            "topics": [
+                {"title": "甲", "boards": ["B1", "B2"]},
+                {"title": "乙", "boards": ["B1", "B2"]},
+            ],
+            "engine": "llm", "note": None}
         pl.map_board_products = lambda board, limit=6: {
             "stocks": [{"code": "601012", "name": "x"}], "source": "em-concept",
             "note": None, "pathForms": ["code"], "legOutcomes": ["em-concept:ok"]}
@@ -648,7 +737,7 @@ def test_board_paths_reach_state_file_from_the_event_path() -> None:
         p = disk.get("boardPaths") or {}
         check("前提先钉住：这一轮**真走完了**（emit 拿到载荷、盘上有 lastResult），不是测试自己填的内存",
               bool(sent) and bool(disk), str(res)[:150])
-        check("#44：盘上读得到 `boardPaths`，且两个板块各一发代码路径是被真 `build_items` 累加进来的",
+        check("#44：盘上读得到 `boardPaths`，且两个 topic 共享两个板块时经 P2-4 去重仍只记两发代码路径",
               p.get("byCode") == 2 and p.get("byName") == 0, str(p)[:200])
         check("#44：扇出常数与读数出自**同一份载荷**（读它不用去 import 私有常量）",
               p.get("requestsPerNamePath") == 9 and p.get("savedRequestsEstimate") == 16, str(p)[:200])
@@ -680,6 +769,8 @@ def test_board_paths_reach_state_file_from_the_event_path() -> None:
 if __name__ == "__main__":
     test_build_items_deadline_expired()
     test_build_items_within_deadline()
+    test_build_items_dedupes_boards_across_topics()
+    test_build_items_deadline_checked_before_cache_hit()
     test_topic_urls_title_passthrough()
     test_run_pipeline_reasons_split()
     test_board_code_shortcut()

@@ -1037,6 +1037,9 @@ def build_items(
     forms: list[str] = []
     legs: list[str] = []
     timed_out = False
+    # P2-4（2026-12-17）：单次 build_items 内按原始 board 字符串缓存映射结果，跨 topic 复用；
+    # 只对真正发起的 map_board_products 统计 pathForms/legOutcomes，命中缓存不重复计数。
+    mapped_cache: dict[str, dict] = {}
     for t in topics:
         related: list[dict] = []
         board_notes: list[str] = []
@@ -1045,9 +1048,14 @@ def build_items(
             if deadline is not None and time.monotonic() > deadline:
                 timed_out = True
                 break
-            mapped = map_board_products(board)
-            forms.extend(mapped["pathForms"])
-            legs.extend(mapped["legOutcomes"])
+            cached = board in mapped_cache
+            if cached:
+                mapped = mapped_cache[board]
+            else:
+                mapped = map_board_products(board)
+                mapped_cache[board] = mapped
+                forms.extend(mapped["pathForms"])
+                legs.extend(mapped["legOutcomes"])
             if mapped["note"]:
                 board_notes.append(mapped["note"])
             related.extend(
