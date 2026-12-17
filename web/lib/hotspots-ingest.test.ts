@@ -337,3 +337,180 @@ describe("toDigestRow（CR8-8 读侧：存量行的退市成分不再出现）",
     expect(row.related).toEqual([]);
   });
 });
+
+describe("P3-1：ingestDigests 预取相关产品", () => {
+  const relatedOf = (callIndex = 0) =>
+    JSON.parse(create.mock.calls[callIndex][0].data.relatedCodes) as Array<{
+      type: string;
+      code: string;
+      name: string;
+      board?: string;
+    }>;
+
+  it("跨 item 复用预取：股票一次查询、相同 boardTag 只查一次，顺序与计数不变", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    productFindMany.mockImplementation((args: any) => {
+      if (args?.where?.type === "stock") {
+        return Promise.resolve([
+          { code: "600056", name: "中国医药" },
+          { code: "600200", name: "退市苏吴" },
+          { code: "600080", name: "ST金花" },
+        ]);
+      }
+      if (args?.where?.type === "fund") {
+        const tag = args.where.name.contains;
+        const rows =
+          tag === "创新药"
+            ? [
+                { code: "012737", name: "广发创新药ETF联接A" },
+                { code: "012738", name: "创新药基金B" },
+              ]
+            : tag === "半导体"
+              ? [
+                  { code: "008888", name: "半导体ETF" },
+                  { code: "008889", name: "半导体基金B" },
+                  { code: "008890", name: "半导体基金C" },
+                  { code: "008891", name: "半导体基金D" },
+                ]
+              : [];
+        return Promise.resolve(rows.slice(0, args.take ?? rows.length));
+      }
+      return Promise.resolve([]);
+    });
+
+    const res = await ingestDigests({
+      date: "2026-09-25",
+      items: [
+        {
+          title: "甲",
+          boardTags: ["创新药", "半导体"],
+          relatedCodes: [
+            { type: "stock", code: "600056", name: "旧名", board: "创新药" },
+            { type: "stock", code: "600200", name: "江苏吴中", board: "创新药" },
+          ],
+        },
+        {
+          title: "乙",
+          boardTags: ["创新药"],
+          relatedCodes: [
+            { type: "stock", code: "600056", name: "", board: "创新药" },
+            { type: "stock", code: "600080", name: "", board: "创新药" },
+          ],
+        },
+      ],
+    });
+
+    expect(res.inserted).toBe(2);
+    expect(res.skipped).toBe(0);
+    expect(res.rows).toHaveLength(2);
+
+    const stockCalls = productFindMany.mock.calls.filter((c) => c[0]?.where?.type === "stock");
+    const fundCalls = productFindMany.mock.calls.filter((c) => c[0]?.where?.type === "fund");
+    expect(stockCalls).toHaveLength(1);
+    expect([...stockCalls[0][0].where.code.in].sort()).toEqual(["600056", "600080", "600200"]);
+    expect(fundCalls.map((c) => c[0].where.name.contains)).toEqual(["创新药", "半导体"]);
+    expect(fundCalls.every((c) => c[0].take === 3 && c[0].orderBy.code === "asc")).toBe(true);
+
+    expect(relatedOf(0).map((r) => `${r.type}:${r.code}:${r.board}`)).toEqual([
+      "stock:600056:创新药",
+      "fund:012737:创新药",
+      "fund:012738:创新药",
+      "fund:008888:半导体",
+      "fund:008889:半导体",
+      "fund:008890:半导体",
+    ]);
+    expect(relatedOf(1).map((r) => `${r.type}:${r.code}:${r.board}`)).toEqual([
+      "stock:600056:创新药",
+      "stock:600080:创新药",
+      "fund:012737:创新药",
+      "fund:012738:创新药",
+    ]);
+  });
+
+  it("标题重复与 P2002 竞态仍跳过，inserted/skipped/rows 不变", async () => {
+    findMany.mockResolvedValue([{ title: "旧标题" }]);
+    create.mockRejectedValueOnce({ code: "P2002" });
+    create.mockResolvedValue(dbRow());
+    productFindMany.mockImplementation((args: any) =>
+      Promise.resolve(
+        args?.where?.type === "stock" ? [{ code: "600056", name: "中国医药" }] : [],
+      ),
+    );
+
+    const res = await ingestDigests({
+      date: "2026-09-25",
+      items: [
+        { title: "旧标题", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
+        { title: "甲", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
+        { title: "甲", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
+        { title: "乙", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
+      ],
+    });
+
+    expect(res.inserted).toBe(1);
+    expect(res.skipped).toBe(3);
+    expect(res.rows).toHaveLength(1);
+    expect(create).toHaveBeenCalledTimes(2); // 甲（P2002）与乙（成功）；旧标题与同批重复不进 create
+    expect(productFindMany).toHaveBeenCalledTimes(1); // 跨全部 item 只预取一次股票
+    expect(relatedOf(1).map((r) => r.code)).toEqual(["600056"]);
+  });
+
+  it("relatedCodes 按股票→基金顺序 push、去重并截断到 16，第三板块不查", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    const stocks = Array.from({ length: 12 }, (_, i) => ({
+      code: `S${String(i).padStart(2, "0")}`,
+      name: `股票${i}`,
+    }));
+    productFindMany.mockImplementation((args: any) => {
+      if (args?.where?.type === "stock") return Promise.resolve(stocks);
+      if (args?.where?.type === "fund") {
+        const tag = args.where.name.contains;
+        return Promise.resolve(
+          tag === "甲板块"
+            ? [
+                { code: "F1a", name: "甲基金A" },
+                { code: "F1b", name: "甲基金B" },
+                { code: "F1c", name: "甲基金C" },
+              ]
+            : tag === "乙板块"
+              ? [
+                  { code: "F2a", name: "乙基金A" },
+                  { code: "F2b", name: "乙基金B" },
+                  { code: "F2c", name: "乙基金C" },
+                ]
+              : [],
+        );
+      }
+      return Promise.resolve([]);
+    });
+
+    await ingestDigests({
+      date: "2026-09-25",
+      items: [
+        {
+          title: "截断用例",
+          boardTags: ["甲板块", "乙板块", "丙板块"],
+          relatedCodes: [
+            ...stocks.map((s) => ({ type: "stock", code: s.code, name: s.name, board: "甲板块" })),
+            { type: "stock", code: "S00", name: "重复", board: "重复代码" },
+          ],
+        },
+      ],
+    });
+
+    const fundTags = productFindMany.mock.calls
+      .filter((c) => c[0]?.where?.type === "fund")
+      .map((c) => c[0].where.name.contains);
+    expect(fundTags).toEqual(["甲板块", "乙板块"]); // slice(0,2)；丙板块不查
+    expect(relatedOf().map((r) => r.code)).toEqual([
+      ...stocks.map((s) => s.code),
+      "F1a",
+      "F1b",
+      "F1c",
+      "F2a",
+    ]);
+    expect(relatedOf()).toHaveLength(16);
+  });
+});

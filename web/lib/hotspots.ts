@@ -192,11 +192,57 @@ export function isDelistedName(name: string): boolean {
   return name.includes("退市");
 }
 
+type ProductPick = { code: string; name: string };
+type RelatedPreload = {
+  nameByCode: Map<string, string>;
+  fundsByTag: Map<string, ProductPick[]>;
+};
+
+/**
+ * P3-1（2026-12-17）：循环前一次性预取全部 item 需要的股票权威名与唯一 boardTag 的基金列表，
+ * 替代逐 item 串行重复查询；查询口径（股票 code in / 基金每板块 take 3, code asc）不变。
+ */
+async function preloadRelated(items: IngestItem[]): Promise<RelatedPreload> {
+  const stockCodes = new Set<string>();
+  const tags = new Set<string>();
+  for (const item of items) {
+    for (const r of item.relatedCodes ?? []) {
+      if (r.type === "stock") stockCodes.add(r.code);
+    }
+    const boardTags = (item.boardTags ?? []).map((t) => String(t).trim()).filter(Boolean);
+    for (const tag of boardTags.slice(0, 2)) {
+      if (tag.length >= 2) tags.add(tag);
+    }
+  }
+
+  const nameByCode = new Map<string, string>();
+  if (stockCodes.size > 0) {
+    const known = await prisma.product.findMany({
+      where: { type: "stock", code: { in: [...stockCodes] } },
+      select: { code: true, name: true },
+    });
+    for (const k of known) nameByCode.set(k.code, k.name);
+  }
+
+  const fundsByTag = new Map<string, ProductPick[]>();
+  for (const tag of tags) {
+    const funds = await prisma.product.findMany({
+      where: { type: "fund", name: { contains: tag } },
+      select: { code: true, name: true },
+      take: 3,
+      orderBy: { code: "asc" },
+    });
+    fundsByTag.set(tag, funds);
+  }
+  return { nameByCode, fundsByTag };
+}
+
 /** 板块成分股过滤（只保留库内存在、且非退市的股票）+ 板块名匹配基金（基金无成分接口，采用名称关键词） */
-async function resolveRelated(
+function resolveRelated(
   related: RelatedProduct[],
   boardTags: string[],
-): Promise<RelatedProduct[]> {
+  preload: RelatedPreload,
+): RelatedProduct[] {
   const out: RelatedProduct[] = [];
   const seen = new Set<string>();
   const push = (p: RelatedProduct) => {
@@ -207,30 +253,18 @@ async function resolveRelated(
   };
 
   // 1) 成分股：只保留 Product 表存在的（保证链接可用）
-  const stockCodes = related.filter((r) => r.type === "stock").map((r) => r.code);
-  if (stockCodes.length > 0) {
-    const known = await prisma.product.findMany({
-      where: { type: "stock", code: { in: stockCodes } },
-      select: { code: true, name: true },
-    });
-    const nameByCode = new Map(known.map((k) => [k.code, k.name]));
-    for (const r of related) {
-      if (r.type !== "stock") continue;
-      const name = nameByCode.get(r.code);
-      if (name && !isDelistedName(name)) push({ type: "stock", code: r.code, name, board: r.board });
-    }
+  for (const r of related) {
+    if (r.type !== "stock") continue;
+    const name = preload.nameByCode.get(r.code);
+    if (name && !isDelistedName(name)) push({ type: "stock", code: r.code, name, board: r.board });
   }
 
   // 2) 主题基金：板块名在基金名称中的关键词匹配（每板块最多 3 只）
   for (const tag of boardTags.slice(0, 2)) {
     if (!tag || tag.length < 2) continue;
-    const funds = await prisma.product.findMany({
-      where: { type: "fund", name: { contains: tag } },
-      select: { code: true, name: true },
-      take: 3,
-      orderBy: { code: "asc" },
-    });
-    for (const f of funds) push({ type: "fund", code: f.code, name: f.name, board: tag });
+    for (const f of preload.fundsByTag.get(tag) ?? []) {
+      push({ type: "fund", code: f.code, name: f.name, board: tag });
+    }
   }
 
   return out.slice(0, 16);
@@ -253,6 +287,7 @@ export async function ingestDigests(
   // 去重口径与落库一致：库内标题已截断到 200 字（代码审查修复，此前前 200 字
   // 相同但更长的标题被判为不同 → 重复行）
   const existTitles = new Set(existing.map((e) => e.title.slice(0, 200)));
+  const preload = await preloadRelated(items);
 
   let inserted = 0;
   let skipped = 0;
@@ -270,7 +305,7 @@ export async function ingestDigests(
       continue;
     }
     const boardTags = (item.boardTags ?? []).map((t) => String(t).trim()).filter(Boolean);
-    const related = await resolveRelated(item.relatedCodes ?? [], boardTags);
+    const related = resolveRelated(item.relatedCodes ?? [], boardTags, preload);
     let row;
     try {
       row = await prisma.hotspotDigest.create({
