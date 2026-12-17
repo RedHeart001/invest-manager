@@ -26,6 +26,11 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+### 2026-12-17 优化 P3-1 `ingestDigests` 预取相关产品（未装载）
+
+- **范围与落点**：`web/lib/hotspots.ts` 新增 `preloadRelated(items)`，在去重循环前跨全部 item 一次性查询股票权威名（`type: "stock", code in [...]`）并按唯一 `boardTags.slice(0,2)`（长度 ≥2）查询基金列表（每 tag `take:3, orderBy code asc`）；`resolveRelated` 改为同步使用预取映射，循环内仍按原顺序 push 股票 → 基金、按 `type:code` 去重、过滤库内退市股、`relatedCodes` 截断到 16，标题 200 字截断与 `(date,title)` 去重、P2002 跳过并 `existTitles.add(title)`、整批共享 `newsSourcesJson` 与返回值/SSE 行结构均不变。未新增表、字段、端点或开关。
+- **验证**：`web/lib/hotspots-ingest.test.ts` 新增 3 枚（跨 item 复用预取：股票 1 次查询、相同 boardTag 只查 1 次、顺序与计数及退市过滤不变；标题重复与 P2002 竞态仍跳过且 `inserted/skipped/rows` 不变；股票→基金顺序、去重、截断到 16 且第三板块不查）。反向验证：临时改为逐 item 调用 `preloadRelated([item])` 时前两枚精确翻红（股票查询 2≠1 次），还原后全绿。tsc 0；离线门禁全绿（Vitest 1142/1142、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-231-1217-1723.out`）。**未装载正式容器**。
+
 ### 2026-12-17 优化 P2-4 `hotspot/pipeline.py::build_items` 跨 topic 复用板块映射（未装载）
 
 - **范围与落点**：`data-service/app/hotspot/pipeline.py` 的 `build_items` 在单次调用内建立 `mapped_cache: dict[str, dict]`，按原始 board 字符串缓存 `map_board_products` 返回值；每个 board 迭代仍先执行当前 `deadline` 判断（即使缓存命中也不跳过），超时即 `break` 并标注降级；`forms.extend`／`legs.extend` 仅在实际调用映射时执行，统计口径保持 `byCode + byName == 真实发出的成分请求次数`；缓存命中仍把 stocks 追加到该 topic 的 `related`，`boardTags`、`related[:12]` 与降级 note（每个命中板块的 topic 各记一次）语义不变；缓存仅限单次调用内，不引入跨轮全局状态，不改限速/熔断/新闻 fusion。
