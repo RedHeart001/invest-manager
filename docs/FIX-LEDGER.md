@@ -26,6 +26,11 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+### 2026-12-17 优化 P1-2 `ingestNewsItems` 批量预取与写入（未装载）
+
+- **范围与落点**：`web/lib/news-ingest.ts` 在单批选中事件非空时：① 先按来源名一次性 `newsSource.findMany`，只对缺失来源逐个 `upsert`（预查失败退化为逐来源 upsert，写入失败仍逐条捕获，不阻塞资讯落库）；② 一次性按 `urlHash in [...]` 预取已存在事件建映射，替代逐条 `findUnique`，并发 P2002 仍回读；③ 已存在事件的 `lastSeenAt` 用一次 `updateMany` 批量更新；④ observation 与 tagLink 按唯一键去重并预查已有键后分块 `createMany`（100 行/块），若并发撞 P2002 则回退逐条 `create`（P2002 跳过），非唯一异常照旧上抛；⑤ `inserted/skipped/observations/invalid` 计数与 `itemIds` 顺序、`collectionRun` 先于 `broadcast` 写入均保持不变。未新增表、字段、端点或开关。
+- **验证**：`web/lib/news-ingest.test.ts` 扩展 mock 并新增 5 枚（多事件单批调用次数与第二轮零冗余写入、同批混合已有与新增的 itemIds 顺序、来源台账预查/写入失败不阻塞、批量写 P2002 回退逐条计数、非唯一异常上抛）；原有 P2002 回读、幂等重放、跨源观察、空白 invalid、collectionRun 失败降级等用例全部保留。临时让预取映射为空时新用例精确翻红（`newsItemFindUnique` 1≠0），还原后全绿。tsc 0；离线门禁全绿（Vitest 1133/1133、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+
 ### 2026-12-17 优化 P2-2 `/api/chat` 技能目录单次扫描（未装载）
 
 - **范围与落点**：`web/lib/gateway.ts` 的 `buildSystemPrompt(message, contextPrompt?, all = loadSkills())` 增加可选第三参，默认值保持旧调用兼容；`web/app/api/chat/route.ts` 每请求改为 `const all = loadSkills(); const loader = createSkillLoader(all); const sys = buildSystemPrompt(message, contextPrompt, all);`，一次实时目录扫描同时供 loader 与 system prompt 复用。不引入跨请求技能缓存或全局单例，每请求 loader 隔离与 `loadedNames` 闭包不变。
