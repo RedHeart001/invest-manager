@@ -308,6 +308,7 @@ export async function getKlineRange(
   let fetched = 0;
   let fetchedSource = "";
   let headFetchAttempted = false;
+  let mayHaveWritten = false;
   const notes: string[] = [];
   const cacheKey = `${type}:${code}`;
 
@@ -337,6 +338,7 @@ export async function getKlineRange(
         lastFailed.set(cacheKey, Date.now());
         notes.push(`上游返回空数据${ds.source ? `（源：${ds.source}）` : ""}，窗口期内暂不重试`);
       } else {
+        mayHaveWritten = true;
         fetched = await upsertCandles(type, code, ds.candles, ds.source);
         fetchedSource = ds.source;
         // 整段回源已覆盖到 end，本身也是一次尾部复查。若只记头部窗口，紧接的
@@ -374,6 +376,7 @@ export async function getKlineRange(
             lastFailed.set(cacheKey, Date.now());
             notes.push("历史区间上游返回空数据，窗口期内暂不重试");
           } else {
+            mayHaveWritten = true;
             fetched += await upsertCandles(type, code, ds.candles, ds.source);
             fetchedSource = ds.source;
             lastChecked.set(cacheKey, Date.now());
@@ -400,6 +403,7 @@ export async function getKlineRange(
       } else {
         try {
           const ds = await fetchDs(type, code, maxCached, end, interval);
+          mayHaveWritten = true;
           fetched += await upsertCandles(type, code, ds.candles, ds.source, true);
           fetchedSource = fetchedSource || ds.source;
           lastCheckedTail.set(cacheKey, Date.now());
@@ -411,14 +415,18 @@ export async function getKlineRange(
     }
   }
 
-  const rows = await prisma.klineDaily.findMany({
-    where: {
-      type,
-      code,
-      date: { gte: dayStart(start), lte: dayStart(end) },
-    },
-    orderBy: { date: "asc" },
-  });
+  // P1-3（2026-12-17）：只有调用过 upsertCandles 才可能改写缓存；暖缓存无写入时
+  // 直接复用开头的 cached，省掉同条件 findMany（upsert 抛错也保守重查）。
+  const rows = mayHaveWritten
+    ? await prisma.klineDaily.findMany({
+        where: {
+          type,
+          code,
+          date: { gte: dayStart(start), lte: dayStart(end) },
+        },
+        orderBy: { date: "asc" },
+      })
+    : cached;
 
   const candleList = rows.map((r) => ({
     date: r.date.toISOString().slice(0, 10),
