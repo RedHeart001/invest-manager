@@ -26,6 +26,11 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+### 2026-12-17 优化 P3-2 `/news` 两段取数并行（未装载）
+
+- **范围与落点**：`web/app/news/page.tsx` 把 `getNewsFeed()` 与 `getNewsLatest({ page: 1 })` 由顺序 await 改为 `Promise.allSettled` 并行启动；各自 fulfilled/rejected 分支保留原错误隔离与兜底文案（非 Error 仍写「资讯加载失败」／「最新资讯加载失败」），`LatestNews` 位置与 `initialError` 渲染不变。
+- **验证**：`web/app/news/page.test.tsx` 原有 5 枚错误隔离／调用参数用例保留，新增 1 枚并行启动断言（任一路未返回前另一路已被调用）；临时改回串行时新用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1124/1124、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+
 ### 2026-12-17 优化 P1-3 getKlineRange 暖缓存复用 cached（未装载）
 
 - **范围与落点**：`web/lib/kline.ts` 的 `getKlineRange` 增加 `mayHaveWritten` 标记；只有调用过 `upsertCandles` 才在末尾重新 `findMany`，暖缓存无写入（头尾均在 30 分钟复查窗口内）直接复用开头 `cached`；`upsertCandles` 抛错保守视为可能已写并重查。不改变 `fetched/cachedDays/source/phases`、`INSERT OR IGNORE` / `ON CONFLICT DO UPDATE` 与 `lastChecked/lastCheckedTail/lastFailed` 对称记账。
