@@ -26,6 +26,11 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+### 2026-12-17 优化 P1-3 getKlineRange 暖缓存复用 cached（未装载）
+
+- **范围与落点**：`web/lib/kline.ts` 的 `getKlineRange` 增加 `mayHaveWritten` 标记；只有调用过 `upsertCandles` 才在末尾重新 `findMany`，暖缓存无写入（头尾均在 30 分钟复查窗口内）直接复用开头 `cached`；`upsertCandles` 抛错保守视为可能已写并重查。不改变 `fetched/cachedDays/source/phases`、`INSERT OR IGNORE` / `ON CONFLICT DO UPDATE` 与 `lastChecked/lastCheckedTail/lastFailed` 对称记账。
+- **验证**：新增 `web/lib/kline-cache-read.test.ts` 7 枚（暖缓存只读一次、冷缓存写入、头补成功、尾补成功、空响应、回源异常、upsert 异常保守重查）；临时恢复末尾无条件重查时暖缓存用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1123/1123、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+
 ### 2026-12-17 优化 P1-1 详情页 K 线 fresh 取数（含 P3-3，未装载）
 
 - **范围与落点**：按 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1 实施。`web/lib/kline.ts` 新增 `getFreshKlineRange` / `getFreshKlineSnapshot`、独立 `globalThis` 单飞表与 10 秒短退避表（不写默认 30 分钟 `lastFailed`），`FRESH_WAIT_MS=5_000`；`page.tsx` 的 stock 图表与 PE 共用宽快照、非 stock 走 fresh 单腿，并复用取数层 `phases` 删除页面重复 `detectPhases`（P3-3）；`/api/kline` 仅识别内部 `fresh=1`，`ProductCharts` 主图／切档／自定义／对比均带 `fresh=1`；默认 `getKlineRange`、工具、研究与不带 fresh 的 `/api/kline` 保持原 30 分钟复查／失败窗口。未新增表、字段、端点。
