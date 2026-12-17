@@ -5,6 +5,13 @@ const state = vi.hoisted(() => {
   const runs: any[] = [];
   // R23 批2：采集账（`CollectionRun`），按 taskKey 精确取（与生产读法一致：同窗口同源）。
   const collections: any[] = [];
+  const calls = {
+    digestFindFirst: 0,
+    digestFindMany: 0,
+    runFindFirst: 0,
+    collectionFindUnique: 0,
+    evidenceLinkFindMany: 0,
+  };
 
   function inWindow(at: Date, where: any): boolean {
     const w = where?.windowEnd;
@@ -29,32 +36,55 @@ const state = vi.hoisted(() => {
     digests,
     runs,
     collections,
+    calls,
     reset() {
       digests.length = 0;
       runs.length = 0;
       collections.length = 0;
+      calls.digestFindFirst = 0;
+      calls.digestFindMany = 0;
+      calls.runFindFirst = 0;
+      calls.collectionFindUnique = 0;
+      calls.evidenceLinkFindMany = 0;
     },
     prisma: {
       digest: {
-        findFirst: async (args: any) => latest(digests, args?.where),
-        findMany: async (args: any) => digests.filter((d) => inWindow(new Date(d.windowEnd), args?.where)),
+        findFirst: async (args: any) => {
+          calls.digestFindFirst += 1;
+          return latest(digests, args?.where);
+        },
+        findMany: async (args: any) => {
+          calls.digestFindMany += 1;
+          return digests.filter((d) => inWindow(new Date(d.windowEnd), args?.where));
+        },
       },
       newsBriefRun: {
-        findFirst: async (args: any) => latest(runs, args?.where),
+        findFirst: async (args: any) => {
+          calls.runFindFirst += 1;
+          return latest(runs, args?.where);
+        },
       },
       collectionRun: {
-        findUnique: async ({ where }: { where: { taskKey: string } }) =>
-          collections.find((c) => c.taskKey === where.taskKey) ?? null,
+        findUnique: async ({ where }: { where: { taskKey: string } }) => {
+          calls.collectionFindUnique += 1;
+          return collections.find((c) => c.taskKey === where.taskKey) ?? null;
+        },
       },
-      evidenceLink: { findMany: async () => [] },
+      evidenceLink: {
+        findMany: async () => {
+          calls.evidenceLinkFindMany += 1;
+          return [];
+        },
+      },
     },
   };
 });
 
 vi.mock("./prisma", () => ({ prisma: state.prisma }));
-vi.mock("./news-subscriptions", () => ({ listSubscriptions: async () => [] }));
+vi.mock("./news-subscriptions", () => ({ listSubscriptions: vi.fn(async () => []) }));
 
 import { getNewsFeed } from "./news-feed";
+import { listSubscriptions } from "./news-subscriptions";
 
 function digestAt(iso: string, id: string) {
   return {
@@ -88,7 +118,44 @@ function runAt(iso: string, taskKey: string, status = "done") {
 
 beforeEach(() => {
   state.reset();
+  vi.mocked(listSubscriptions).mockReset();
+  vi.mocked(listSubscriptions).mockResolvedValue([]);
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function collectionAt(iso: string, over: Record<string, unknown> = {}) {
+  return {
+    taskKey: `news-collect:${iso}`,
+    startedAt: new Date(iso),
+    finishedAt: new Date(new Date(iso).getTime() + 128_000),
+    status: "done",
+    countsJson: JSON.stringify({
+      windowEnd: iso,
+      windowEndSource: "payload",
+      rounds: 2,
+      lastInserted: 3,
+      totalInserted: 7,
+      received: 9,
+      skipped: 5,
+      invalid: 1,
+      truncated: 0,
+      observations: 6,
+      byDomain: { semiconductor: 4, gold: 3 },
+      sourceFailures: [],
+      startedAtSource: "payload",
+      ...over,
+    }),
+  };
+}
 
 describe("资讯窗口读取", () => {
   it("指定 windowEnd 时返回同窗口的 run，而不是全局最新 run", async () => {
@@ -163,31 +230,6 @@ describe("资讯窗口读取", () => {
 });
 
 describe("R23 批2：采集账与屏上窗口同源", () => {
-  function collectionAt(iso: string, over: Record<string, unknown> = {}) {
-    return {
-      taskKey: `news-collect:${iso}`,
-      startedAt: new Date(iso),
-      finishedAt: new Date(new Date(iso).getTime() + 128_000),
-      status: "done",
-      countsJson: JSON.stringify({
-        windowEnd: iso,
-        windowEndSource: "payload",
-        rounds: 2,
-        lastInserted: 3,
-        totalInserted: 7,
-        received: 9,
-        skipped: 5,
-        invalid: 1,
-        truncated: 0,
-        observations: 6,
-        byDomain: { semiconductor: 4, gold: 3 },
-        sourceFailures: [],
-        startedAtSource: "payload",
-        ...over,
-      }),
-    };
-  }
-
   it("collection 取屏上窗口那一份，不做「全局最新」回落", async () => {
     state.digests.push(digestAt("2026-12-11T00:30:00.000Z", "d-0830"));
     state.collections.push(
@@ -249,6 +291,92 @@ describe("R23 批2：采集账与屏上窗口同源", () => {
       expect(feed.digests.map((d) => d.id)).toEqual(["d-0830"]);
     } finally {
       state.prisma.collectionRun.findUnique = original;
+    }
+  });
+});
+
+describe("P2-3：独立查询并行", () => {
+  const ISO = "2026-12-11T00:30:00.000Z";
+
+  it("显式 windowEnd：订阅、digests、run、collection 立即并行，links 等 digests 返回", async () => {
+    state.digests.push(digestAt(ISO, "d-0830"));
+    state.runs.push(runAt(ISO, "r-0830"));
+    state.collections.push(collectionAt(ISO));
+
+    const subsGate = deferred<any[]>();
+    vi.mocked(listSubscriptions).mockImplementation(() => subsGate.promise);
+    const digestGate = deferred<any[]>();
+    const originalDigestFindMany = state.prisma.digest.findMany;
+    state.prisma.digest.findMany = async () => {
+      state.calls.digestFindMany += 1;
+      return digestGate.promise;
+    };
+
+    try {
+      const feedPromise = getNewsFeed({ windowEnd: ISO });
+      expect(listSubscriptions).toHaveBeenCalledTimes(1);
+      expect(state.calls.digestFindMany).toBe(1);
+      expect(state.calls.runFindFirst).toBe(1);
+      expect(state.calls.collectionFindUnique).toBe(1);
+      expect(state.calls.digestFindFirst).toBe(0);
+      expect(state.calls.evidenceLinkFindMany).toBe(0);
+
+      digestGate.resolve([state.digests[0]]);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(state.calls.evidenceLinkFindMany).toBe(0); // 订阅未回，feed 尚未推进到 links
+
+      subsGate.resolve([]);
+      const feed = await feedPromise;
+      expect(feed.windowEnd).toBe(ISO);
+      expect(feed.digests.map((d) => d.id)).toEqual(["d-0830"]);
+      expect(feed.run?.taskKey).toBe("r-0830");
+      expect(feed.collection?.taskKey).toBe(`news-collect:${ISO}`);
+      expect(state.calls.evidenceLinkFindMany).toBe(1);
+    } finally {
+      state.prisma.digest.findMany = originalDigestFindMany;
+    }
+  });
+
+  it("无显式 windowEnd：订阅与窗口探测并行；digests 未完成前已发起 run 与 collection", async () => {
+    state.digests.push(digestAt(ISO, "d-0830"));
+    state.runs.push(runAt(ISO, "r-0830"));
+    state.collections.push(collectionAt(ISO));
+
+    const subsGate = deferred<any[]>();
+    vi.mocked(listSubscriptions).mockImplementation(() => subsGate.promise);
+    const digestGate = deferred<any[]>();
+    const originalDigestFindMany = state.prisma.digest.findMany;
+    state.prisma.digest.findMany = async () => {
+      state.calls.digestFindMany += 1;
+      return digestGate.promise;
+    };
+
+    try {
+      const feedPromise = getNewsFeed();
+      // 订阅未回前，latestWindow 已并行启动。
+      expect(listSubscriptions).toHaveBeenCalledTimes(1);
+      expect(state.calls.digestFindFirst).toBe(1);
+      expect(state.calls.runFindFirst).toBe(1);
+      expect(state.calls.digestFindMany).toBe(0);
+      expect(state.calls.collectionFindUnique).toBe(0);
+
+      subsGate.resolve([]);
+      await new Promise((r) => setTimeout(r, 0));
+      // digests 仍挂起，但同窗口的 run 与 collection 已发起。
+      expect(state.calls.digestFindMany).toBe(1);
+      expect(state.calls.runFindFirst).toBe(2); // latestWindow + 同窗口 run
+      expect(state.calls.collectionFindUnique).toBe(1);
+      expect(state.calls.evidenceLinkFindMany).toBe(0);
+
+      digestGate.resolve([state.digests[0]]);
+      const feed = await feedPromise;
+      expect(feed.windowEnd).toBe(ISO);
+      expect(feed.digests.map((d) => d.id)).toEqual(["d-0830"]);
+      expect(feed.run?.taskKey).toBe("r-0830");
+      expect(feed.collection?.taskKey).toBe(`news-collect:${ISO}`);
+      expect(state.calls.evidenceLinkFindMany).toBe(1);
+    } finally {
+      state.prisma.digest.findMany = originalDigestFindMany;
     }
   });
 });

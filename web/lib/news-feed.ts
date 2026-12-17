@@ -80,21 +80,73 @@ async function latestWindow(where?: { gte: Date; lt: Date }): Promise<Date | nul
   return newerWindow(digest?.windowEnd ?? null, run?.windowEnd ?? null);
 }
 
+/** P2-3（2026-12-17）：采集账读取失败降级 null；try/catch 封装在任务内部，并行时不产生未处理拒绝。 */
+async function loadCollection(windowEnd: Date): Promise<FeedCollection | null> {
+  try {
+    return parseCollection(
+      await prisma.collectionRun.findUnique({ where: { taskKey: collectionTaskKey(windowEnd) } }),
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function getNewsFeed(
   opts: { windowEnd?: string; date?: string } = {},
 ): Promise<NewsFeed> {
-  const subscriptions = await listSubscriptions();
+  const windowQueries = (windowEnd: Date | null) => {
+    const digestsPromise: Promise<AnyRow[]> = windowEnd
+      ? (prisma.digest.findMany({
+          where: { windowEnd },
+          include: { subscription: true },
+          orderBy: { createdAt: "asc" },
+        }) as unknown as Promise<AnyRow[]>)
+      : Promise.resolve([]);
+    // run 必须与屏上窗口同源：指定窗口／日期时只取该窗口的 run，不再取全局最新。
+    const runPromise: Promise<AnyRow | null> = windowEnd
+      ? (prisma.newsBriefRun.findFirst({
+          where: { windowEnd },
+          orderBy: { windowEnd: "desc" },
+        }) as unknown as Promise<AnyRow | null>)
+      : Promise.resolve(null);
+    // 采集账同样与屏上窗口同源（不做「全局最新」回落——否则切到 12-10 会显示今天的采集数）。
+    // 账本读失败不影响 feed：派生信息，缺了只是少一段。
+    const collectionPromise: Promise<FeedCollection | null> = windowEnd
+      ? loadCollection(windowEnd)
+      : Promise.resolve(null);
+    return { digestsPromise, runPromise, collectionPromise };
+  };
 
-  const windowEnd = opts.windowEnd
-    ? new Date(opts.windowEnd)
-    : await latestWindow(opts.date ? beijingDayRange(opts.date) : undefined);
-  const digests = windowEnd
-    ? ((await prisma.digest.findMany({
-        where: { windowEnd },
-        include: { subscription: true },
-        orderBy: { createdAt: "asc" },
-      })) as unknown as AnyRow[])
-    : [];
+  let subscriptions: SubscriptionView[];
+  let windowEnd: Date | null;
+  let digests: AnyRow[];
+  let runRow: AnyRow | null;
+  let collection: FeedCollection | null;
+
+  if (opts.windowEnd) {
+    // P2-3（2026-12-17）：显式窗口时订阅、digests、run、collection 立即并行发起。
+    windowEnd = new Date(opts.windowEnd);
+    const q = windowQueries(windowEnd);
+    [subscriptions, digests, runRow, collection] = await Promise.all([
+      listSubscriptions(),
+      q.digestsPromise,
+      q.runPromise,
+      q.collectionPromise,
+    ]);
+  } else {
+    // P2-3：无显式窗口时订阅列表与窗口探测互不依赖，并行启动。
+    [subscriptions, windowEnd] = await Promise.all([
+      listSubscriptions(),
+      latestWindow(opts.date ? beijingDayRange(opts.date) : undefined),
+    ]);
+    const q = windowQueries(windowEnd);
+    [digests, runRow, collection] = await Promise.all([
+      q.digestsPromise,
+      q.runPromise,
+      q.collectionPromise,
+    ]);
+  }
+
   const digestIds = digests.map((d) => d.id);
   const links = digestIds.length
     ? ((await prisma.evidenceLink.findMany({
@@ -109,26 +161,6 @@ export async function getNewsFeed(
     const list = byDigest.get(link.ownerId) ?? [];
     list.push(eventView(link.newsItem));
     byDigest.set(link.ownerId, list);
-  }
-
-  // run 必须与屏上窗口同源：指定窗口／日期时只取该窗口的 run，不再取全局最新。
-  const runRow = windowEnd
-    ? ((await prisma.newsBriefRun.findFirst({
-        where: { windowEnd },
-        orderBy: { windowEnd: "desc" },
-      })) as unknown as AnyRow | null)
-    : null;
-  // 采集账同样与屏上窗口同源（不做「全局最新」回落——否则切到 12-10 会显示今天的采集数）。
-  // 账本读失败不影响 feed：派生信息，缺了只是少一段。
-  let collection: FeedCollection | null = null;
-  if (windowEnd) {
-    try {
-      collection = parseCollection(
-        await prisma.collectionRun.findUnique({ where: { taskKey: collectionTaskKey(windowEnd) } }),
-      );
-    } catch {
-      collection = null;
-    }
   }
   const productTypes = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "product_type").map((t) => t.name)))];
   const domains = [...new Set(subscriptions.flatMap((s) => s.tags.filter((t) => t.category === "domain" && ["semiconductor", "gold", "ai", "rare_metals", "dividend"].includes(t.slug)).map((t) => t.name)))];
