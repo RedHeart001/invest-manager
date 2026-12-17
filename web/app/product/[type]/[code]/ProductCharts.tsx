@@ -94,6 +94,7 @@ export default function ProductCharts({
           interval: "1d",
           start: params.start,
           end: params.end,
+          fresh: "1",
         });
         const res = await fetch(`/api/kline?${q.toString()}`, { signal: controller.signal });
         const data = (await res.json()) as KlineResult & { error?: string };
@@ -105,7 +106,7 @@ export default function ProductCharts({
         setRangeKey(
           params.rangeKey ?? (params.start === shiftDays(beijingToday(), -90) ? "3M" : "custom"),
         );
-        setPhases(detectPhases(data.candles));
+        setPhases(data.phases ?? detectPhases(data.candles));
         if (params.compareCode) {
           const cq = new URLSearchParams({
             type,
@@ -113,6 +114,7 @@ export default function ProductCharts({
             interval: "1d",
             start: params.start,
             end: params.end,
+            fresh: "1",
           });
           const cres = await fetch(`/api/kline?${cq.toString()}`, { signal: controller.signal });
           const cdata = (await cres.json()) as KlineResult & { error?: string };

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { DataServiceError } from "@/lib/data-service";
-import { getKlineRange, normalizeRange } from "@/lib/kline";
+import { getFreshKlineRange, getKlineRange, normalizeRange } from "@/lib/kline";
 import { CODE_SET, QUOTE_TYPES } from "@/lib/validate";
 
 // 日 K（增量缓存）/ 当日分钟线（透传）：
@@ -38,7 +38,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const result = await getKlineRange(type, code, start, end, interval);
+    // P1-1：详情页图表/对比请求带内部参数 fresh=1；默认调用仍走 getKlineRange（30 分钟复查窗口）。
+    const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+    const result = fresh
+      ? await getFreshKlineRange(type, code, start, end, interval)
+      : await getKlineRange(type, code, start, end, interval);
     return NextResponse.json(result);
   } catch (e) {
     if (e instanceof DataServiceError) {

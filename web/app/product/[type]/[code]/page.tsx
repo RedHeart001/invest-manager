@@ -12,10 +12,17 @@ import { priceDecimals, priceWithCurrency } from "@/lib/currency";
 import { fetchEvents, narrowByDates, pickEventDates } from "@/lib/events";
 import { buildIndustryView, type FundReportResp } from "@/lib/fund-industry";
 import { buildHoldingsView, type FundHoldingsResp } from "@/lib/fund-holdings";
-import { getKlineRange, isoAddDays, normalizeRange, todayIso, type KlineResult } from "@/lib/kline";
+import {
+  getFreshKlineRange,
+  getFreshKlineSnapshot,
+  isoAddDays,
+  normalizeRange,
+  todayIso,
+  type Candle,
+  type KlineResult,
+} from "@/lib/kline";
 import { quoteClockText } from "@/lib/market-clock";
 import { computePePercentile } from "@/lib/metrics";
-import { detectPhases } from "@/lib/phases";
 import { buildProfile, isExchangeTradedFund, type QuoteEnriched } from "@/lib/profile";
 import { prisma } from "@/lib/prisma";
 import { parseTags } from "@/lib/score";
@@ -67,14 +74,24 @@ export default async function ProductPage({
   const range = normalizeRange(null, null);
   const rangeOk = "start" in range;
 
-  // R20：PE 分位要近 3 年日线。库内 KlineDaily 几乎为空（11-12 只读 SQL：全库 741 行），
-  // 必须另开一条 SSR 取数腿；仅 stock（基金/债券无 PE 口径）。与其余六腿并发，不叠 TTFB；
-  // 冷缓存首访＝2 发东财 K 线，暖缓存 0 发（kline.ts 30 分钟复查窗口）。
+  // R20：PE 分位要近 3 年日线。仅 stock（基金/债券无 PE 口径）。
+  // P1-1（2026-12-17）：详情页走 fresh 取数——stock 的图表与 PE 共用一次
+  // getFreshKlineSnapshot（暖缓存 1 发 3 年宽刷新；冷缓存宽窄并行 2 发）；
+  // 非 stock 只有图表腿，走 getFreshKlineRange（单窄窗口）。
   const peRange = type === "stock" ? { start: isoAddDays(todayIso(), -1095), end: todayIso() } : null;
 
-  const [quoteRes, klineRes, eventsRes, holdingsRes, yieldRes, fundReportRes, peKlineRes] = await Promise.allSettled([
+  const chartPromise: Promise<{ kline: KlineResult; peCandles: Candle[] }> = rangeOk
+    ? type === "stock" && peRange
+      ? getFreshKlineSnapshot(type, code, range.start, range.end, peRange.start, peRange.end)
+      : getFreshKlineRange(type, code, range.start, range.end).then((kline) => ({
+          kline,
+          peCandles: [] as Candle[],
+        }))
+    : Promise.reject(new Error("非法区间"));
+
+  const [quoteRes, klineRes, eventsRes, holdingsRes, yieldRes, fundReportRes] = await Promise.allSettled([
     dsGet<Quote>("/quote", { type, code }, QUOTE_TIMEOUT_MS),
-    rangeOk ? getKlineRange(type, code, range.start, range.end) : Promise.reject(new Error("非法区间")),
+    chartPromise,
     fetchEvents(type, code),
     otcFund ? dsGet<FundHoldingsResp>("/fund/holdings", { code }, 30_000) : Promise.resolve(null),
     type === "bond"
@@ -85,9 +102,6 @@ export default async function ProductPage({
     // 代价按 10-12 23:2x 那次读码更正过：一条 `/fund/report`＝**2–3 发**（公告 1 发＋行业配置
     // 按年份 1–2 发，provider 侧内存缓存 6h），走的是东财桶（`_em_ak_request`）不是 CR9-97 那枚新闸。
     otcFund ? dsGet<FundReportResp>("/fund/report", { code }, 30_000) : Promise.resolve(null),
-    // R20：第 7 腿＝3 年日线（仅 stock）。沿用 kline.ts 既有 45s 预算与增量缓存；
-    // 失败/非 stock ⇒ peView=null ⇒ 槽位与口径说明都不出现（R10 同口径，不带崩整页）。
-    peRange ? getKlineRange(type, code, peRange.start, peRange.end) : Promise.resolve(null),
   ]);
 
   let quote: Quote | null = null;
@@ -99,9 +113,11 @@ export default async function ProductPage({
   }
 
   let kline: KlineResult | null = null;
+  let peHistory: Candle[] = [];
   let klineError: string | null = null;
   if (klineRes.status === "fulfilled") {
-    kline = klineRes.value;
+    kline = klineRes.value.kline;
+    peHistory = klineRes.value.peCandles;
   } else if (rangeOk) {
     klineError = klineRes.reason instanceof Error ? klineRes.reason.message : "K线获取失败";
   }
@@ -119,7 +135,8 @@ export default async function ProductPage({
     note: klineError,
   };
   const effectiveKline = kline ?? emptyKline;
-  const phases = kline && kline.candles.length > 1 ? detectPhases(kline.candles) : [];
+  // P3-3：直接复用取数层已算好的 phases，不在页面重复 detectPhases。
+  const phases = kline ? kline.phases : [];
 
   // 事件标注（R11 轻量归因）
   // CR-10：只保留"阶段转折点 + 大波动日"的事件（此前全量按日期返回）。
@@ -183,7 +200,6 @@ export default async function ProductPage({
   );
 
   // R20：PE 分位（近似）。peTtm≤0（亏损）/缺现价/有效 bar<120 ⇒ null ⇒ 槽位与说明都不出现（C4）
-  const peHistory = peKlineRes.status === "fulfilled" && peKlineRes.value ? peKlineRes.value.candles : [];
   const peView = computePePercentile(quote?.peTtm, quote?.price, peHistory);
 
   // 指标卡：区间高低（来自初始 3M K线）+ 行情扩展字段

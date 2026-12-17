@@ -134,12 +134,19 @@ describe("🔁 反向钻与接线（不落盘、零出网）", () => {
     expect(computePePercentile(20, 100, [])).toBeNull();
   });
 
-  it("接线＝第 7 腿仅 stock、3 年区间、复用既有 getKlineRange（源码字面，防「函数对但没人挂它」）", () => {
+  it("接线＝stock 图表与 PE 共用 fresh 快照、非 stock 走 fresh 单腿（源码字面，防「函数对但没人挂它」）", () => {
     expect(PAGE_SRC).toContain('import { computePePercentile } from "@/lib/metrics"');
     expect(PAGE_SRC).toContain("isoAddDays(todayIso(), -1095)");
     expect(PAGE_SRC).toContain('type === "stock" ? { start:');
-    expect(PAGE_SRC).toContain("peRange ? getKlineRange(type, code, peRange.start, peRange.end) : Promise.resolve(null)");
+    expect(PAGE_SRC).toContain(
+      "getFreshKlineSnapshot(type, code, range.start, range.end, peRange.start, peRange.end)",
+    );
+    expect(PAGE_SRC).toContain("getFreshKlineRange(type, code, range.start, range.end)");
     expect(PAGE_SRC).toContain("computePePercentile(quote?.peTtm, quote?.price, peHistory)");
+    // P3-3：页面复用取数层 phases，不再额外 detectPhases
+    expect(PAGE_SRC).toContain("const phases = kline ? kline.phases : [];");
+    expect(PAGE_SRC).not.toContain('import { detectPhases } from "@/lib/phases"');
+    expect(PAGE_SRC).not.toContain("detectPhases(kline.candles)");
     // 既有六腿与 ProductCharts 不受影响的最低读数：初始 K 线仍走 effectiveKline
     expect(PAGE_SRC).toContain("initialKline={effectiveKline}");
   });
