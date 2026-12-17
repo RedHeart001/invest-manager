@@ -90,4 +90,30 @@ describe("R24 / 批1：错误隔离", () => {
     const feed = screen.getByTestId("feed-block");
     expect(feed.querySelector('[data-testid="latest-block"]')).toBeTruthy();
   });
+
+  it("两段取数并行启动：任一路未返回前另一路已被调用", async () => {
+    let resolveFeed!: (v: unknown) => void;
+    let resolveLatest!: (v: unknown) => void;
+    getNewsFeed.mockReturnValue(
+      new Promise((r) => {
+        resolveFeed = r;
+      }),
+    );
+    getNewsLatest.mockReturnValue(
+      new Promise((r) => {
+        resolveLatest = r;
+      }),
+    );
+
+    const pagePromise = NewsPage();
+    await Promise.resolve();
+    expect(getNewsFeed).toHaveBeenCalledTimes(1);
+    expect(getNewsLatest).toHaveBeenCalledWith({ page: 1 });
+
+    resolveFeed({ subscriptions: [], windowEnd: null, digests: [], run: null });
+    resolveLatest({ items: [], page: 1, limit: 20, total: 0, hasMore: false });
+    render(await pagePromise);
+    expect(screen.getByText("简报区正常")).toBeTruthy();
+    expect(screen.getByText("资讯流正常")).toBeTruthy();
+  });
 });

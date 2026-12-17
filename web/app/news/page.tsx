@@ -9,21 +9,27 @@ import NewsFeed from "./NewsFeed";
 export const dynamic = "force-dynamic";
 
 export default async function NewsPage() {
-  // 两块数据**各自** try/catch：任一失败不得让对方消失（方案 §7.5）。
+  // P3-2（2026-12-17）：两块数据并行启动、各自处理成败；任一失败不得让对方消失（方案 §7.5）。
+  const [feedRes, latestRes] = await Promise.allSettled([
+    getNewsFeed(),
+    getNewsLatest({ page: 1 }),
+  ]);
+
   let initialFeed = null;
   let initialError: string | null = null;
-  try {
-    initialFeed = await getNewsFeed();
-  } catch (e) {
-    initialError = e instanceof Error ? e.message : "资讯加载失败";
+  if (feedRes.status === "fulfilled") {
+    initialFeed = feedRes.value;
+  } else {
+    initialError = feedRes.reason instanceof Error ? feedRes.reason.message : "资讯加载失败";
   }
 
   let initialLatest: NewsLatest | null = null;
   let latestError: string | null = null;
-  try {
-    initialLatest = await getNewsLatest({ page: 1 });
-  } catch (e) {
-    latestError = e instanceof Error ? e.message : "最新资讯加载失败";
+  if (latestRes.status === "fulfilled") {
+    initialLatest = latestRes.value;
+  } else {
+    latestError =
+      latestRes.reason instanceof Error ? latestRes.reason.message : "最新资讯加载失败";
   }
 
   return (
