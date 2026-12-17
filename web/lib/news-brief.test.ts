@@ -6,6 +6,7 @@ const state = vi.hoisted(() => {
   const events: any[] = [];
   const digests = new Map<string, any>();
   const links = new Set<string>();
+  const calls = { evidenceLinkCreateMany: 0, evidenceLinkCreate: 0, newsItemFindMany: 0 };
   let seq = 0;
   const id = (p: string) => `${p}-${++seq}`;
   return {
@@ -14,12 +15,16 @@ const state = vi.hoisted(() => {
     events,
     digests,
     links,
+    calls,
     reset() {
       runs.clear();
       subs.length = 0;
       events.length = 0;
       digests.clear();
       links.clear();
+      calls.evidenceLinkCreateMany = 0;
+      calls.evidenceLinkCreate = 0;
+      calls.newsItemFindMany = 0;
       seq = 0;
     },
     prisma: {
@@ -53,12 +58,14 @@ const state = vi.hoisted(() => {
         findMany: async ({ where }: any) => subs.filter((s) => where?.enabled === undefined || s.enabled === where.enabled),
       },
       newsItem: {
-        findMany: async ({ where }: any) =>
-          events.filter((e) => {
+        findMany: async ({ where }: any) => {
+          calls.newsItemFindMany += 1;
+          return events.filter((e) => {
             const gte = where?.lastSeenAt?.gte;
             const lte = where?.lastSeenAt?.lte;
             return (!gte || e.lastSeenAt >= gte) && (!lte || e.lastSeenAt <= lte);
-          }),
+          });
+        },
       },
       digest: {
         create: async ({ data }: any) => {
@@ -70,7 +77,16 @@ const state = vi.hoisted(() => {
         },
       },
       evidenceLink: {
+        createMany: async ({ data }: any) => {
+          calls.evidenceLinkCreateMany += 1;
+          const rows = Array.isArray(data) ? data : [data];
+          const keys = rows.map((r: any) => `${r.ownerType}:${r.ownerId}:${r.newsItemId}`);
+          if (keys.some((k: string) => links.has(k))) throw { code: "P2002" };
+          for (const k of keys) links.add(k);
+          return { count: keys.length };
+        },
         create: async ({ data }: any) => {
+          calls.evidenceLinkCreate += 1;
           const key = `${data.ownerType}:${data.ownerId}:${data.newsItemId}`;
           if (links.has(key)) throw { code: "P2002" };
           links.add(key);
@@ -444,6 +460,140 @@ describe("批4：LLM 用量账本（token 落库）", () => {
     const row = state.runs.get(briefTaskKey(windowEnd))!;
     expect(row.inputTokens).toBeNull();
     expect(row.outputTokens).toBeNull();
+  });
+});
+
+describe("P2-1：订阅查询并发与证据链接批量写入", () => {
+  it("活跃订阅事件查询有界并发（≤4），digest 顺序仍按订阅原顺序", async () => {
+    const specs: [string, string, string, string][] = [
+      ["s1", "半导体资讯", "semiconductor", "foundry"],
+      ["s2", "黄金资讯", "gold", "gold_price"],
+      ["s3", "AI资讯", "ai", "llm"],
+      ["s4", "稀有金属", "rare_metals", "rare_earth"],
+      ["s5", "红利资讯", "dividend", "high_dividend"],
+    ];
+    specs.forEach(([sid, name, subTag, eventTag], idx) => {
+      state.subs.push(sub(sid, name, [subTag]));
+      state.events.push(event(`e${idx + 1}`, `事件${idx + 1}`, [eventTag]));
+    });
+    const original = state.prisma.newsItem.findMany;
+    let active = 0;
+    let maxActive = 0;
+    state.prisma.newsItem.findMany = async (args: any) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 10));
+      try {
+        return await original(args);
+      } finally {
+        active -= 1;
+      }
+    };
+    const chat = vi.fn(async () => ({
+      subscriptions: specs.map(([sid], idx) => ({
+        id: sid,
+        summary: "本期变化",
+        points: [{ text: "结论", evidenceIds: [`e${idx + 1}`] }],
+      })),
+    }));
+    try {
+      const r = await runNewsBriefs({ now, windowEnd, chat });
+      expect(maxActive).toBeGreaterThan(1);
+      expect(maxActive).toBeLessThanOrEqual(4);
+      expect(state.calls.newsItemFindMany).toBe(5);
+      expect(r.digests.map((d) => d.subscriptionId)).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+      expect(r.generatedCount).toBe(5);
+      expect(r.eventCount).toBe(5);
+      expect(r.skippedCount).toBe(0);
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(r.llmCalls).toBe(1);
+      expect(state.calls.evidenceLinkCreateMany).toBe(5);
+      expect(state.calls.evidenceLinkCreate).toBe(0);
+      expect(state.links.size).toBe(5);
+    } finally {
+      state.prisma.newsItem.findMany = original;
+    }
+  });
+
+  it("每日预算耗尽：并发查询后仍不调用 LLM，全部按客观摘录生成且顺序不变", async () => {
+    for (let i = 0; i < 4; i += 1) {
+      state.runs.set(`old-${i}`, {
+        taskKey: `old-${i}`,
+        windowEnd: new Date(`2026-12-11T0${i}:00:00+08:00`),
+        llmCalls: 1,
+        status: "done",
+        updatedAt: new Date(),
+      });
+    }
+    for (let i = 1; i <= 6; i += 1) {
+      state.subs.push(sub(`s${i}`, `订阅${i}`, ["semiconductor"]));
+      state.events.push(event(`e${i}`, `半导体新闻${i}`, ["foundry"]));
+    }
+    const chat = vi.fn();
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(chat).not.toHaveBeenCalled();
+    expect(r.llmCalls).toBe(0);
+    expect(r.generatedCount).toBe(6);
+    expect(r.digests.map((d) => d.subscriptionId)).toEqual([
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+    ]);
+    expect(r.budgetReason).toBe("daily-budget-exhausted");
+    expect([...state.digests.values()].every((d) => d.degraded)).toBe(true);
+    const row = state.runs.get(briefTaskKey(windowEnd))!;
+    expect(row.inputTokens).toBeNull();
+    expect(row.outputTokens).toBeNull();
+  });
+
+  it("digest 唯一冲突仍跳过该订阅，其余订阅照常生成", async () => {
+    state.subs.push(sub("s1", "订阅1", ["semiconductor"]));
+    state.subs.push(sub("s2", "订阅2", ["semiconductor"]));
+    state.events.push(event("e1", "半导体新闻1", ["foundry"]), event("e2", "半导体新闻2", ["foundry"]));
+    state.digests.set(`s1:${windowEnd.toISOString()}`, { id: "existing-digest" });
+    const chat = vi.fn(async () => ({
+      subscriptions: [
+        { id: "s1", summary: "变化1", points: [{ text: "结论1", evidenceIds: ["e1"] }] },
+        { id: "s2", summary: "变化2", points: [{ text: "结论2", evidenceIds: ["e2"] }] },
+      ],
+    }));
+    const r = await runNewsBriefs({ now, windowEnd, chat });
+    expect(r.generatedCount).toBe(1);
+    expect(r.skippedCount).toBe(1);
+    expect(r.digests.map((d) => d.subscriptionId)).toEqual(["s2"]);
+    expect(state.calls.evidenceLinkCreateMany).toBe(1);
+  });
+
+  it("重复/已存在 evidenceLink 不导致 digest 失败：批量撞 P2002 回退逐条跳过", async () => {
+    state.subs.push(sub("s1", "订阅1", ["semiconductor"]));
+    state.events.push(event("e1", "半导体新闻1", ["foundry"]), event("e2", "半导体新闻2", ["foundry"]));
+    const originalCreateMany = state.prisma.evidenceLink.createMany;
+    state.prisma.evidenceLink.createMany = async ({ data }: any) => {
+      const rows = Array.isArray(data) ? data : [data];
+      // 模拟并发/已有链接：第一条在批量写之前已存在
+      state.links.add(`${rows[0].ownerType}:${rows[0].ownerId}:${rows[0].newsItemId}`);
+      throw { code: "P2002" };
+    };
+    const chat = vi.fn(async () => ({
+      subscriptions: [
+        {
+          id: "s1",
+          summary: "变化",
+          points: [{ text: "结论", evidenceIds: ["e1", "e2", "e1"] }],
+        },
+      ],
+    }));
+    try {
+      const r = await runNewsBriefs({ now, windowEnd, chat });
+      expect(r.generatedCount).toBe(1);
+      expect(state.links.size).toBe(2); // 预置 e1 + 回退创建 e2；重复 e1 被跳过
+      expect(state.calls.evidenceLinkCreate).toBe(2); // 去重后仅两行
+    } finally {
+      state.prisma.evidenceLink.createMany = originalCreateMany;
+    }
   });
 });
 

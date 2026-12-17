@@ -256,6 +256,48 @@ function pickGenerated(raw: unknown, subId: string): unknown {
 
 type BatchItem = { sub: SubRow; events: EventRow[] };
 
+const SUB_QUERY_CONCURRENCY = 4;
+
+/** P2-1（2026-12-17）：有界并发查各订阅事件，结果按 subs 原下标回填以保持输出顺序。 */
+async function eventsForSubs(subs: SubRow[], start: Date, upper: Date): Promise<EventRow[][]> {
+  const results: EventRow[][] = new Array(subs.length);
+  let next = 0;
+  const worker = async () => {
+    while (true) {
+      const i = next;
+      next += 1;
+      if (i >= subs.length) return;
+      results[i] = await eventsForSub(subs[i], start, upper);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SUB_QUERY_CONCURRENCY, subs.length) }, () => worker()),
+  );
+  return results;
+}
+
+/**
+ * P2-1（2026-12-17）：evidenceIds 去重后批量 createMany。
+ * Prisma SQLite 不支持 skipDuplicates；若撞 P2002（已有链接/并发），回退逐条 create 并跳过唯一冲突。
+ */
+async function createEvidenceLinks(digestId: string, evidenceIds: string[]): Promise<void> {
+  const ids = [...new Set(evidenceIds)];
+  if (ids.length === 0) return;
+  const rows = ids.map((newsItemId) => ({ ownerType: "digest", ownerId: digestId, newsItemId }));
+  try {
+    await prisma.evidenceLink.createMany({ data: rows });
+  } catch (e) {
+    if (!isUniqueViolation(e)) throw e;
+    for (const row of rows) {
+      try {
+        await prisma.evidenceLink.create({ data: row });
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+      }
+    }
+  }
+}
+
 /**
  * 批4：LLM 用量累加器。只由**真实 LLM 调用**贡献。
  *
@@ -415,15 +457,16 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
       return base;
     }
 
-    const withEvents: BatchItem[] = [];
     const upper = eventsUpperBound(end, now);
-    for (const sub of subs) {
-      const events = await eventsForSub(sub, start, upper);
+    const eventsBySub = await eventsForSubs(subs, start, upper);
+    const withEvents: BatchItem[] = [];
+    for (let i = 0; i < subs.length; i += 1) {
+      const events = eventsBySub[i] ?? [];
       if (events.length === 0) {
         base.skippedCount += 1;
         continue;
       }
-      withEvents.push({ sub, events });
+      withEvents.push({ sub: subs[i], events });
     }
     base.eventCount = withEvents.reduce((n, b) => n + b.events.length, 0);
     if (withEvents.length === 0) {
@@ -504,15 +547,7 @@ export async function runNewsBriefs(opts: BriefOptions = {}): Promise<BriefResul
             },
             select: { id: true },
           });
-          for (const newsItemId of evidenceIds) {
-            try {
-              await prisma.evidenceLink.create({
-                data: { ownerType: "digest", ownerId: digest.id, newsItemId },
-              });
-            } catch (e) {
-              if (!isUniqueViolation(e)) throw e;
-            }
-          }
+          await createEvidenceLinks(digest.id, evidenceIds);
           base.generatedCount += 1;
           base.digests.push({
             subscriptionId: sub.id,
