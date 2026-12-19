@@ -11,7 +11,7 @@ import { searchProducts } from "./search";
 import { priceWithCurrency } from "./currency";
 import { CODE_SET, QUOTE_TYPES, checkSubject } from "./validate";
 import type { LlmToolDef } from "./llm";
-import { beijingToday, beijingShiftDays } from "./time";
+import { beijingToday, beijingShiftDays, beijingStamp } from "./time";
 import { fetchEvents, narrowByDates, pickEventDates, type EventsResult } from "./events";
 import { isProfileField, updateInvestorProfile } from "./investor-profile";
 
@@ -385,11 +385,12 @@ async function toolGetKline(args: { type: string; code: string; days?: number })
 }
 
 async function toolGetHotspots(): Promise<ToolResult> {
-  const { date, rows } = await listDigests({ limit: 5 });
+  const { rows } = await listDigests({ limit: 5 });
   if (rows.length === 0) return { ok: true, summary: "暂无热点 digest 数据" };
+  const latestStamp = beijingStamp(new Date(rows[0].createdAt));
   return {
     ok: true,
-    summary: `${date} 共 ${rows.length} 条热点`,
+    summary: `最近 ${rows.length} 条热点（最新 ${latestStamp}）`,
     data: rows.map((r) => ({
       title: r.title,
       summary: r.summary,

@@ -134,29 +134,29 @@ export function toDigestRow(r: DigestDbRow): DigestRow {
   };
 }
 
-/** 查询：指定日期或"最近有数据的日期" */
+/** 查询：默认取全库最近 N 条（按 createdAt 倒序，跨日）；
+ *  显式传 date=YYYY-MM-DD 时仍按当日过滤（历史查询兼容）。
+ *  `date` 返回值为最新一行的日期（无数据 null），供 SSE 跨日判断与接口兼容。 */
 export async function listDigests(opts: {
   date?: string | null;
   limit?: number;
 }): Promise<{ date: string | null; rows: DigestRow[] }> {
   const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
-  let dateIso = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : null;
+  const dateIso = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : null;
 
-  if (!dateIso) {
-    const latest = await prisma.hotspotDigest.findFirst({
-      orderBy: { date: "desc" },
-      select: { date: true },
-    });
-    if (!latest) return { date: null, rows: [] };
-    dateIso = latest.date.toISOString().slice(0, 10);
-  }
-
-  const rows = await prisma.hotspotDigest.findMany({
-    where: { date: dayStart(dateIso) },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-  });
-  return { date: dateIso, rows: rows.map(toDigestRow) };
+  const rows = dateIso
+    ? await prisma.hotspotDigest.findMany({
+        where: { date: dayStart(dateIso) },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit,
+      })
+    : await prisma.hotspotDigest.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit,
+      });
+  const latestDate =
+    dateIso ?? (rows.length > 0 ? rows[0].date.toISOString().slice(0, 10) : null);
+  return { date: latestDate, rows: rows.map(toDigestRow) };
 }
 
 export async function countDigests(dateIso: string): Promise<number> {

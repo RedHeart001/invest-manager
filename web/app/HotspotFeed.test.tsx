@@ -25,7 +25,7 @@ function digest(id: string, title: string, date = "2026-11-13"): DigestRow {
   return {
     id, date, title, summary: "", boardTags: [], sourceUrls: [], related: [],
     newsSources: [], engine: null, degraded: false, note: null,
-    createdAt: "2026-11-13T01:00:00.000Z",
+    createdAt: `${date}T01:00:00.000Z`, // 北京时间 09:00
   };
 }
 
@@ -98,7 +98,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     });
     expect(screen.queryByText("旧日期热点")).toBeNull();
     expect(screen.getByText("新日期热点")).toBeTruthy();
-    expect(screen.getByText("数据日期：2026-11-14")).toBeTruthy();
+    expect(screen.getByText("最新 2026-11-14 09:00")).toBeTruthy();
   });
 
   it("同日期 digest 按 id 去重增量插入", async () => {
@@ -109,7 +109,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
         rows: [digest("new", "新热点"), digest("old", "重复旧热点")],
       });
     });
-    expect(screen.getByText("数据日期：2026-11-13")).toBeTruthy();
+    expect(screen.getByText("最新 2026-11-13 09:00")).toBeTruthy();
     expect(screen.getByText("新热点")).toBeTruthy();
     expect(screen.getAllByText("旧热点")).toHaveLength(1);
     expect(screen.queryByText("重复旧热点")).toBeNull();
@@ -121,7 +121,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     await act(async () => {
       EventSourceMock.instances[0].emitDigest({ date: "2026-11-13", rows: [digest("new", "今日热点")] });
     });
-    expect(screen.getByText("数据日期：2026-11-13")).toBeTruthy();
+    expect(screen.getByText("最新 2026-11-13 09:00")).toBeTruthy();
     expect(screen.getByText("今日热点")).toBeTruthy();
     expect(screen.queryByText("昨日热点")).toBeNull();
     expect(container.querySelectorAll("li")).toHaveLength(1);
@@ -132,7 +132,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     await act(async () => {
       EventSourceMock.instances[0].emitDigest({ date: "2026-11-13", rows: [] });
     });
-    expect(screen.getByText("数据日期：2026-11-13")).toBeTruthy();
+    expect(screen.getByText("暂无数据")).toBeTruthy();
     expect(screen.queryByText("昨日热点")).toBeNull();
     expect(container.querySelectorAll("li")).toHaveLength(0);
   });
@@ -142,7 +142,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     await act(async () => {
       EventSourceMock.instances[0].emitDigest({ date: "2026-11-13", rows: [digest("same", "次日同 id 热点")] });
     });
-    expect(screen.getByText("数据日期：2026-11-13")).toBeTruthy();
+    expect(screen.getByText("最新 2026-11-13 09:00")).toBeTruthy();
     expect(screen.getByText("次日同 id 热点")).toBeTruthy();
     expect(screen.queryByText("昨日热点")).toBeNull();
     expect(container.querySelectorAll("li")).toHaveLength(1);
@@ -174,7 +174,7 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     expect(screen.getByText("推送热点")).toBeTruthy();
     expect(screen.queryByText("旧补拉")).toBeNull();
     expect(screen.queryByText("迟到快照")).toBeNull();
-    expect(screen.getByText("数据日期：2026-11-15")).toBeTruthy();
+    expect(screen.getByText("最新 2026-11-15 09:00")).toBeTruthy();
   });
 
   it("卸载中止 POST 和等待计时器，不再发起状态轮询", async () => {
@@ -204,7 +204,8 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     render(<StrictMode><HotspotFeed initialDate="2026-11-12" initialRows={initialRows} /></StrictMode>);
     const live = EventSourceMock.instances.at(-1)!;
     await act(async () => { live.onopen?.(); });
-    expect(requests.some((r) => r.url.startsWith("/api/hotspots?"))).toBe(true);
+    expect(requests.some((r) => r.url === "/api/hotspots?limit=30")).toBe(true);
+    expect(requests.some((r) => r.url.includes("date="))).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "立即抓取热点" }));
     await act(async () => { await Promise.resolve(); });

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DigestRow } from "@/lib/hotspots";
 import { buildHotspotChatHref } from "@/lib/hotspot-prompt";
+import { beijingStamp } from "@/lib/time";
 
 // 北京时间 HH:mm（代码审查修复）：此前直接 slice(11,16) 解析 ISO（UTC），
 // 显示比北京时间早 8 小时。
@@ -21,6 +22,12 @@ const BEIJING_TIME_FMT = new Intl.DateTimeFormat("zh-CN", {
 function beijingTimeOf(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "--:--" : BEIJING_TIME_FMT.format(d);
+}
+
+/** 最新一条热点的北京时间（YYYY-MM-DD HH:mm）；无效值返回 null。 */
+function beijingStampOf(iso: string): string | null {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : beijingStamp(d);
 }
 
 // 外部新闻链接协议白名单（安全）：sourceUrls 来自抓取的第三方内容，
@@ -148,7 +155,7 @@ export default function HotspotFeed({
     setPending(true);
     setError(null);
     try {
-      const res = await fetch(`/api/hotspots?date=${dateRef.current ?? ""}&limit=30`, {
+      const res = await fetch("/api/hotspots?limit=30", {
         signal: controller.signal,
       });
       const body = await res.json();
@@ -337,6 +344,12 @@ export default function HotspotFeed({
         .filter((n): n is string => Boolean(n)),
     ),
   );
+  // 页头展示最新一条的北京时间（列表现为按 createdAt 倒序的最近 N 条，可能跨日）。
+  const latestCreatedAt = rows.reduce<string | null>(
+    (max, r) => (max === null || r.createdAt > max ? r.createdAt : max),
+    null,
+  );
+  const latestStamp = latestCreatedAt ? beijingStampOf(latestCreatedAt) : null;
 
   return (
     <div>
@@ -350,7 +363,7 @@ export default function HotspotFeed({
           {connected ? "实时推送已连接" : "实时推送未连接（自动重连中）"}
         </span>
         <span>·</span>
-        <span>{date ? `数据日期：${date}` : "暂无数据"}</span>
+        <span>{latestStamp ? `最新 ${latestStamp}` : "暂无数据"}</span>
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={refresh}
