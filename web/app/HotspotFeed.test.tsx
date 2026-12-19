@@ -208,7 +208,56 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "立即抓取热点" }));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.getByText("已有热点任务在执行中")).toBeTruthy();
+    expect(screen.getByText(/已有热点任务在执行中/)).toBeTruthy();
     expect(requests.filter((r) => r.url === "/api/hotspots/run")).toHaveLength(1);
+  });
+
+  it("accepted:false 的提示不再 8 秒自动消失", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      requests.push({ url });
+      if (url === "/api/hotspots/run") return response({ accepted: false });
+      return response({ date: "2026-11-13", rows: initialRows });
+    }));
+    render(<HotspotFeed initialDate="2026-11-12" initialRows={initialRows} />);
+    fireEvent.click(screen.getByRole("button", { name: "立即抓取热点" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId("trigger-progress").textContent).toContain("已有热点任务在执行中");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(screen.getByTestId("trigger-progress").textContent).toContain("已有热点任务在执行中");
+  });
+
+  it("抓取中进度行超 8 秒不消失且累计已用时，完成后收起并给结果提示", async () => {
+    vi.useFakeTimers();
+    let stillRunning = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      requests.push({ url });
+      if (url === "/api/hotspots/run") return response({ accepted: true });
+      if (url === "/api/hotspots/status") {
+        return response(
+          stillRunning
+            ? { running: true }
+            : { running: false, lastResult: { topics: 5, newsSources: ["cls"] } },
+        );
+      }
+      return response({ date: "2026-11-13", rows: initialRows });
+    }));
+    render(<HotspotFeed initialDate="2026-11-12" initialRows={initialRows} />);
+    fireEvent.click(screen.getByRole("button", { name: "立即抓取热点" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId("trigger-progress").textContent).toContain("后台抓取中");
+    expect(screen.getByTestId("trigger-progress").textContent).toContain("已用时 0 秒");
+
+    // 走满 9 秒（超过此前 flash 的 8 秒自动清除窗口）：进度行仍在，计时在涨。
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    const during = screen.getByTestId("trigger-progress");
+    expect(during.textContent).toContain("后台抓取中");
+    expect(during.textContent).toContain("已用时 9 秒");
+
+    // 任务完成：进度行收起，照旧给结果提示。
+    stillRunning = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(screen.queryByTestId("trigger-progress")).toBeNull();
+    expect(screen.getByText(/抓取完成：5 条热点/)).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { FeedDigest, NewsFeed } from "@/lib/news-feed";
 import { COLLECTION_TASK_PREFIX } from "@/lib/news-collection";
+import { evidenceIndex, parseBriefSummary } from "@/lib/brief-format";
 import { beijingStamp } from "@/lib/time";
 
 type TagDict = {
@@ -34,6 +35,104 @@ function formatDuration(ms: number): string {
   return `${m} 分 ${s % 60} 秒`;
 }
 
+/** 2026-12-19：简报摘要的结构化呈现（只读解析，不改库、不丢字）。
+ *  证据引用 `（证据：id）` 换成可点的 [n] 徽标，对应抽屉里的同号条目。 */
+function BriefBody({
+  summary,
+  evidence,
+  id,
+  onEvidence,
+}: {
+  summary: string;
+  evidence: FeedDigest["evidence"];
+  id: string;
+  onEvidence: (evidenceId: string) => void;
+}) {
+  const blocks = parseBriefSummary(summary);
+  const idx = evidenceIndex(evidence);
+  return (
+    <div className="mt-3 space-y-2 text-sm leading-6 text-zinc-700">
+      {blocks.map((b, i) => {
+        if (b.kind === "lead") {
+          return (
+            <p key={`${id}-${i}`} className="text-[15px] font-medium leading-7 text-zinc-900">
+              {b.text}
+            </p>
+          );
+        }
+        if (b.kind === "point") {
+          return (
+            <div key={`${id}-${i}`} className="flex gap-2">
+              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400" aria-hidden />
+              <p className="min-w-0">
+                {b.text}
+                {b.refs.length > 0 && (
+                  <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+                    {b.refs.map((ref) => {
+                      const n = idx.get(ref);
+                      return n ? (
+                        <button
+                          key={ref}
+                          type="button"
+                          onClick={() => onEvidence(ref)}
+                          aria-label={`查看证据 ${n}`}
+                          className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-blue-700 hover:bg-blue-100"
+                        >
+                          [{n}]
+                        </button>
+                      ) : (
+                        <span
+                          key={ref}
+                          title={ref}
+                          className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] leading-4 text-zinc-500"
+                        >
+                          [?]
+                        </span>
+                      );
+                    })}
+                  </span>
+                )}
+              </p>
+            </div>
+          );
+        }
+        if (b.kind === "gap") {
+          return (
+            <div key={`${id}-${i}`} className="rounded-md bg-amber-50/80 px-3 py-2">
+              <p className="text-xs font-medium text-amber-800">信息缺口</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-5 text-amber-900">
+                {b.items.map((it, j) => (
+                  <li key={j}>{it}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        }
+        if (b.kind === "note") {
+          return (
+            <p key={`${id}-${i}`} className="text-xs leading-5 text-zinc-500">
+              {b.text}
+            </p>
+          );
+        }
+        if (b.kind === "excerpt") {
+          return (
+            <div key={`${id}-${i}`} className="flex gap-2 text-[13px] leading-6 text-zinc-600">
+              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300" aria-hidden />
+              <p className="min-w-0">{b.text}</p>
+            </div>
+          );
+        }
+        return (
+          <p key={`${id}-${i}`} className="min-w-0">
+            {b.text}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function NewsFeed({
   initialFeed,
   initialError = null,
@@ -57,6 +156,8 @@ export default function NewsFeed({
   const [busy, setBusy] = useState<Busy>(null);
   const busyRef = useRef<Busy>(null);
   const [drawer, setDrawer] = useState<FeedDigest | null>(null);
+  // 2026-12-19：点卡片上的 [n] 徽标打开抽屉并定位该条证据。
+  const [focusEvidence, setFocusEvidence] = useState<string | null>(null);
   const [historyDate, setHistoryDate] = useState("");
   const requestSeq = useRef(0);
   // C32（批1 补齐 C5 后半）：在途请求要能取消，不能只靠序号丢弃旧响应。
@@ -93,6 +194,19 @@ export default function NewsFeed({
 
   useEffect(() => {
     return () => abortRef.current?.abort(); // 卸载时取消在途请求
+  }, []);
+
+  // 证据抽屉内的定位：focusEvidence 非空时把对应条目滚进视野（jsdom 无 scrollIntoView，
+  // 用存在性判断，不假设浏览器 API 一定在场）。
+  useEffect(() => {
+    if (!drawer || !focusEvidence) return;
+    const el = document.getElementById(`evidence-${drawer.id}-${focusEvidence}`);
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [drawer, focusEvidence]);
+
+  const openEvidence = useCallback((digest: FeedDigest, evidenceId: string | null = null) => {
+    setFocusEvidence(evidenceId);
+    setDrawer(digest);
   }, []);
 
   useEffect(() => {
@@ -471,25 +585,38 @@ export default function NewsFeed({
         ) : null}
         <div className="mt-4 space-y-4">
           {(feed?.digests ?? []).map((d) => (
-            <article key={d.id} data-testid="digest-card" className="rounded-lg border border-zinc-200 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-medium">{d.subscriptionName}</h3>
-                <span className="text-xs text-zinc-500">{feedStamp(d.windowEnd)}</span>
+            <article
+              key={d.id}
+              data-testid="digest-card"
+              className="rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+                <h3 className="text-base font-semibold tracking-tight text-zinc-900">
+                  {d.subscriptionName}
+                </h3>
+                <span className="text-xs text-zinc-400">{feedStamp(d.windowEnd)}</span>
               </div>
               {d.degraded && (
-                <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                <p className="mt-3 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
                   降级：仅客观摘录，未生成趋势或情景
                 </p>
               )}
-              {d.note && <p className="mt-2 text-xs text-zinc-500">{d.note}</p>}
-              <div className="mt-2 whitespace-pre-wrap text-sm leading-6">{d.summary}</div>
-              <button
-                type="button"
-                onClick={() => setDrawer(d)}
-                className="mt-3 text-sm text-zinc-600 underline"
-              >
-                查看证据（{d.evidence.length}）
-              </button>
+              {d.note && <p className="mt-2 text-xs leading-5 text-zinc-500">{d.note}</p>}
+              <BriefBody
+                summary={d.summary}
+                evidence={d.evidence}
+                id={d.id}
+                onEvidence={(evidenceId) => openEvidence(d, evidenceId)}
+              />
+              <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => openEvidence(d)}
+                  className="rounded text-sm font-medium text-zinc-600 hover:text-zinc-900 hover:underline"
+                >
+                  查看证据（{d.evidence.length}）
+                </button>
+              </div>
             </article>
           ))}
         </div>
@@ -558,40 +685,65 @@ export default function NewsFeed({
           role="dialog"
           aria-label="证据抽屉"
           className="fixed inset-0 z-50 flex justify-end bg-black/30"
-          onClick={() => setDrawer(null)}
+          onClick={() => {
+            setFocusEvidence(null);
+            setDrawer(null);
+          }}
         >
           <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold">证据 · {drawer.subscriptionName}</h2>
-              <button type="button" onClick={() => setDrawer(null)} className="text-sm text-zinc-500">
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusEvidence(null);
+                  setDrawer(null);
+                }}
+                className="text-sm text-zinc-500"
+              >
                 关闭
               </button>
             </div>
             <p className="mt-2 text-xs text-zinc-500">每条结论都能回到本次输入集合内的真实资讯与来源。</p>
             <ul className="mt-4 space-y-3">
-              {drawer.evidence.map((e) => (
-                <li key={e.id} className="rounded border border-zinc-200 p-3">
-                  <p className="text-sm font-medium">{e.title}</p>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    {e.sources.map((s) => s.source).join("、") || e.source} ·{" "}
-                    {feedStamp(e.publishedAt)}
-                  </p>
-                  {e.sources.length > 1 && (
-                    <p className="mt-1 text-xs text-zinc-500">多来源：{e.sources.map((s) => s.source).join("、")}</p>
-                  )}
-                  {e.sources[0]?.url && (
-                    <a
-                      href={e.sources[0].url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-1 inline-block text-xs text-blue-700 underline"
-                    >
-                      原文
-                    </a>
-                  )}
-                  <p className="mt-1 text-xs text-zinc-500">{e.tags.map((t) => t.name).join("、")}</p>
-                </li>
-              ))}
+              {drawer.evidence.map((e, i) => {
+                const focused = focusEvidence === e.id;
+                return (
+                  <li
+                    key={e.id}
+                    id={`evidence-${drawer.id}-${e.id}`}
+                    data-focused={focused ? "true" : undefined}
+                    className={`rounded-lg border p-3 ${
+                      focused ? "border-blue-300 bg-blue-50/50" : "border-zinc-200"
+                    }`}
+                  >
+                    <p className="text-sm font-medium">
+                      <span className="mr-1.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-blue-700">
+                        [{i + 1}]
+                      </span>
+                      {e.title}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {e.sources.map((s) => s.source).join("、") || e.source} ·{" "}
+                      {feedStamp(e.publishedAt)}
+                    </p>
+                    {e.sources.length > 1 && (
+                      <p className="mt-1 text-xs text-zinc-500">多来源：{e.sources.map((s) => s.source).join("、")}</p>
+                    )}
+                    {e.sources[0]?.url && (
+                      <a
+                        href={e.sources[0].url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block text-xs text-blue-700 underline"
+                      >
+                        原文
+                      </a>
+                    )}
+                    <p className="mt-1 text-xs text-zinc-500">{e.tags.map((t) => t.name).join("、")}</p>
+                  </li>
+                );
+              })}
               {drawer.evidence.length === 0 && <li className="text-sm text-zinc-500">本条暂无证据链接。</li>}
             </ul>
           </div>

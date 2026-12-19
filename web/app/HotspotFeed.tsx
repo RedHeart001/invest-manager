@@ -110,6 +110,10 @@ export default function HotspotFeed({
   const [triggering, setTriggering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  // 2026-12-19：“抓取中”的进度行（不再走 8 秒自动消失的 flash）。整轮约 1–2 分钟，
+  // 此前 8 秒后只剩一个灰掉的按钮，用户以为没反应。
+  const [triggerNote, setTriggerNote] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const esRef = useRef<EventSource | null>(null);
   const mountedRef = useRef(false);
   const dateRef = useRef(date);
@@ -225,6 +229,9 @@ export default function HotspotFeed({
     setTriggering(true);
     setError(null);
     setFlash(null);
+    setTriggerNote(null);
+    setElapsedSec(0);
+    let keepNote = false;
     try {
       // 代码审查修复：改走 BFF 代理（此前浏览器直连 data-service，而 P7 容器化
       // 后 data-service 故意不发布端口 → 按钮必然失效）
@@ -237,10 +244,12 @@ export default function HotspotFeed({
       if (!alive()) return;
       if (!res.ok) throw new Error(body.detail ?? body.error ?? res.statusText);
       if (body.accepted === false) {
-        setFlash("已有热点任务在执行中");
+        // 已有任务在跑：不 8 秒消失，明确告诉用户等它跑完再刷新。
+        keepNote = true;
+        setTriggerNote("已有热点任务在执行中，完成后点「刷新」查看");
         return;
       }
-      setFlash("已提交后台抓取，执行中…");
+      setTriggerNote("后台抓取中，完成后会自动刷新");
 
       // 轮询调度状态：running=true → false 即完成（上限 4 分钟）
       const startedAt = Date.now();
@@ -298,7 +307,10 @@ export default function HotspotFeed({
       );
     } finally {
       if (triggerSeqRef.current === seq) triggeringRef.current = false;
-      if (alive()) setTriggering(false);
+      if (alive()) {
+        setTriggering(false);
+        if (!keepNote) setTriggerNote(null);
+      }
     }
   }, [refresh]);
 
@@ -307,6 +319,13 @@ export default function HotspotFeed({
     const t = setTimeout(() => setFlash(null), 8000);
     return () => clearTimeout(t);
   }, [flash]);
+
+  // 进度行计时：只在真正轮询（triggering 为真且已拿到 accepted）时每秒加一。
+  useEffect(() => {
+    if (!triggering) return;
+    const t = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [triggering]);
 
   // CR8-1：② 引擎退化 / ① 新闻源降级收进页头，一批只显示一次（旧版逐卡重复 N 条）。
   // 存量行的 note 仍可能含 ③ 板块名未命中——读侧不靠文案猜成因，下一次真跑起才干净。
@@ -354,6 +373,26 @@ export default function HotspotFeed({
         <p className="mt-2 text-[11px] text-zinc-400" title={batchNotes.join(" / ")}>
           产出说明：{batchNotes.slice(0, 2).join(" / ")}
           {batchNotes.length > 2 ? ` 等 ${batchNotes.length} 条` : ""}
+        </p>
+      )}
+
+      {triggerNote && (
+        <p
+          data-testid="trigger-progress"
+          aria-live="polite"
+          className={`mt-2 rounded-md px-3 py-2 text-xs ${
+            triggering
+              ? "bg-zinc-50 text-zinc-700"
+              : "bg-amber-50 text-amber-800"
+          }`}
+        >
+          {triggering && (
+            <>
+              <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500 align-middle" />
+              {triggerNote}（已用时 {elapsedSec} 秒，通常 1–2 分钟）
+            </>
+          )}
+          {!triggering && triggerNote}
         </p>
       )}
 

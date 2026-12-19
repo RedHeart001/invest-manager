@@ -240,6 +240,60 @@ describe("R23 / B6 资讯页", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("简报摘要结构化呈现：要点独立成行、证据 ID 换成 [n] 徽标，缺口单列", async () => {
+    const structured: Feed = {
+      ...feed,
+      digests: [
+        {
+          ...digest,
+          summary: [
+            "本期出现一条值得跟踪的变化",
+            "- 晶圆代工涨价（证据：e1）",
+            "缺口：缺少价格数据。；缺少库存数据。",
+          ].join("\n"),
+        },
+      ],
+    };
+    render(<NewsFeed initialFeed={structured} />);
+    await screen.findAllByText("半导体资讯");
+
+    const card = screen.getByTestId("digest-card");
+    expect(card.textContent).toContain("本期出现一条值得跟踪的变化");
+    expect(card.textContent).toContain("晶圆代工涨价");
+    expect(card.textContent).not.toContain("（证据：e1）"); // 原始 cuid 不再裸露
+    expect(card.textContent).toContain("信息缺口");
+    expect(card.textContent).toContain("缺少价格数据。");
+    expect(card.textContent).toContain("缺少库存数据。");
+    expect(screen.getByRole("button", { name: "查看证据 1" })).toBeTruthy();
+  });
+
+  it("点 [n] 徽标打开证据抽屉并高亮对应条目；关闭后清掉定位", async () => {
+    const structured: Feed = {
+      ...feed,
+      digests: [{ ...digest, summary: "首句\n- 晶圆代工涨价（证据：e1）" }],
+    };
+    render(<NewsFeed initialFeed={structured} />);
+    await screen.findAllByText("半导体资讯");
+
+    fireEvent.click(screen.getByRole("button", { name: "查看证据 1" }));
+    const dialog = screen.getByRole("dialog", { name: "证据抽屉" });
+    const item = dialog.querySelector("li[data-focused='true']");
+    expect(item?.textContent).toContain("晶圆代工涨价");
+    expect(item?.textContent).toContain("[1]");
+
+    fireEvent.click(screen.getByText("关闭"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // 再按「查看证据（N）」总入口打开时不应残留上一次高亮。
+    fireEvent.click(screen.getByText("查看证据（1）"));
+    expect(screen.getByRole("dialog", { name: "证据抽屉" }).querySelector("li[data-focused='true']")).toBeNull();
+  });
+
+  it("无结构化前缀的旧摘要原样显示，不丢字", async () => {
+    render(<NewsFeed initialFeed={feed} />);
+    await screen.findAllByText("半导体资讯");
+    expect(screen.getByTestId("digest-card").textContent).toContain("本期出现一条值得跟踪的变化");
+  });
+
   it("降级与无新增资讯有不同文案，不显示空白趋势卡", async () => {
     const degraded: Feed = {
       ...feed,
