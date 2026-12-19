@@ -26,6 +26,12 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+### 2026-12-19 简讯卡片结构化可读性 + 热点抓取进度行
+
+- **简讯卡片（只读解析，不改库／不改生成文本）**：新增 `web/lib/brief-format.ts`（`parseBriefSummary` 把 `Digest.summary` 拆成 `lead`／`point`（剥离行尾 `（证据：id、id）` 得 `refs`）／`excerpt`（降级摘录去编号）／`gap`（`缺口：a；b` 拆条）／`note`／`plain`；认不出的行原样进 `plain`，不丢字；`evidenceIndex` 给 1-based 序号）。`web/app/news/NewsFeed.tsx` 改用 `BriefBody` 渲染：首句加大、要点独立行 + 圆点、证据引用换成蓝色 `[n]` 徽标（未知 id 留 `[?]` 且 hover 显原 id）、`缺口` 独立浅琥珀「信息缺口」块、`说明` 灰色小字；证据抽屉按 `[1]` 编号并支持点徽标定位高亮（`scrollIntoView` 做存在性判断）；保留 `查看证据（N）` 入口与降级横幅文案。历史行与新行同一解析。
+- **热点进度反馈**：`web/app/HotspotFeed.tsx` 的「抓取中」不再依赖 8 秒自动清除的 `flash`，改为常驻 `data-testid="trigger-progress"` 行（`aria-live="polite"`），每秒累计「已用时 N 秒，通常 1–2 分钟」；`accepted:false` 改为「已有热点任务在执行中，完成后点「刷新」查看」且不自动消失；完成后进度行收起、`flash`／`error` 语义与完成后自动刷新不变；定时器随 `triggering` 与卸载清理（C32）。
+- **验证**：新增 `web/lib/brief-format.test.ts` 5 枚；`web/app/news/NewsFeed.test.tsx` 新增 3 枚（结构化呈现与 `[n]` 徽标、点 `[n]` 打开抽屉高亮且关闭后清定位、旧摘要不丢字）；`web/app/HotspotFeed.test.tsx` 新增 2 枚（`accepted:false` 提示 10 秒不消失、进度行超过 9 秒仍在且计时递增、完成后收起并给结果提示），并把原 `getByText("已有热点任务在执行中")` 改为正则匹配。反向验证：临时关闭 `（证据：…）` 剥离时 4 枚精确翻红，还原后 39/39。tsc 0；离线门禁全绿（Vitest 1152/1152、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-232-1219-1607.out`）。**未装载正式容器**（待 build 新 Web 镜像）。
+
 ### 2026-12-17 装载优化项至正式容器（`opt-1217-cand`，迁移保持 15）
 
 - **范围与落点**：把 P1-1（含 P3-3）、P1-3、P3-2、P2-2、P1-2、P2-1、P2-3、P2-4、P3-1 的代码装进正式容器。`HEAD=02484aa`（`dev=origin/dev`，tracked 干净）；候选 `invest-manager-web:opt-1217-cand`（`1a6b7365a85d`）与 `invest-manager-data-service:opt-1217-cand`（`1a55ef6530ac`），依赖文件自 `7cd72ab` 零变化、迁移仍为 15；`.env` 的 `WEB_IMAGE`／`DS_IMAGE` 已同步指向新标签。
