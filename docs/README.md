@@ -39,7 +39,7 @@
 
 ## 常用命令
 
-- **起 DS**：`cd data-service && SYNC_CATCHUP=off PYTHONPATH=. .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`。解释器须为 `.venv/Scripts/python.exe`；dev 不加 `--reload`；**不要手设** `NO_PROXY`（海外源出网由 `app/utils/http.py` 按源族决定，当前代理值为空）。`SYNC_CATCHUP=off` 只关启动补跑，不影响每天 02:00 的 cron；起 DS 前仍须按任务书检查热点日键、同步状态和备份新鲜度，避免未授权外部任务。**启动顺序是先 web 后 ds**：ds 起来约 5s 后会 `GET` web 的 `/api/hotspots/ingest`，web 不在时当天热点补跑直接跳过且不重试。
+- **起 DS**：`cd data-service && SYNC_CATCHUP=off PYTHONPATH=. .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`。解释器须为 `.venv/Scripts/python.exe`；dev 不加 `--reload`；**不要手设** `NO_PROXY`（海外源出网由 `app/utils/http.py` 按源族决定，当前代理值为空）。`SYNC_CATCHUP=off` 只关同步启动补跑，不影响每天 02:00 的 cron；起 DS 前仍须按任务书检查热点／同步状态和备份新鲜度，避免未授权外部任务。**启动顺序是先 web 后 ds**：ds 起来约 5s 后会读盘上 `lastAttemptAt` 并 `GET` web 的 `/api/hotspots?limit=1`（最新 digest 的 `createdAt`）；任一在 60 分钟内即跳过启动补跑，两者都陈旧或缺失才触发一次 `startup-catchup`；web 不可达或查询失败时跳过且不重试（`catchUpSkipReason` 有原因）。
 - **起 Web**：`cd web && npm run dev`。
 - **离线门禁**：`node scripts/gate.mjs --offline`。
 - **Web 测试**：`cd web && npx tsc --noEmit && npx vitest run`。

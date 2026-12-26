@@ -2,13 +2,17 @@
 
 - APScheduler BackgroundScheduler，TZ=Asia/Shanghai
 - 每日盘前 08:30 / 盘后 16:30 各一次（工作日）
-- 启动补跑（P3 补强）：启动时若当日尚无 digest 且已过调度时刻 → 立即补跑一次
+- 启动补跑（P3 补强；2026-12-26 方案 A 改口径）：启动时读 Web 最新 digest 的 `createdAt`
+  与磁盘 `lastAttemptAt`；两者都已陈旧/缺失（不在 `STARTUP_FRESH_WINDOW_S` 内）才立即补跑一次。
+  60 分钟冷却覆盖失败/0 产出的尝试（`_mark_attempt` 在跑 pipeline 前落盘），挡住容器反复重启；
+  启动路径不再按星期或 08:30 早退（允许周末），cron 仍保持工作日 08:30 / 16:30。
 - 单飞（single-flight）：并发触发只执行一个
 - 每轮收尾把 `lastRun`/`lastResult` 覆写落盘（#34／CR9-62）：`/hotspots/status` 内存空时回落到它
 - 起跑前把「今天这台机器起过一轮」落盘（CR9-95＝#68 同族的另一半，10-13 主人的字＝「执行A桶B桶」）：
   启动补跑此前只问「今天有没有 digest」（结果态），于是**跑过但 0 产出／失败**的那一轮
-  在每次重启后都会被重买一遍（一整轮 pipeline＝akshare＋东财＋Tavily）。判据换成 date-keyed
-  的「试过」，与同步侧 `runtime/sync-state.json` 同形；逃出口＝`POST /hotspots/run`（手动不看这枚）。
+  在每次重启后都会被重买一遍（一整轮 pipeline＝akshare＋东财＋Tavily）。现在启动判断读
+  尝试时间 `lastAttemptAt`（失败/0 产出同样计入 60 分钟冷却），日期键继续落盘供状态位与
+  `legStaleness`；逃出口＝`POST /hotspots/run`（手动不看这枚）。
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ log = logging.getLogger("hotspot.scheduler")
 TZ = ZoneInfo("Asia/Shanghai")
 PRE_MARKET_HOUR, PRE_MARKET_MINUTE = 8, 30
 POST_MARKET_HOUR, POST_MARKET_MINUTE = 16, 30
+# 2026-12-26 方案 A：最新 digest 与最近一轮尝试都在这个窗口内才跳过启动补跑。
+STARTUP_FRESH_WINDOW_S = 60 * 60
 
 _scheduler: BackgroundScheduler | None = None
 _lock = threading.Lock()
@@ -224,28 +230,34 @@ def request_run(trigger: str = "manual") -> dict:
     return {"accepted": True, "note": "已提交后台执行，进度见 /hotspots/status"}
 
 
-def _is_scheduled_weekday(now: datetime) -> bool:
-    """热点只在 mon-fri 调度（与两条 CronTrigger 的 `day_of_week` 同口径）。"""
-    return now.weekday() < 5
+def _parse_iso_timestamp(raw: object) -> datetime:
+    """解析带时区的 ISO 时间并折到北京时间（Web 的 `createdAt` 是 Z，磁盘是 +08:00）。
+
+    要求显式时区：不带时区的串含义依赖主机本地时区，宁可当解析失败也不猜。
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"timestamp must be a non-empty ISO string, got {raw!r}")
+    text = raw.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        raise ValueError(f"timestamp missing timezone: {raw!r}")
+    return dt.astimezone(TZ)
 
 
-def _reached_schedule_today(now: datetime) -> bool:
-    # 11-29：此前只比钟点，周末启动补跑因此绕过 cron 的 mon-fri 门（11-21／11-22
-    # 已实测，11-29 周日 15:13 再次复现）。星期门放在这里，调用方不必各自记得。
-    return _is_scheduled_weekday(now) and (
-        now.hour,
-        now.minute,
-    ) >= (PRE_MARKET_HOUR, PRE_MARKET_MINUTE)
+def _age_seconds(ts: datetime, now: datetime) -> float:
+    """距 `now` 的秒数；未来时间（时钟歪了）按 0 计＝最鲜，不因负龄误判陈旧而重买。"""
+    return max(0.0, (now - ts).total_seconds())
 
 
 def _catch_up_if_needed() -> None:
-    """P3 补强：重启后若已过调度时刻且当日无 digest → 补跑一次。
+    """启动补跑（方案 A）：最新 digest 与最近尝试都陈旧/缺失才补跑一次。
 
-    CR9-4（2026-09-26）：无论走哪条出口（未到点跳过 / 已有产出跳过 / 触发补跑 /
+    CR9-4（2026-09-26）：无论走哪条出口（新鲜跳过 / 冷却跳过 / 触发补跑 /
     查询失败），都要置 `catchUpResolved=今天`。同步侧要靠它判断"还要不要让位"——
-    只看"当日有没有 digest"是不行的：02:00–08:30 启动（热点此刻根本不会跑）与
-    热点跑了但 0 产出这两种情况，在 digest 计数上长得一模一样（都是 0），
-    于是同步死等到 600s 上限后放弃，**当天主数据同步整日不发生**。
+    不能拿 digest 计数反推：热点决定不跑与跑了但 0 产出在计数上同形，会让同步死等到
+    600s 上限后放弃，**当天主数据同步整日不发生**。
     """
     time.sleep(5)  # 等服务就绪
     try:
@@ -256,59 +268,79 @@ def _catch_up_if_needed() -> None:
 
 def _catch_up_decide() -> None:
     now = datetime.now(TZ)
-    if not _is_scheduled_weekday(now):
-        # 周末不补跑：cron 本来就是 mon-fri，补跑若只看钟点就会替 cron 跑一轮。
-        # 单独写原因，避免和「未到 08:30」混成同一句误导读数。
-        _set_skip(f"weekend（{now:%A}）：hotspot 调度仅 mon-fri，启动补跑不代跑")
-        log.info("catch-up skipped: weekend")
-        return
-    if not _reached_schedule_today(now):
-        _set_skip(
-            f"before pre-market schedule（now={now:%H:%M} < "
-            f"{PRE_MARKET_HOUR:02d}:{PRE_MARKET_MINUTE:02d}）"
-        )
-        log.info("catch-up skipped: before pre-market schedule")
-        return
-    # CR9-95：先问盘上那枚 date-keyed 的「试过」，再问 web「今天有没有 digest」。
-    # 两问不重复——digest 计数对"跑过但 0 产出／失败"那一形永远答 0，于是每次重启都重买
-    # 一整轮 pipeline；「试过」正好补上它。昨天的日期不算数（自带日期 ⇒ 隔夜机器照常补跑）。
     disk = read_state() or {}
-    attempt_date = disk.get("lastAttemptDate")
-    if attempt_date == beijing_today():
-        _set_skip(
-            f"already attempted today（磁盘态 lastAttemptDate={attempt_date}"
-            f"，trigger={disk.get('lastAttemptTrigger')}"
-            f"，outcome={disk.get('lastAttemptOutcome')}）"
-            "——今天这台机器已经起过一轮热点，不再重买 pipeline；确要重跑走 POST /hotspots/run"
-        )
-        log.info("catch-up skipped: already attempted today (%s)", attempt_date)
-        return
+    # 60 分钟冷却：失败/0 产出也经 `_mark_attempt` 落了 lastAttemptAt，同样算一轮尝试，
+    # 不因重启/部署重建反复重买（不查 Web，直接跳过）。
+    attempt_raw = disk.get("lastAttemptAt")
+    if attempt_raw:
+        try:
+            attempt_age_s = _age_seconds(_parse_iso_timestamp(attempt_raw), now)
+        except (TypeError, ValueError) as e:
+            log.warning("ignoring unreadable hotspot lastAttemptAt=%r: %s", attempt_raw, e)
+            attempt_age_s = None
+        if attempt_age_s is not None and attempt_age_s < STARTUP_FRESH_WINDOW_S:
+            _set_skip(
+                f"startup cooldown：last attempt within {STARTUP_FRESH_WINDOW_S}s"
+                f"（lastAttemptAt={attempt_raw}, age={int(attempt_age_s)}s"
+                f", trigger={disk.get('lastAttemptTrigger')}"
+                f", outcome={disk.get('lastAttemptOutcome')}）"
+                "——60 分钟内已起过一轮热点，不重买 pipeline；确要重跑走 POST /hotspots/run"
+            )
+            log.info(
+                "catch-up skipped: recent attempt cooldown (%ss < %ss)",
+                int(attempt_age_s),
+                STARTUP_FRESH_WINDOW_S,
+            )
+            return
     try:
         import requests
 
-        import os
-
         web = os.environ.get("WEB_BASE_URL", "http://127.0.0.1:3000")
         r = requests.get(
-            f"{web}/api/hotspots/ingest",
-            # CR-06：补跑日期与 pipeline 落库口径一致（均北京时间）
-            params={"date": beijing_today()},
+            f"{web}/api/hotspots",
+            # 只取最新一行：按 createdAt 倒序（跨日），精度足够判新鲜度
+            params={"limit": 1},
             timeout=10,
             # W1：容器间调用永远直连（配了海外代理时也不能被代理拦走）
             proxies=direct_proxies(),
         )
-        count = int((r.json() or {}).get("count", 0)) if r.ok else 0
-        if count == 0:
-            _set_skip(None)  # 真触发补跑 ⇒ 清掉跳过原因（否则状态位变成常驻噪声，#21 🔁 同口径）
-            log.info("catch-up: today's digest missing, running pipeline now")
-            run_now(trigger="startup-catchup")
-        else:
-            _set_skip(f"today's digest exists (count={count})")
-            log.info("catch-up skipped: today's digest exists (%s)", count)
+        if not getattr(r, "ok", False):
+            raise RuntimeError(
+                f"GET {web}/api/hotspots status={getattr(r, 'status_code', 'unknown')}"
+            )
+        payload = r.json()
+        if not isinstance(payload, dict):
+            raise ValueError("GET /api/hotspots response is not an object")
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise ValueError("GET /api/hotspots response rows is not a list")
+        if rows:
+            first = rows[0]
+            if not isinstance(first, dict):
+                raise ValueError("GET /api/hotspots rows[0] is not an object")
+            digest_raw = first.get("createdAt")
+            digest_age_s = _age_seconds(_parse_iso_timestamp(digest_raw), now)
+            if digest_age_s < STARTUP_FRESH_WINDOW_S:
+                _set_skip(
+                    f"latest digest fresh：createdAt={digest_raw}, age={int(digest_age_s)}s"
+                    f" < {STARTUP_FRESH_WINDOW_S}s"
+                    "——60 分钟内已有最新 digest，不重买 pipeline；确要重跑走 POST /hotspots/run"
+                )
+                log.info(
+                    "catch-up skipped: latest digest fresh (%ss < %ss)",
+                    int(digest_age_s),
+                    STARTUP_FRESH_WINDOW_S,
+                )
+                return
+        # 无 digest，或 digest 与最近尝试都已超过窗口（含周末/08:30 前）⇒ 真补跑
+        _set_skip(None)  # 真触发补跑 ⇒ 清掉跳过原因（否则状态位变成常驻噪声，#21 🔁 同口径）
+        log.info("catch-up: no fresh digest/attempt within window, running pipeline now")
+        run_now(trigger="startup-catchup")
     except Exception as e:  # noqa: BLE001 web 未启动等情况不影响服务
-        # 保持原行为＝不补跑（web 都没起来时，买一整轮上游也无处落库）。这一支同样要置
-        # `catchUpResolved`（由 `_catch_up_if_needed` 的 finally 负责）⇒ 同步侧不会死等，
-        # 这正是 CR9-4 立「查询失败也算定案」那一档的理由。
+        # 保持原行为＝不补跑（web 都没起来时，买一整轮上游也无处落库；响应形状/时间
+        # 解析失败同理，错误不得变成上游购买）。这一支同样要置 `catchUpResolved`（由
+        # `_catch_up_if_needed` 的 finally 负责）⇒ 同步侧不会死等，这正是 CR9-4 立
+        # 「查询失败也算定案」那一档的理由。
         _set_skip(f"catch-up check failed: {type(e).__name__}: {e}")
         log.warning("catch-up check failed: %s", e)
 
@@ -378,8 +410,8 @@ def status() -> dict:
         "lastAttemptFromDisk": bool(attempt and attempt.get("lastAttemptDate")) and _state["runs"] == 0,
         "stateWriteFailed": bool(_state.get("stateWriteFailed")),
         "catchUpSkipReason": _state.get("catchUpSkipReason"),
-        # CR10-1：义务时刻取盘前那一枚（与 `_reached_schedule_today` 同一道门）——一条
-        # date-keyed marker 服务两条腿，逐腿的证据仍只有 `jobs[].nextRun`。
+        # CR10-1：义务时刻取盘前那一枚（08:30）——一条 date-keyed marker 服务两条腿，
+        # 逐腿的证据仍只有 `jobs[].nextRun`；启动补跑是否新鲜另看 `catchUpSkipReason`。
         "legStaleness": leg_staleness(
             (attempt or {}).get("lastAttemptDate"),
             hour=PRE_MARKET_HOUR,

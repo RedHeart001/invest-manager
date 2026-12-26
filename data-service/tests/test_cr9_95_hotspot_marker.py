@@ -1,4 +1,5 @@
-"""CR9-95（#68 同族的另一半）离线单测：热点腿「今天这台机器起过一轮」的落盘判据。
+"""CR9-95（#68 同族的另一半）离线单测：热点腿「今天这台机器起过一轮」的落盘判据
+＋ 2026-12-26 启动新鲜度补跑（方案 A）。
 
 背景（10-13 实测代价＝同步侧白烧 47 发东财，见 FIX-LEDGER 第 68 项）：同步侧那一半已由
 CR9-94 治好（`runtime/sync-state.json`）。热点腿的形状**不同**——`_catch_up_decide` 本来
@@ -11,6 +12,12 @@ CR9-94 治好（`runtime/sync-state.json`）。热点腿的形状**不同**—�
 的那一刻**（被 kill 的轮也留痕；线程启动失败那一支走不到这里 ⇒ 零成本的失败不吃掉当天）。
 逃出口＝`POST /hotspots/run`（手动触发不读这枚）。
 
+2026-12-26 方案 A（`docs/PLAN.md` M1）：启动补跑不再按「星期／08:30 之前／当日已试过」
+早退，改为读 web 最新 digest 的 `createdAt` 与磁盘 `lastAttemptAt`：
+  · 两者都在 60 分钟新鲜窗口内才跳过；否则（含周末与 08:30 前）立即抓一轮；
+  · `lastAttemptAt` 在 `_mark_attempt` 落盘，因此失败/0 产出同样计入 60 分钟冷却；
+  · web 查询失败／非 2xx／响应形状异常仍跳过并置 `catchUpResolved`（C1/CR9-4 不变）。
+
 运行方式（无需任何服务在跑、零出网）：
     PYTHONPATH=. .venv/Scripts/python tests/test_cr9_95_hotspot_marker.py
 """
@@ -20,7 +27,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # CR9-14：用例名含 🔁 等非 GBK 字符，Windows GBK 控制台会 UnicodeEncodeError。
@@ -72,33 +79,42 @@ class _Recorder:
                 "missing": [], "degraded": False, "note": None, "stats": {}, "samples": {}}
 
 
-class _WebQuery:
-    """`requests.get` 的替身：记次数，按剧本给 count 或抛异常。"""
+class _Resp:
+    def __init__(self, body, ok=True, status_code=200):
+        self._body = body
+        self.ok = ok
+        self.status_code = status_code
 
-    def __init__(self, count=0, raises=None):
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+class _WebQuery:
+    """`requests.get` 的替身：记录 URL/params/proxies，按剧本给 `/api/hotspots` 响应或抛异常。"""
+
+    def __init__(self, rows=None, *, raises=None, ok=True, body=None):
         self.calls = 0
-        self._count = count
+        self._rows = [] if rows is None else rows
         self._raises = raises
+        self._ok = ok
+        self._body = body
+        self.urls: list = []
+        self.params_seen: list = []
         self.proxies_seen: list = []
 
     def __call__(self, url, params=None, timeout=None, **kw):
         self.calls += 1
-        # W1（11-27）：`_catch_up_decide` 的 web 回查带 `proxies=direct_proxies()`。
+        self.urls.append(url)
+        self.params_seen.append(params)
+        # W1（11-27）：`_catch_up_decide` 的 web 查询带 `proxies=direct_proxies()`。
         # 这里既收下它（否则 TypeError 会让整条 catch-up 判据失真），也留一份证据。
         self.proxies_seen.append(kw.get("proxies"))
         if self._raises is not None:
             raise self._raises
-        return _Resp(self._count)
-
-
-class _Resp:
-    ok = True
-
-    def __init__(self, count: int):
-        self._count = count
-
-    def json(self):
-        return {"count": self._count}
+        payload = self._body if self._body is not None else {"date": None, "rows": self._rows}
+        return _Resp(payload, ok=self._ok)
 
 
 def _read_file() -> dict | None:
@@ -158,9 +174,14 @@ def _patched(rec=None, web=None, today_seq=None):
 
 
 def _run_decide(at=None, web=None, rec=None):
-    """跑一次 `_catch_up_decide`（可钉时刻）；`at` 用替身时钟，其余照真码走。"""
+    """跑一次 `_catch_up_decide`（可钉时刻）；`at` 用替身时钟，其余照真码走。
+
+    同时把 `beijing_today` 钉到 `at` 所在日期：旧实现按「当日是否试过」判断，这样反向
+    验证不受运行测试的真实日期影响。
+    """
     restore = _patched(rec=rec, web=web)
     orig_dt = hs.datetime
+    orig_today = hs.beijing_today
     if at is not None:
         class _DT:
             @staticmethod
@@ -172,9 +193,11 @@ def _run_decide(at=None, web=None, rec=None):
                 return datetime.fromisoformat(s)
 
         hs.datetime = _DT  # type: ignore[assignment]
+        hs.beijing_today = lambda: at.date().isoformat()
     try:
         hs._catch_up_decide()
     finally:
+        hs.beijing_today = orig_today
         hs.datetime = orig_dt  # type: ignore[assignment]
         restore()
 
@@ -242,112 +265,246 @@ def test_date_is_the_start_day_across_midnight() -> None:
           str(d)[:200])
 
 
-# ---------- B 组：启动补跑的早退分支 ----------
+# ---------- B 组：启动新鲜度补跑（方案 A） ----------
+
+NOW = datetime(2026, 12, 26, 12, 0, 0, tzinfo=hs.TZ)
+STALE_DIGEST = {"createdAt": "2026-12-26T01:00:00.000Z"}  # 北京 09:00，3h 前
+FRESH_DIGEST = {"createdAt": "2026-12-26T03:50:00.000Z"}  # 北京 11:50，10m 前
 
 
-def test_marker_blocks_recatchup_today() -> None:
-    """⑥ 盘上=今天 ⇒ 既不跑 pipeline 也不查 web（这一枚就是省下那一轮上游的那一道闸）。"""
+def test_recent_attempt_blocks_recatchup_without_web() -> None:
+    """⑥ 60 分钟冷却：`lastAttemptAt` 未满窗口 ⇒ 不查 web、不重买；失败/0 产出同样算数。"""
+    for outcome in ("failed", "zero-items"):
+        _reset()
+        hs._state.update({
+            "lastAttemptDate": "2026-12-26",
+            "lastAttemptTrigger": "startup-catchup",
+            "lastAttemptOutcome": outcome,
+            "lastAttemptAt": "2026-12-26T11:50:00+08:00",
+        })
+        hs._write_state()
+        rec, web = _Recorder(), _WebQuery(rows=[STALE_DIGEST])
+        _run_decide(at=NOW, web=web, rec=rec)
+        reason = str(hs._state.get("catchUpSkipReason"))
+        check(f"方案A⑥ 最近尝试（outcome={outcome}）未满 60 分钟 ⇒ 零 pipeline、零 web",
+              rec.calls == 0 and web.calls == 0,
+              f"pipeline={rec.calls} web={web.calls}")
+        check(f"方案A⑥ outcome={outcome} 也计入冷却，原因带出 3600s 与磁盘态 outcome",
+              "cooldown" in reason and "3600s" in reason and outcome in reason,
+              reason[:240])
+
+
+def test_fresh_window_boundary() -> None:
+    """⑥b 边界：59m59s 仍跳过；满 60m 即放行（证明 60 分钟常量真的在算）。"""
+    check("方案A⑥b STARTUP_FRESH_WINDOW_S == 3600（试行 60 分钟）",
+          getattr(hs, "STARTUP_FRESH_WINDOW_S", None) == 3600, str(getattr(hs, "STARTUP_FRESH_WINDOW_S", None)))
     _reset()
-    hs._state.update({"lastAttemptDate": beijing_today(),
-                      "lastAttemptTrigger": "pre-market",
-                      "lastAttemptOutcome": "zero-items"})
+    hs._state.update({
+        "lastAttemptDate": "2026-12-26", "lastAttemptTrigger": "manual",
+        "lastAttemptOutcome": "completed", "lastAttemptAt": "2026-12-26T11:00:01+08:00",
+    })
     hs._write_state()
-    rec, web = _Recorder(), _WebQuery(count=0)
-    _run_decide(at=datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ), web=web, rec=rec)
-    reason = str(hs._state.get("catchUpSkipReason"))
-    check("CR9-95⑥：今天已起过一轮 ⇒ 零 pipeline、零 web 查询",
+    rec, web = _Recorder(), _WebQuery(rows=[])
+    _run_decide(at=NOW, web=web, rec=rec)
+    check("方案A⑥b 59m59s ⇒ 仍在冷却，不查 web、不跑 pipeline",
           rec.calls == 0 and web.calls == 0, f"pipeline={rec.calls} web={web.calls}")
-    check("CR9-95⑥：原因写进状态位并带出磁盘态三件（log.info 在 uvicorn 下不打）",
-          "already attempted today" in reason and "zero-items" in reason
-          and "pre-market" in reason and "POST /hotspots/run" in reason, reason[:220])
 
-
-def test_yesterday_marker_does_not_block() -> None:
-    """⑦🔁 反向对照：昨天的 marker 不算数（隔夜开机照常补跑），且真触发时清掉跳过原因。"""
     _reset()
-    hs._state.update({"lastAttemptDate": "2026-01-01", "lastAttemptTrigger": "pre-market",
-                      "lastAttemptOutcome": "completed", "catchUpSkipReason": "上一轮留下的噪声"})
+    hs._state.update({
+        "lastAttemptDate": "2026-12-26", "lastAttemptTrigger": "manual",
+        "lastAttemptOutcome": "completed", "lastAttemptAt": "2026-12-26T11:00:00+08:00",
+    })
     hs._write_state()
-    rec, web = _Recorder(), _WebQuery(count=0)
-    _run_decide(at=datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ), web=web, rec=rec)
-    check("CR9-95⑦🔁：昨日 marker ⇒ 照常问 web 并补跑一轮（证明那道闸不是恒真桩）",
+    rec2, web2 = _Recorder(), _WebQuery(rows=[])
+    _run_decide(at=NOW, web=web2, rec=rec2)
+    check("方案A⑥b 满 60m（且无 digest）⇒ 放行补跑（冷却不是恒真闸）",
+          web2.calls == 1 and rec2.calls == 1, f"web={web2.calls} pipeline={rec2.calls}")
+
+
+def test_fresh_digest_skips_without_pipeline() -> None:
+    """⑦ 最新 digest 在 60 分钟内 ⇒ 只查一次 web 后跳过（Z 时间按 UTC 正确换算）。"""
+    _reset()
+    rec, web = _Recorder(), _WebQuery(rows=[FRESH_DIGEST])
+    _run_decide(at=NOW, web=web, rec=rec)
+    reason = str(hs._state.get("catchUpSkipReason"))
+    check("方案A⑦ 新鲜 digest ⇒ 零 pipeline（不重买上游/LLM）",
+          rec.calls == 0, f"pipeline={rec.calls}")
+    expected_url = f"{os.environ.get('WEB_BASE_URL', 'http://127.0.0.1:3000')}/api/hotspots"
+    check("方案A⑦ 查询路径是 /api/hotspots?limit=1 且直连（容器间不走代理，W1/C37）",
+          web.calls == 1 and web.urls == [expected_url]
+          and web.params_seen == [{"limit": 1}]
+          and web.proxies_seen == [hs.direct_proxies()],
+          f"{web.urls} / {web.params_seen} / {web.proxies_seen}")
+    check("方案A⑦ 跳过原因带出 fresh、createdAt 与 age=600s（Z→+08 换算正确）",
+          "digest" in reason and "fresh" in reason and "age=600s" in reason
+          and "3600s" in reason, reason[:240])
+
+    _reset()
+    hs._state.update({
+        "lastAttemptDate": "2026-12-26", "lastAttemptTrigger": "pre-market",
+        "lastAttemptOutcome": "completed", "lastAttemptAt": "2026-12-26T10:00:00+08:00",
+    })
+    hs._write_state()
+    rec2, web2 = _Recorder(), _WebQuery(rows=[FRESH_DIGEST])
+    _run_decide(at=NOW, web=web2, rec=rec2)
+    check("方案A⑦ 陈旧尝试 + 新鲜 digest（OR 口径）⇒ 仍跳过、不重买",
+          web2.calls == 1 and rec2.calls == 0, f"web={web2.calls} pipeline={rec2.calls}")
+
+
+def test_stale_digest_and_attempt_trigger_and_clear_reason() -> None:
+    """⑧ 最新 digest 与最近尝试都超过窗口 ⇒ 补跑一轮，并清掉旧跳过原因。"""
+    _reset()
+    hs._state.update({
+        "lastAttemptDate": "2026-12-26", "lastAttemptTrigger": "pre-market",
+        "lastAttemptOutcome": "completed", "lastAttemptAt": "2026-12-26T10:00:00+08:00",
+        "catchUpSkipReason": "上一轮留下的噪声",
+    })
+    hs._write_state()
+    rec, web = _Recorder(), _WebQuery(rows=[STALE_DIGEST])
+    _run_decide(at=NOW, web=web, rec=rec)
+    check("方案A⑧ 2h 前的尝试 + 3h 前的 digest ⇒ 真触发一轮补跑",
           web.calls == 1 and rec.calls == 1, f"web={web.calls} pipeline={rec.calls}")
-    check("CR9-95⑦🔁：真触发补跑的路径不写跳过原因（否则状态位变常驻噪声，#21 同口径）",
+    check("方案A⑧ 真触发路径清掉旧跳过原因（状态位不常驻噪声）",
           hs._state.get("catchUpSkipReason") is None, str(hs._state.get("catchUpSkipReason")))
 
 
-def test_digest_exists_and_web_failure_branches() -> None:
-    """⑧⑨ 既有两条分支的行为没被新闸改动：有 digest 跳过；web 查询失败也跳过（不补跑）。"""
+def test_weekend_stale_startup_triggers_and_fresh_skips() -> None:
+    """⑱🔁 周末启动不再被星期门挡住；但仍服从新鲜度窗口（cron 仍 mon-fri）。"""
     _reset()
-    rec, web = _Recorder(), _WebQuery(count=5)
-    _run_decide(at=datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ), web=web, rec=rec)
-    check("CR9-95⑧：当日 digest 已存在 ⇒ 跳过且原因带出 count（原行为保持）",
-          rec.calls == 0 and web.calls == 1
-          and "count=5" in str(hs._state.get("catchUpSkipReason")),
-          str(hs._state.get("catchUpSkipReason"))[:160])
-
-    _reset()
-    rec2, web2 = _Recorder(), _WebQuery(raises=ConnectionError("web down"))
-    _run_decide(at=datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ), web=web2, rec=rec2)
-    check("CR9-95⑨：web 查询异常 ⇒ 不补跑（web 没起来时买一轮上游也无处落库），原因写进状态位",
-          rec2.calls == 0 and "ConnectionError" in str(hs._state.get("catchUpSkipReason")),
-          str(hs._state.get("catchUpSkipReason"))[:160])
-
-
-def test_before_schedule_branch() -> None:
-    """⑩ 未到 08:30 ⇒ 立即跳过：新闸在时刻闸**之后**，所以这一支连盘都不必读。"""
-    _reset()
-    rec, web = _Recorder(), _WebQuery(count=0)
-    _run_decide(at=datetime(2026, 10, 13, 7, 0, tzinfo=hs.TZ), web=web, rec=rec)
-    reason = str(hs._state.get("catchUpSkipReason"))
-    check("CR9-95⑩：未到调度时刻 ⇒ 零 pipeline、零 web，原因带出当前时刻与调度点",
-          rec.calls == 0 and web.calls == 0 and "before pre-market" in reason and "08:30" in reason,
-          f"{reason[:160]} pipeline={rec.calls} web={web.calls}")
-
-
-def test_weekend_startup_does_not_run_catchup() -> None:
-    """⑱🔁 周末启动补跑必须和 cron 一样看星期：11-29 周日 15:13 的真实复现是这条的由头。"""
-    _reset()
-    rec, web = _Recorder(), _WebQuery(count=0)
-    _run_decide(at=datetime(2026, 11, 29, 15, 0, tzinfo=hs.TZ), web=web, rec=rec)
-    reason = str(hs._state.get("catchUpSkipReason"))
-    check("CR9-95⑱🔁：周日 15:00 启动 ⇒ 零 pipeline、零 web 查询，原因写明只排 mon-fri",
-          rec.calls == 0 and web.calls == 0 and "weekend" in reason and "mon-fri" in reason,
-          f"{reason[:200]} pipeline={rec.calls} web={web.calls}")
+    sunday = datetime(2026, 11, 29, 15, 0, tzinfo=hs.TZ)
+    rec, web = _Recorder(), _WebQuery(rows=[])
+    _run_decide(at=sunday, web=web, rec=rec)
+    check("方案A⑱ 周日 15:00 且无 digest/无尝试 ⇒ 照常补跑",
+          web.calls == 1 and rec.calls == 1, f"web={web.calls} pipeline={rec.calls}")
 
     _reset()
-    rec2, web2 = _Recorder(), _WebQuery(count=0)
-    _run_decide(at=datetime(2026, 11, 30, 15, 0, tzinfo=hs.TZ), web=web2, rec=rec2)
-    check("CR9-95⑲🔁：周一同一时刻照常问 web 并补跑（星期门不是恒真桩）",
-          web2.calls == 1 and rec2.calls == 1,
-          f"web={web2.calls} pipeline={rec2.calls}")
-    _reset()
+    rec2, web2 = _Recorder(), _WebQuery(rows=[{"createdAt": "2026-11-29T06:50:00.000Z"}])
+    _run_decide(at=sunday, web=web2, rec=rec2)
+    check("方案A⑱🔁 周末也仍服从新鲜度：10 分钟前的 digest ⇒ 跳过不补跑",
+          web2.calls == 1 and rec2.calls == 0, f"web={web2.calls} pipeline={rec2.calls}")
 
 
-def test_resolved_still_set_when_marker_blocks() -> None:
-    """⑪ 新分支早退之后 `catchUpResolved` 仍要置今天——否则同步侧回到 CR9-4 之前的死等。"""
+def test_before_0830_stale_startup_triggers() -> None:
+    """⑩ 原「08:30 前启动跳过」已由新鲜度判据取代：数据陈旧时 07:00 也照常补跑。"""
     _reset()
-    hs._state.update({"lastAttemptDate": beijing_today(), "lastAttemptTrigger": "pre-market",
-                      "lastAttemptOutcome": "completed"})
+    early = datetime(2026, 11, 30, 7, 0, tzinfo=hs.TZ)
+    rec, web = _Recorder(), _WebQuery(rows=[])
+    _run_decide(at=early, web=web, rec=rec)
+    check("方案A⑩ 08:30 前启动且无 digest/无尝试 ⇒ 照常补跑",
+          web.calls == 1 and rec.calls == 1, f"web={web.calls} pipeline={rec.calls}")
+
+
+def test_fresh_digest_boundary_and_unreadable_attempt() -> None:
+    """⑦b 新鲜 digest 边界（59m59s 跳过／满 60m 触发）；坏的 lastAttemptAt 只忽略、不误拦。"""
+    _reset()
+    rec, web = _Recorder(), _WebQuery(rows=[{"createdAt": "2026-12-26T03:00:01.000Z"}])
+    _run_decide(at=NOW, web=web, rec=rec)
+    check("方案A⑦b digest 59m59s ⇒ 仍在窗口内跳过",
+          web.calls == 1 and rec.calls == 0, f"pipeline={rec.calls}")
+    _reset()
+    rec2, web2 = _Recorder(), _WebQuery(rows=[{"createdAt": "2026-12-26T03:00:00.000Z"}])
+    _run_decide(at=NOW, web=web2, rec=rec2)
+    check("方案A⑦b digest 满 60m ⇒ 放行补跑（边界与尝试同一把尺）",
+          web2.calls == 1 and rec2.calls == 1, f"pipeline={rec2.calls}")
+
+    _reset()
+    hs._state.update({"lastAttemptDate": "2026-12-26", "lastAttemptAt": "not-a-time"})
     hs._write_state()
-    rec, web = _Recorder(), _WebQuery(count=0)
+    rec3, web3 = _Recorder(), _WebQuery(rows=[FRESH_DIGEST])
+    _run_decide(at=NOW, web=web3, rec=rec3)
+    check("方案A⑦b 坏 lastAttemptAt 日志忽略后仍按新鲜 digest 跳过",
+          web3.calls == 1 and rec3.calls == 0, f"pipeline={rec3.calls} web={web3.calls}")
+
+    for bad in ("2026-12-26T12:00:00", 123, None):
+        try:
+            hs._parse_iso_timestamp(bad)
+            rejected = False
+        except ValueError:
+            rejected = True
+        check(f"方案A⑦b 无时区／非字符串时间 {bad!r} 被拒（不靠主机时区猜）", rejected)
+    future = (NOW + timedelta(minutes=5)).isoformat(timespec="seconds")
+    check("方案A⑦b 未来时间按最鲜计（age=0，不因负龄重买）",
+          hs._age_seconds(hs._parse_iso_timestamp(future), NOW) == 0.0)
+
+
+def test_web_failure_and_bad_payload_skip() -> None:
+    """⑨ Web 不可达/非 2xx/响应形状异常 ⇒ 不补跑，原因进状态位（错误不得变成上游购买）。"""
+    _reset()
+    rec, web = _Recorder(), _WebQuery(raises=ConnectionError("web down"))
+    _run_decide(at=NOW, web=web, rec=rec)
+    check("方案A⑨ web 连接异常 ⇒ 不补跑，原因含异常类型",
+          rec.calls == 0 and web.calls == 1
+          and "ConnectionError" in str(hs._state.get("catchUpSkipReason")),
+          str(hs._state.get("catchUpSkipReason"))[:200])
+
+    _reset()
+    rec2, web2 = _Recorder(), _WebQuery(ok=False, body={"error": "list failed"})
+    _run_decide(at=NOW, web=web2, rec=rec2)
+    check("方案A⑨ web 非 2xx ⇒ 不补跑，原因写进 catchUpSkipReason",
+          rec2.calls == 0 and "catch-up check failed" in str(hs._state.get("catchUpSkipReason")),
+          str(hs._state.get("catchUpSkipReason"))[:200])
+
+    _reset()
+    rec3, web3 = _Recorder(), _WebQuery(body={"rows": "not-a-list"})
+    _run_decide(at=NOW, web=web3, rec=rec3)
+    check("方案A⑨ 响应 shape 异常（rows 非列表）⇒ 不补跑且原因显式",
+          rec3.calls == 0 and "ValueError" in str(hs._state.get("catchUpSkipReason")),
+          str(hs._state.get("catchUpSkipReason"))[:200])
+
+    _reset()
+    rec4, web4 = _Recorder(), _WebQuery(rows=[{"createdAt": "not-a-time"}])
+    _run_decide(at=NOW, web=web4, rec=rec4)
+    check("方案A⑨ createdAt 解析失败 ⇒ 不误买上游（显式跳过并说明）",
+          rec4.calls == 0 and "ValueError" in str(hs._state.get("catchUpSkipReason")),
+          str(hs._state.get("catchUpSkipReason"))[:200])
+
+    _reset()
+    rec5, web5 = _Recorder(), _WebQuery(body=["not", "an", "object"])
+    _run_decide(at=NOW, web=web5, rec=rec5)
+    check("方案A⑨ 响应顶层非对象 ⇒ 不补跑且原因显式",
+          rec5.calls == 0 and "ValueError" in str(hs._state.get("catchUpSkipReason")),
+          str(hs._state.get("catchUpSkipReason"))[:200])
+
+
+def test_resolved_still_set_when_cooldown_blocks() -> None:
+    """⑪ 冷却早退仍置 `catchUpResolved=今天`（同步侧不会死等，C1/CR9-4 不变）。"""
+    _reset()
+    now = datetime.now(hs.TZ)
+    hs._state.update({
+        "lastAttemptDate": now.date().isoformat(),
+        "lastAttemptTrigger": "pre-market",
+        "lastAttemptOutcome": "completed",
+        "lastAttemptAt": (now - timedelta(minutes=10)).isoformat(timespec="seconds"),
+    })
+    hs._write_state()
+    rec, web = _Recorder(), _WebQuery(rows=[])
     restore = _patched(rec=rec, web=web)
-    orig_sleep, orig_dt = hs.time.sleep, hs.datetime
+    orig_sleep = hs.time.sleep
     hs.time.sleep = lambda s: None  # 免掉启动等待那 5s
-
-    class _DT:
-        @staticmethod
-        def now(tz=None):
-            return datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ)
-
-    hs.datetime = _DT  # type: ignore[assignment]
     try:
         hs._catch_up_if_needed()
     finally:
-        hs.datetime = orig_dt  # type: ignore[assignment]
         hs.time.sleep = orig_sleep
         restore()
-    check("CR9-95⑪：marker 分支早退仍置 `catchUpResolved=今天`（同步侧不死等，CR9-4 语义不回退）",
+    check("方案A⑪ 冷却早退仍置 catchUpResolved=今天（同步侧不死等）",
+          hs._state.get("catchUpResolved") == beijing_today()
+          and rec.calls == 0 and web.calls == 0,
+          f"resolved={hs._state.get('catchUpResolved')} pipeline={rec.calls} web={web.calls}")
+
+
+def test_resolved_still_set_when_web_check_fails() -> None:
+    """⑪b Web 查询失败早退仍置 `catchUpResolved=今天`（同步侧照常继续）。"""
+    _reset()
+    rec, web = _Recorder(), _WebQuery(raises=ConnectionError("web down"))
+    restore = _patched(rec=rec, web=web)
+    orig_sleep = hs.time.sleep
+    hs.time.sleep = lambda s: None
+    try:
+        hs._catch_up_if_needed()
+    finally:
+        hs.time.sleep = orig_sleep
+        restore()
+    check("方案A⑪b Web 失败分支仍置 catchUpResolved=今天且不买上游",
           hs._state.get("catchUpResolved") == beijing_today() and rec.calls == 0,
           f"resolved={hs._state.get('catchUpResolved')} pipeline={rec.calls}")
 
@@ -392,9 +549,11 @@ def test_corrupt_state_file_is_still_tolerated() -> None:
           hs.read_state() is None and s.get("lastAttempt") is None and s["fromDisk"] is False,
           str(s)[:160])
     _reset()
+    with open(_STATE, "w", encoding="utf-8") as f:
+        f.write("{ 半截的 JSON")
     rec = _Recorder(mid=True)
-    _run_decide(at=datetime(2026, 10, 13, 15, 0, tzinfo=hs.TZ), web=_WebQuery(count=0), rec=rec)
-    check("CR9-95⑮：盘上读不出（缺失/损坏）⇒ 判「没起过」照常补跑，不许 fail-closed 把当天饿掉",
+    _run_decide(at=NOW, web=_WebQuery(rows=[]), rec=rec)
+    check("CR9-95⑮：盘上读不出（损坏）＋无 digest ⇒ 判「没有可用尝试」照常补跑，不许 fail-closed 饿掉",
           rec.calls == 1, f"pipeline={rec.calls}")
 
 
@@ -430,12 +589,16 @@ def main() -> int:
     test_marked_before_pipeline_and_outcome_after()
     test_failed_and_zero_items_are_distinguishable()
     test_date_is_the_start_day_across_midnight()
-    test_marker_blocks_recatchup_today()
-    test_yesterday_marker_does_not_block()
-    test_digest_exists_and_web_failure_branches()
-    test_before_schedule_branch()
-    test_weekend_startup_does_not_run_catchup()
-    test_resolved_still_set_when_marker_blocks()
+    test_recent_attempt_blocks_recatchup_without_web()
+    test_fresh_window_boundary()
+    test_fresh_digest_skips_without_pipeline()
+    test_stale_digest_and_attempt_trigger_and_clear_reason()
+    test_weekend_stale_startup_triggers_and_fresh_skips()
+    test_before_0830_stale_startup_triggers()
+    test_fresh_digest_boundary_and_unreadable_attempt()
+    test_web_failure_and_bad_payload_skip()
+    test_resolved_still_set_when_cooldown_blocks()
+    test_resolved_still_set_when_web_check_fails()
     test_status_exposes_attempt_and_keeps_old_contracts()
     test_corrupt_state_file_is_still_tolerated()
     test_unwritable_state_does_not_break_the_round()

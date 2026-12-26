@@ -170,7 +170,7 @@ DS 对业务库只有一处读：备份作业以只读 URI 打开 `web/prisma/de
   - **SSE 做成通用基础设施**（连接管理/心跳/断线重连），P4 流式对话直接复用
 - **热点 SSE 日期隔离（2026-11-21，CR10-41）**：`digest` 事件日期等于当前展示日期时，按 id 去重后增量插入；日期不同时，自动切换到事件日期并以事件 `rows` 整表替换，禁止把不同日期的卡片混在同一列表。空行或全重复的跨日期事件同样必须切换日期，不能因没有新增卡片而保留旧日期。新事件继续作废在途旧刷新，不改变现有取消、StrictMode 和卸载边界。该交互由用户于 2026-11-21 明确确认。
   - **2026-12-19 列表查询修订（主人的字＝「按 time 从数据库拉取最新数据」）**：上一条只约束 SSE 事件处理（仍生效）。首页与 `/api/hotspots` 无 `date` 时改为按 `createdAt` 倒序取最近 N 条（跨日，不再先取最新日期再按日过滤）；页头由「数据日期：YYYY-MM-DD」改为「最新 YYYY-MM-DD HH:mm」（北京时间）；`?date=YYYY-MM-DD` 仍保留按日查询；`get_hotspots` 同步取最近 5 条，summary 改为「最近 N 条热点（最新 …）」。列表因此可跨日混排，但不改变 SSE 的跨日整表替换。
-  - **APScheduler 启动补跑**：重启后发现当日 digest 缺失且已过调度时间则立即补跑，避免热点整天空白
+  - **APScheduler 启动补跑（2026-12-26 方案 A 修订）**：启动时读 Web 最新 digest 的 `createdAt`（`GET /api/hotspots?limit=1`）与磁盘 `runtime/hotspot-state.json` 的 `lastAttemptAt`；任一在 60 分钟窗口（`STARTUP_FRESH_WINDOW_S=3600`）内即跳过，两者都陈旧或缺失才立即 `run_now(trigger="startup-catchup")` 一次。`lastAttemptAt` 在跑 pipeline 前落盘（失败／0 产出同样计入冷却），挡住容器反复重启或部署重建导致重复购买上游；启动路径不再按周末或 08:30 早退（数据陈旧时周末／盘前也补跑），cron 仍保持工作日 08:30／16:30。Web 不可达／非 2xx／响应异常／时间解析失败一律跳过本轮并写 `catchUpSkipReason`、仍置 `catchUpResolved`（C1/CR9-4 不变），不自动重试。不新增表、字段、端点或开关；`SCHEDULERS_ENABLED=0` 时仍完全不触发。
 
 ### M2 智能搜索（需求 2）
 
