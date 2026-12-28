@@ -8,9 +8,9 @@
 | 项 | 当前结论 |
 |---|---|
 | 轮次 | **CR10**；CR10-52/53 已结清；**CR10-54/55/56 已闭**。**R22/R23 已装载并真实验证**（`r22r23-1211-cand`，迁移 14）。**12-17 优化项已装载**；**12-26 启动新鲜度补跑（方案 A）已装载**：正式 DS＝`catchup-1226-cand`、Web＝`hotspot-1219-cand`，迁移 **15**；第一回退 DS＝`opt-1217-cand`、Web＝`ui-1219-cand`。12-26 实测周六启动触发、重启冷却跳过（§2026-12-26）。详见 §12-12、[12-17](history/2026-12-17-优化项装载记录.md)、[12-19 UI](history/2026-12-19-简讯与热点进度UI装载记录.md)、[12-19 热点列表](history/2026-12-19-热点列表按时间最新装载记录.md)、[12-26](history/2026-12-26-启动补跑新鲜度装载记录.md)。 |
-| 已有证据 | round4 七套 ALL DONE、真实 LLM 与完整研报已通过、正式库冒烟 8/8、网络加固 11-24；11-25／11-30 自然窗口各四项全过；12-06 四包装载、12-08 W4 自然命中、12-09 CR10-56 装载复探、12-11 R22／R23 实施装载与真实链路验证、12-12 五批计划装载与验收尾款三笔、12-13／12-14 无人值守与自然轮（R21 连续两日、D2、B1 第 4 条、A2、A3、A1）均已记账。逐项读数与边界见 §[已有证据明细](#已有证据明细) 与 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。 |
+| 已有证据 | round4 七套 ALL DONE、真实 LLM 与完整研报已通过、正式库冒烟 8/8、网络加固 11-24；11-25／11-30 自然窗口各四项全过；12-06 四包装载、12-08 W4 自然命中、12-09 CR10-56 装载复探、12-11 R22／R23 实施装载与真实链路验证、12-12 五批计划装载与验收尾款三笔、12-13／12-14 无人值守与自然轮（R21 连续两日、D2、B1 第 4 条、A2、A3、A1）、12-17／12-19 后续装载、12-26 启动补跑装载实测、12-27～12-28 自动运行均已记账。逐项读数与边界见 §[已有证据明细](#已有证据明细) 与 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。 |
 | 执行依据 | A–D 以 [全新空卷初始化与分级验收方案](history/2026-11-15-全新空卷初始化与分级验收方案.md) 为准；**E 的验收口径自 2026-11-24 起由 [CR10-46 双轨验收方案](history/2026-11-24-CR10-46-双轨验收与带缺口推进方案.md) 承接**（E 拆内部/外部双轨、带缺口推进、时间盒），11-15 原文保留不删。操作前先读全局护栏，每步独立留证。 |
-| 当前动作 | **2026-12-26 启动补跑方案 A 已装载实测**：仅重建 DS 为 `catchup-1226-cand`（`e80c977c1348`），Web 保持 `hotspot-1219-cand`；周六启动真实触发 `startup-catchup`（`ingested=5`，`HotspotDigest` 243→248），60 分钟内二次重启命中冷却跳过、无新增；冒烟 8/8，`/`／`/news` 200。同步启动补跑 `partial_failed`（stock/bond 来源缺血，旧数据保留），美股 929/929 完成。见 §[2026-12-26 启动补跑按新鲜度检查](#2026-12-26-启动补跑按新鲜度检查方案-a) 与 [装载记录](history/2026-12-26-启动补跑新鲜度装载记录.md)。 |
+| 当前动作 | **2026-12-28 19:30 +08 复核**：代码基线 `e8a0ac4`（origin/dev；其后仅 docs 同步），本轮提交后工作区干净；DS＝`catchup-1226-cand`、Web＝`hotspot-1219-cand`，迁移 15。当日股票、债券产品列表同步失败并已 `exhausted`（旧数据保留；行情刷新 completed）；03:30 备份 `ok=true/completed`，04:30 上传成功（snapshot `592bc2dc…`，远端 21 份）；17:29:36 `startup-catchup` 完成。现查 `Product=46,372`、`HotspotDigest=273`、`NewsItem=682`；`ChatMessage=120`、`summaryJson` 非空 0、`ThemeSnapshot`／`Scenario` 0 为 03:30 备份库只读读数。见 §[已有证据明细](#已有证据明细)。 |
 | 目标形态 | 个人本机使用；本机 Docker Compose 为最终日常运行形态，仅回环访问，不对公网开放。开发与 Docker 不得同时写同一数据库。空库初始化后在单独授权的白天窗口做首次全量同步/行情刷新，不必等 02:00；完整七套写独立验收副本，不直接写日常正式卷。 |
 | 验收欠账 | **E-调度已闭**（11-25、11-30 两次全过）。**E-数据按 CR10-46 转来源健康账**，历史缺口逐类登记，不阻塞流程。**CR10-29 跨日子项已于 12-03 08:30 结清；自然取消／竞态未取得，转被动观察**。W2／W3 已由 12-01 自然轮命中；**W4 已由 12-07／12-08 自然命中**，并暴露 CR10-55 单类页误报（代码已修、已于 12-08 装载复探通过）。**四包生产自然分支另账**，见下。 |
 | 交付边界 | CR10-40～53 与 W1～W5 的既有装载记录不改写；失败分支未获自然证据的项继续保持真实状态。12-06 四包已装载，但真实研报路径与 WP1～WP3 生产分支未验；WP4 真实 Chrome 已取得会话列表、A→B、删除当前会话与空态。CR10-54 两组真实浏览器复现、CR10-55 与 CR10-56 装载复探均不冒充四包自然轮；CR10-56 冷却／partial amber 未取得自然窗口，仅单测与契约覆盖。12-08 已清理旧 verify／accept 栈、旧容器、测试卷与恢复卷。**R22／R23 的真实链路验证是一次手动触发，不替代 08:30／16:30 定时窗口的自然证据；R23 阶段 C（7／30 天趋势与情景）仍需真实历史，`ThemeSnapshot`／`Scenario` 只建表不产出。** |
@@ -26,6 +26,11 @@
 - **12-14 08:30 盘前自然轮**：B1 第 4 条（真实 `news-event`，22/22 PASS：停留第 2 页不刷回、出现「有新资讯，回到最新」、点击回第 1 页）、A2（`NewsBriefRun` 新行 `llmCalls=1`、`inputTokens=4294`、`outputTokens=5098`）、A3（`CollectionRun=1`、`startedAtSource="payload"`、`/api/news/feed` 的 `collection` 非 `null`）三项全过；`trigger=pre-market`、`newsEvents=55`、`ingested=5`、`finishedAt=2026-12-14T08:31:16`。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 - **12-14 16:30 盘后自然轮**：A1 通过（`retention.ok=true`、`cutoff=2026-09-15T08:31:32.813Z`、`trigger=post-market`、四类计数 0）⇒ 尾款 **8/9，只剩 A4**；同轮 `CollectionRun=2`、`NewsItem=128`、`ChatMessage=99`／`summaryJson` 非空 0（A4 未出现）、`Product=46,002` 未变。16:30 `NewsBriefRun` 第 4 行 `llmCalls=0`、4 条 digest 全 `degraded`，另记不归因；A2 判据仍由北京 08:30 盘前行（`news-brief:2026-12-14T00:30:00.000Z`）满足。扰动：11:19:59 主机重启、14:41 容器整组重启（原因未取得），16:30 轮仍准点完成。读数见 [执行清单 §9.7](history/2026-12-12-装载后验收尾款与执行清单.md#97-唤醒回执)。
 
+- **12-17／12-19／12-26 后续装载**：12-17 优化项随 `opt-1217-cand`、12-19 简讯卡片／热点进度与跨日热点列表随 `ui-1219-cand`→`hotspot-1219-cand`、12-26 启动补跑新鲜度随 `catchup-1226-cand` 装载并实测；逐项读数与回退点见上文各装载节及 [history 索引](history/README.md)。
+- **12-27～12-28 自动运行（行情与产品列表）**：12-27／12-28 02:00 行情刷新为 `completed`（12-28：stock 5,924/5,931、fund 26,362/31,168 `failedBatches=2`、bond 307/1,072 `failedBatches=1` 降级 `sina-bond`、crypto 248/249、hk 4,608/4,608；us 3,262/3,344 单独发布）；**产品列表同步** `stock`／`bond` 在 12-28 为 `failed`，`/api/search` stale 附注「自动补试仍未成功（stock、bond），今日不再自动重试」，旧数据保留。
+- **12-28 备份、启动补跑与现查**：03:30 `daily` 备份 `ok=true/completed`、保留 7 份；04:30 上传成功（snapshot `592bc2dc0877…`、`dataAdded=85,150,256 B`，04:32:15 远端复核通过共 21 份该 tag、`EXIT 0`）。17:28:13 尝试→17:29:36 `startup-catchup` 完成（`ingested=5`）；现查 `/api/hotspots` 当日 15 条（三轮各 5）、`Product=46,372`、`/api/news/latest` `total=682`、`/api/news/feed` `collection.totalInserted=37`。
+- **12-28 摘要与数据库附读数**：同轮 `news-brief` 5 条摘要全 `degraded=true`、`llmCalls=0`（「LLM 未配置或返回空」）——与 12-14 16:30 同型，另记不归因；`ChatMessage=120`、`summaryJson` 非空 0、`ThemeSnapshot`／`Scenario` 0 仅 03:30 备份库只读核得。
+
 ### 2026-12-26 启动补跑按新鲜度检查（方案 A）
 
 - **决策与范围**：主人拍板「方案 A」。`data-service/app/hotspot/scheduler.py` 启动补跑改为读 Web 最新 digest 的 `createdAt`（`GET /api/hotspots?limit=1`）与磁盘 `lastAttemptAt`：任一距今 < `STARTUP_FRESH_WINDOW_S=3600` 秒即跳过，两者都缺失或超时才 `run_now(trigger="startup-catchup")`。删去启动判断里的周末门、08:30 门与 `lastAttemptDate==今天` 门 ⇒ 数据陈旧时周末／盘前也补跑；cron 仍为工作日 08:30／16:30。`lastAttemptAt` 由 `_mark_attempt` 在跑 pipeline 前落盘，失败／0 产出尝试同样计入 60 分钟冷却。
@@ -36,7 +41,7 @@
 - **前置与安全点**：正式容器已停 2 天，preflight 的 STOP 是停容器读数、不作前置门禁；以真实卷只读基线（`integrity=ok`、`Product=46,164`、`HotspotDigest=243`、迁移 15、最新 digest 停在 12-23）、`deploy_guard switch --dry-run` 通过及备份 `backups/dev-20261223-172650.db`（`integrity=ok`、15 迁移、SHA-256 `ae7f02aa2b3a…`）作安全点放行；未 `down`、不动卷与 `backups/`、不删旧镜像。
 - **启动实测**：周六 19:37:05 启动 DS 后真实触发 `startup-catchup`，19:38:21 完成（`ingested=5`、`engine=llm`、`degraded=false`、`error=null`、55,288 ms）；`HotspotDigest` 243→248，最新 `createdAt=2026-12-26T19:38:06.249+08:00`；Web `/` SSR 显示「最新 2026-12-26 19:38」，`/api/hotspots?limit=30` 30 条、`/`、`/news` 均 200，SSE `hello` 可读。
 - **二次重启与同步/备份**：19:56:58 重启 DS 后 `runs=0`、`lastRun` 与 `lastAttemptAt` 未变（`lastAttemptFromDisk=true`），`catchUpSkipReason` 命中 60 分钟冷却（`age=1194s`），`HotspotDigest` 保持 248、无重复抓取；同步启动补跑 `partial_failed`（stock/bond 来源缺血、旧数据保留，美股 929/929 完成并发布 `20261226-193713-2438ee`），`Product` 最终 46,297、迁移 15；启动备份 `backups/dev-20261226-193705.db` 完成（`ok=true`、`startup`，与 12-23 备份同 SHA-256）。
-- **收尾**：冒烟 **8/8**；DS/Web 均 `healthy`、`RestartCount=0`；第一回退 DS＝`opt-1217-cand`（`1a55ef6530ac`）、Web＝`ui-1219-cand`。详见 [装载记录](history/2026-12-26-启动补跑新鲜度装载记录.md)。**部署文档本轮 commit 未 push**。
+- **收尾**：冒烟 **8/8**；DS/Web 均 `healthy`、`RestartCount=0`；第一回退 DS＝`opt-1217-cand`（`1a55ef6530ac`）、Web＝`ui-1219-cand`。详见 [装载记录](history/2026-12-26-启动补跑新鲜度装载记录.md)。**部署文档已随 12-26 装载记录入库并推送至 `origin/dev`（现 `e8a0ac4`）。**
 
 ### 2026-12-19 热点列表改按时间取最近 N 条（跨日）
 
@@ -57,51 +62,51 @@
 - **前置与放行**：`deploy_guard.py preflight --date 2026-12-18` 9 PASS／1 STOP（第 8 条：最近备份 `2026-12-16 22:59` 为 `startup-catchup` 而非自然 `daily`；12-17 03:30 因 4.5 小时前刚补备而跳过）。备份 `backups/dev-20261216-225936.db` 校验 `integrity=ok`、15 迁移、`Product=46002`、`NewsItem=139`、81,063,936 B、`sha256=d3c5cc1c83111f4d…`。经用户明确选择，以该补备作一次性回退安全点放行（同 12-11／12-12 先例），未伪造 `daily`。
 - **切换与验证**：先 Web 后 DS，均 `up -d --no-build --no-deps --force-recreate`；全程不 `down`、不动 `prisma-data` 卷与 `backups/`。装载前后基线 `deploy-baseline-before/after-20261217.json`，`compare --date 2026-12-18 --expect-web-rebuilt --expect-image-id sha256:1a55ef…` 判定通过（预期差异仅 Web 重建与 DS 镜像切换）；冒烟 **8/8**，`/`、`/news`、`/api/health` 均 200／`db=ok`。**未触发真实 LLM／同步／热点**。第一回退＝`r23r24-1212-cand`，安全点见上。见 [装载记录](history/2026-12-17-优化项装载记录.md)。
 
-### 2026-12-17 优化 P3-1 `ingestDigests` 预取相关产品（未装载）
+### 2026-12-17 优化 P3-1 `ingestDigests` 预取相关产品（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/hotspots.ts` 新增 `preloadRelated(items)`，在去重循环前跨全部 item 一次性查询股票权威名（`type: "stock", code in [...]`）并按唯一 `boardTags.slice(0,2)`（长度 ≥2）查询基金列表（每 tag `take:3, orderBy code asc`）；`resolveRelated` 改为同步使用预取映射，循环内仍按原顺序 push 股票 → 基金、按 `type:code` 去重、过滤库内退市股、`relatedCodes` 截断到 16，标题 200 字截断与 `(date,title)` 去重、P2002 跳过并 `existTitles.add(title)`、整批共享 `newsSourcesJson` 与返回值/SSE 行结构均不变。未新增表、字段、端点或开关。
-- **验证**：`web/lib/hotspots-ingest.test.ts` 新增 3 枚（跨 item 复用预取：股票 1 次查询、相同 boardTag 只查 1 次、顺序与计数及退市过滤不变；标题重复与 P2002 竞态仍跳过且 `inserted/skipped/rows` 不变；股票→基金顺序、去重、截断到 16 且第三板块不查）。反向验证：临时改为逐 item 调用 `preloadRelated([item])` 时前两枚精确翻红（股票查询 2≠1 次），还原后全绿。tsc 0；离线门禁全绿（Vitest 1142/1142、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-231-1217-1723.out`）。**未装载正式容器**。
+- **验证**：`web/lib/hotspots-ingest.test.ts` 新增 3 枚（跨 item 复用预取：股票 1 次查询、相同 boardTag 只查 1 次、顺序与计数及退市过滤不变；标题重复与 P2002 竞态仍跳过且 `inserted/skipped/rows` 不变；股票→基金顺序、去重、截断到 16 且第三板块不查）。反向验证：临时改为逐 item 调用 `preloadRelated([item])` 时前两枚精确翻红（股票查询 2≠1 次），还原后全绿。tsc 0；离线门禁全绿（Vitest 1142/1142、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-231-1217-1723.out`）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P2-4 `hotspot/pipeline.py::build_items` 跨 topic 复用板块映射（未装载）
+### 2026-12-17 优化 P2-4 `hotspot/pipeline.py::build_items` 跨 topic 复用板块映射（记录时未装载，同日已装载）
 
 - **范围与落点**：`data-service/app/hotspot/pipeline.py` 的 `build_items` 在单次调用内建立 `mapped_cache: dict[str, dict]`，按原始 board 字符串缓存 `map_board_products` 返回值；每个 board 迭代仍先执行当前 `deadline` 判断（即使缓存命中也不跳过），超时即 `break` 并标注降级；`forms.extend`／`legs.extend` 仅在实际调用映射时执行，统计口径保持 `byCode + byName == 真实发出的成分请求次数`；缓存命中仍把 stocks 追加到该 topic 的 `related`，`boardTags`、`related[:12]` 与降级 note（每个命中板块的 topic 各记一次）语义不变；缓存仅限单次调用内，不引入跨轮全局状态，不改限速/熔断/新闻 fusion。
 - **验证**：`data-service/tests/test_cr6_pipeline.py` 新增 2 个用例（跨 topic 重复板块只映射一次且每个 topic 仍拿到成分、统计与 legs 只记真实调用、降级 note 不丢失；缓存命中前仍先判 deadline，超时后不再映射、每个 topic 仍产出并带超时 note）；`_topics()` 改为 5 个 topic 各用互不相同的板块，保留原「不同板块 10 次映射 ⇒ byCode=10」断言语义；状态事件链路测试改为两个 topic 共享 B1/B2，经真 `build_items` 去重后盘上仍读得 `boardPaths.byCode=2` 与 `legs.attempts=2`。
-- **反向验证与门禁**：临时关闭缓存命中时重复板块与事件链路用例精确翻红（4 次调用／byCode=4）；临时把 deadline 检查移到缓存命中之后时超时用例精确翻红（t2 仍有 related、超时 note 丢失）；还原后 77/77 通过。离线门禁全绿（Vitest 1139/1139、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-230-1217-1717.out`）。**未装载正式容器**。
+- **反向验证与门禁**：临时关闭缓存命中时重复板块与事件链路用例精确翻红（4 次调用／byCode=4）；临时把 deadline 检查移到缓存命中之后时超时用例精确翻红（t2 仍有 related、超时 note 丢失）；还原后 77/77 通过。离线门禁全绿（Vitest 1139/1139、DS 48 套 1865/1865、docs baseline/selftest/断链全绿，回执 `gate1-230-1217-1717.out`）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P2-3 `getNewsFeed` 独立查询并行（未装载）
+### 2026-12-17 优化 P2-3 `getNewsFeed` 独立查询并行（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/news-feed.ts` ① 无显式 `windowEnd` 时 `Promise.all` 并行启动 `listSubscriptions()` 与 `latestWindow(...)`；② 显式 `windowEnd` 时立即并行发起订阅、`digests`、`run`、`collectionRun`；③ 无显式窗口确定 `windowEnd` 后并行执行 `digests`、`runRow`、`collectionRun`，`evidenceLink` 仍等 `digestIds` 返回后查询；④ 新增 `loadCollection` 将 `collectionRun` 的 try/catch 封装在并行任务内部并降级 `null`，避免并行时未处理拒绝，`runRow` 失败行为保持原样；⑤ 窗口精确匹配、`date` 北京日历日、当天无数据 `windowEnd:null`、digests 排序/字段/`byDigest` 组装顺序均不变。未新增缓存或全局状态。
-- **验证**：`web/lib/news-feed.test.ts` 扩展 mock 调用计数并将 `listSubscriptions` 改为可注入 `vi.fn`，新增 2 枚（显式 `windowEnd` 时订阅、digests、run、collection 立即并行且 links 等 digests 返回；无显式窗口时订阅与窗口探测并行且 digests 未完成前已发起 run 与 collection）；原有窗口、日期、最新回落、采集账同源与失败降级用例全部保留。反向验证：临时把显式分支改为先 await 订阅时显式用例精确翻红（`digestFindMany` 0≠1）；临时把无显式分支改回串行时无显式用例精确翻红（`digestFindFirst` 0≠1）；还原后全绿。tsc 0；离线门禁全绿（Vitest 1139/1139、DS 48 套 1855/1855、docs baseline/selftest/断链全绿，回执 `gate1-229-1217-1713.out`）。**未装载正式容器**。
+- **验证**：`web/lib/news-feed.test.ts` 扩展 mock 调用计数并将 `listSubscriptions` 改为可注入 `vi.fn`，新增 2 枚（显式 `windowEnd` 时订阅、digests、run、collection 立即并行且 links 等 digests 返回；无显式窗口时订阅与窗口探测并行且 digests 未完成前已发起 run 与 collection）；原有窗口、日期、最新回落、采集账同源与失败降级用例全部保留。反向验证：临时把显式分支改为先 await 订阅时显式用例精确翻红（`digestFindMany` 0≠1）；临时把无显式分支改回串行时无显式用例精确翻红（`digestFindFirst` 0≠1）；还原后全绿。tsc 0；离线门禁全绿（Vitest 1139/1139、DS 48 套 1855/1855、docs baseline/selftest/断链全绿，回执 `gate1-229-1217-1713.out`）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P2-1 `runNewsBriefs` 订阅查询并发与证据链接批量写入（未装载）
+### 2026-12-17 优化 P2-1 `runNewsBriefs` 订阅查询并发与证据链接批量写入（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/news-brief.ts` ① 新增 `eventsForSubs`，以 `SUB_QUERY_CONCURRENCY=4` 的有界 worker 并发执行各订阅 `eventsForSub`，按 `subs` 原下标回填结果，再按原顺序组装 `withEvents`，保持 `skippedCount`、`eventCount` 与 digest 输出顺序不变；② 新增 `createEvidenceLinks`，对 `evidenceIds` 去重后一次 `evidenceLink.createMany`，若撞 P2002（已有链接/并发）回退逐条 `create` 并跳过唯一冲突，非唯一异常照旧上抛；③ LLM 批循环仍串行，`callsLeft` 递减、批边界、`NEWS_BUDGET` 预算、每日/每窗口降级与 `budgetReason`、`digest.create` 唯一冲突跳过与 `skippedCount` 累加、token 全有或全无记账、`broadcast` 时机均保持不变。未新增表、字段、端点或开关。
-- **验证**：`web/lib/news-brief.test.ts` 扩展 mock（`evidenceLink.createMany`、调用计数）并新增 4 枚（活跃订阅事件查询有界并发 ≤4 且 digest 顺序按订阅原顺序；每日预算耗尽时并发查询后仍不调用 LLM、全降级且顺序不变；digest 唯一冲突仍跳过该订阅；重复/已存在 evidenceLink 批量撞 P2002 回退逐条跳过）。反向验证：临时将 `SUB_QUERY_CONCURRENCY` 改为 1 时并发用例精确翻红（`maxActive` 1≠>1）；临时改回逐条 `create` 时 `evidenceLinkCreateMany` 0≠5 翻红；还原后全绿。tsc 0；离线门禁全绿（Vitest 1137/1137、DS 48 套 1855/1855、docs baseline/selftest/断链全绿，回执 `gate1-228-1217-1708.out`）。**未装载正式容器**。
+- **验证**：`web/lib/news-brief.test.ts` 扩展 mock（`evidenceLink.createMany`、调用计数）并新增 4 枚（活跃订阅事件查询有界并发 ≤4 且 digest 顺序按订阅原顺序；每日预算耗尽时并发查询后仍不调用 LLM、全降级且顺序不变；digest 唯一冲突仍跳过该订阅；重复/已存在 evidenceLink 批量撞 P2002 回退逐条跳过）。反向验证：临时将 `SUB_QUERY_CONCURRENCY` 改为 1 时并发用例精确翻红（`maxActive` 1≠>1）；临时改回逐条 `create` 时 `evidenceLinkCreateMany` 0≠5 翻红；还原后全绿。tsc 0；离线门禁全绿（Vitest 1137/1137、DS 48 套 1855/1855、docs baseline/selftest/断链全绿，回执 `gate1-228-1217-1708.out`）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P1-2 `ingestNewsItems` 批量预取与写入（未装载）
+### 2026-12-17 优化 P1-2 `ingestNewsItems` 批量预取与写入（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/news-ingest.ts` 在单批选中事件非空时：① 先按来源名一次性 `newsSource.findMany`，只对缺失来源逐个 `upsert`（预查失败退化为逐来源 upsert，写入失败仍逐条捕获，不阻塞资讯落库）；② 一次性按 `urlHash in [...]` 预取已存在事件建映射，替代逐条 `findUnique`，并发 P2002 仍回读；③ 已存在事件的 `lastSeenAt` 用一次 `updateMany` 批量更新；④ observation 与 tagLink 按唯一键去重并预查已有键后分块 `createMany`（100 行/块），若并发撞 P2002 则回退逐条 `create`（P2002 跳过），非唯一异常照旧上抛；⑤ `inserted/skipped/observations/invalid` 计数与 `itemIds` 顺序、`collectionRun` 先于 `broadcast` 写入均保持不变。未新增表、字段、端点或开关。
-- **验证**：`web/lib/news-ingest.test.ts` 扩展 mock 并新增 5 枚（多事件单批调用次数与第二轮零冗余写入、同批混合已有与新增的 itemIds 顺序、来源台账预查/写入失败不阻塞、批量写 P2002 回退逐条计数、非唯一异常上抛）；原有 P2002 回读、幂等重放、跨源观察、空白 invalid、collectionRun 失败降级等用例全部保留。临时让预取映射为空时新用例精确翻红（`newsItemFindUnique` 1≠0），还原后全绿。tsc 0；离线门禁全绿（Vitest 1133/1133、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+- **验证**：`web/lib/news-ingest.test.ts` 扩展 mock 并新增 5 枚（多事件单批调用次数与第二轮零冗余写入、同批混合已有与新增的 itemIds 顺序、来源台账预查/写入失败不阻塞、批量写 P2002 回退逐条计数、非唯一异常上抛）；原有 P2002 回读、幂等重放、跨源观察、空白 invalid、collectionRun 失败降级等用例全部保留。临时让预取映射为空时新用例精确翻红（`newsItemFindUnique` 1≠0），还原后全绿。tsc 0；离线门禁全绿（Vitest 1133/1133、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P2-2 `/api/chat` 技能目录单次扫描（未装载）
+### 2026-12-17 优化 P2-2 `/api/chat` 技能目录单次扫描（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/gateway.ts` 的 `buildSystemPrompt(message, contextPrompt?, all = loadSkills())` 增加可选第三参，默认值保持旧调用兼容；`web/app/api/chat/route.ts` 每请求改为 `const all = loadSkills(); const loader = createSkillLoader(all); const sys = buildSystemPrompt(message, contextPrompt, all);`，一次实时目录扫描同时供 loader 与 system prompt 复用。不引入跨请求技能缓存或全局单例，每请求 loader 隔离与 `loadedNames` 闭包不变。
-- **验证**：`web/app/api/chat/route.test.ts` 新增 2 枚（单次请求只调一次 `loadSkills` 且 loader 与 system prompt 收到同一份清单；连续两次请求各扫描一次）；`web/lib/gateway.test.ts` 新增 2 枚（显式 `all` 不扫描目录直接生效；技能文件变更后下一次 `buildSystemPrompt` 读到新内容）。临时改回双扫描时单次请求用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1128/1128、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+- **验证**：`web/app/api/chat/route.test.ts` 新增 2 枚（单次请求只调一次 `loadSkills` 且 loader 与 system prompt 收到同一份清单；连续两次请求各扫描一次）；`web/lib/gateway.test.ts` 新增 2 枚（显式 `all` 不扫描目录直接生效；技能文件变更后下一次 `buildSystemPrompt` 读到新内容）。临时改回双扫描时单次请求用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1128/1128、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P3-2 `/news` 两段取数并行（未装载）
+### 2026-12-17 优化 P3-2 `/news` 两段取数并行（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/app/news/page.tsx` 把 `getNewsFeed()` 与 `getNewsLatest({ page: 1 })` 由顺序 await 改为 `Promise.allSettled` 并行启动；各自 fulfilled/rejected 分支保留原错误隔离与兜底文案（非 Error 仍写「资讯加载失败」／「最新资讯加载失败」），`LatestNews` 位置与 `initialError` 渲染不变。
-- **验证**：`web/app/news/page.test.tsx` 原有 5 枚错误隔离／调用参数用例保留，新增 1 枚并行启动断言（任一路未返回前另一路已被调用）；临时改回串行时新用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1124/1124、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+- **验证**：`web/app/news/page.test.tsx` 原有 5 枚错误隔离／调用参数用例保留，新增 1 枚并行启动断言（任一路未返回前另一路已被调用）；临时改回串行时新用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1124/1124、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P1-3 getKlineRange 暖缓存复用 cached（未装载）
+### 2026-12-17 优化 P1-3 getKlineRange 暖缓存复用 cached（记录时未装载，同日已装载）
 
 - **范围与落点**：`web/lib/kline.ts` 的 `getKlineRange` 增加 `mayHaveWritten` 标记；只有调用过 `upsertCandles` 才在末尾重新 `findMany`，暖缓存无写入（头尾均在 30 分钟复查窗口内）直接复用开头 `cached`；`upsertCandles` 抛错保守视为可能已写并重查。不改变 `fetched/cachedDays/source/phases`、`INSERT OR IGNORE` / `ON CONFLICT DO UPDATE` 与 `lastChecked/lastCheckedTail/lastFailed` 对称记账。
-- **验证**：新增 `web/lib/kline-cache-read.test.ts` 7 枚（暖缓存只读一次、冷缓存写入、头补成功、尾补成功、空响应、回源异常、upsert 异常保守重查）；临时恢复末尾无条件重查时暖缓存用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1123/1123、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**。
+- **验证**：新增 `web/lib/kline-cache-read.test.ts` 7 枚（暖缓存只读一次、冷缓存写入、头补成功、尾补成功、空响应、回源异常、upsert 异常保守重查）；临时恢复末尾无条件重查时暖缓存用例精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1123/1123、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）。
 
-### 2026-12-17 优化 P1-1 详情页 K 线 fresh 取数（含 P3-3，未装载）
+### 2026-12-17 优化 P1-1 详情页 K 线 fresh 取数（含 P3-3，记录时未装载，同日已装载）
 
 - **范围与落点**：按 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1 实施。`web/lib/kline.ts` 新增 `getFreshKlineRange` / `getFreshKlineSnapshot`、独立 `globalThis` 单飞表与 10 秒短退避表（不写默认 30 分钟 `lastFailed`），`FRESH_WAIT_MS=5_000`；`page.tsx` 的 stock 图表与 PE 共用宽快照、非 stock 走 fresh 单腿，并复用取数层 `phases` 删除页面重复 `detectPhases`（P3-3）；`/api/kline` 仅识别内部 `fresh=1`，`ProductCharts` 主图／切档／自定义／对比均带 `fresh=1`；默认 `getKlineRange`、工具、研究与不带 fresh 的 `/api/kline` 保持原 30 分钟复查／失败窗口。未新增表、字段、端点。
-- **验证与边界**：新增 fresh 专项（暖缓存每次尾刷新、同日刷新、5 秒超时回缓存、10 秒退避／过期重试／成功清除、失败隔离、冷缓存宽窄并行与宽失败回退、暖缓存宽失败用缓存、切片重算、单飞、陈旧保护、历史终点不强制、头部空响应不判失败）及路由／接线测试；C34 反向验证临时注释失败写退避后测试精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1116/1116、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**未装载正式容器**；上线后先观察真实请求量、超时回退率、东财限流排队与耗时，扩面条件见 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1。
+- **验证与边界**：新增 fresh 专项（暖缓存每次尾刷新、同日刷新、5 秒超时回缓存、10 秒退避／过期重试／成功清除、失败隔离、冷缓存宽窄并行与宽失败回退、暖缓存宽失败用缓存、切片重算、单飞、陈旧保护、历史终点不强制、头部空响应不判失败）及路由／接线测试；C34 反向验证临时注释失败写退避后测试精确翻红，还原后全绿。tsc 0；离线门禁全绿（Vitest 1116/1116、DS 48 套 1855/1855、docs baseline/selftest/断链全绿）。**记录时未装载正式容器**（同日随 `opt-1217-cand` 装载，见装载节）；上线后先观察真实请求量、超时回退率、东财限流排队与耗时，扩面条件见 [OPTIMIZATION-PLAN.md](OPTIMIZATION-PLAN.md) §3.1。
 
 ### 2026-12-06 自然同步
 
@@ -166,7 +171,7 @@
 
 - **范围与共用**：兑现 R24（`/news` 原始资讯流）＋补齐 `NewsFeed` 的 `AbortController`；不新增表、迁移、DS 改动或调度。把 `FeedEvent`／`AnyRow`／`eventView` 原样搬到 `web/lib/news-items.ts` 并 re-export，搬移后先跑全量 1006/1006 再继续，避免两份 url 回退链与 tags 映射分叉。`web/lib/news-latest.ts` 用 `COALESCE(publishedAt, fetchedAt) DESC, id DESC`，因 Prisma `orderBy` 表达不了 `COALESCE`，以 `$queryRaw` 只取有序 id 再用 `findMany` 补水并按 id 数组重排（测试替身故意反转），不写第二份行映射。
 - **分页与刷新**：offset（`page` 1 起、`limit` 1..50，缺省 1／20）＋`total`／`hasMore`；非法入参 400，越界返回空列表＋正确 `total`，**不回落到第 1 页**。`LatestNews` 订阅 `news-event`／`news-brief`，`page===1` 自动重拉，`page>1` 只立「有新资讯，回到最新」提示；切简报日期不触碰资讯流状态；`NewsFeed` 与 `LatestNews` 均补 `AbortController`，与请求序号形成双保险。文案边界：`publishedAt` 空写「发布时间未知」不拿 `fetchedAt` 冒充；空态写「留存期内还没有资讯」；固定说明「不随上方日期切换、保留 90 天、只有摘录与原文链接」。
-- **验证与边界**：新增／扩展 `news-items.test.ts`、`news-latest.test.ts`、`/api/news/latest` route、`LatestNews.test.tsx`、`news/page.test.tsx`、`NewsFeed.test.tsx`；tsc 0、离线门禁全绿（Vitest 1055/1055、DS 1823/1823）。**已随 12-12 五批计划同窗装载**；装载后 `GET /api/news/latest` 与 `/news` 页面实测 `total=52`、越界空页不回落，**未做真实浏览器交互验证**（仅 jsdom／注入桩／页面 HTML）。`COALESCE` 用不上 `publishedAt` 索引，当前 52 行可接受，涨一个量级需手写表达式索引。见 [方案](history/2026-12-12-最新资讯区块方案.md)。
+- **验证与边界**：新增／扩展 `news-items.test.ts`、`news-latest.test.ts`、`/api/news/latest` route、`LatestNews.test.tsx`、`news/page.test.tsx`、`NewsFeed.test.tsx`；tsc 0、离线门禁全绿（Vitest 1055/1055、DS 1823/1823）。**已随 12-12 五批计划同窗装载**；装载后 `GET /api/news/latest` 与 `/news` 页面实测 `total=52`、越界空页不回落，**装载当时未做真实浏览器交互验证**（仅 jsdom／注入桩／页面 HTML）；后续 B1 真实浏览器验收 19/19＋12-14 22/22 已覆盖（见 §验收欠账与执行清单 §3 B1）。`COALESCE` 用不上 `publishedAt` 索引，当前 52 行可接受，涨一个量级需手写表达式索引。见 [方案](history/2026-12-12-最新资讯区块方案.md)。
 
 ### 2026-12-12 五批计划装载（DS＋Web 双侧，迁移 14→15）
 
