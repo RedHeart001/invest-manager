@@ -11,7 +11,7 @@ abandoned 计数 138 条告警、峰值 102）——**观测通道与被观测�
 不经过本模块的请求）。①（`/health` 改 `async def`）在
 `tests/test_cr9_45_health_async.py`。
 
-反向验证成对断言（C34）：既断"到上限即快速失败"，也断"在飞回落后同一函数照常执行"
+反向验证成对断言（C34）：既断"到上限即快速失败"，也断"实际线程结束后同一函数照常执行"
 ——证明上限不是恒假桩；另断"返回的是 `TimeoutError` 子类"，证明调用点无需改动就能
 沿用链上降级语义（R16：降级要可判定，不是新增一种错误形态）。
 
@@ -55,6 +55,15 @@ def _wait_inflight(target: int, timeout_s: float = 5.0) -> bool:
             return True
         time.sleep(0.01)
     return False
+
+
+def _wait_until(predicate, timeout_s: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
 
 
 def test_cap_below_pool() -> None:
@@ -146,36 +155,85 @@ def test_gate_blocks_at_cap() -> None:
     )
 
 
-def test_abandoned_call_releases_slot() -> None:
-    """被放弃的线程只算 `abandoned`，不占在飞名额 ⇒ 闸门在 ≤seconds 内自行打开。
-
-    这条是"不需要半开探测"的依据：如果槽位跟着被放弃的线程不放，一次永久阻塞
-    就会把外部取数永久锁死。
-    """
+def test_abandoned_calls_hold_slots_until_thread_finishes() -> None:
+    """调用方超时返回不是 fn 结束：名额归实际线程，耗尽后显式拒绝且不越限。"""
     before = to.abandoned_count()
-    value, err = to.run_with_timeout(lambda: time.sleep(1.0) or "late", 0.05, "abandon-slot")
-    check(
-        "CR9-45②：超时被放弃 → (None, TimeoutError)（CR-22/D2 语义未变）",
-        value is None and isinstance(err, TimeoutError) and not isinstance(err, to.WatchdogOpenError),
-        repr(err),
-    )
-    check(
-        "CR9-45②：离开 join 即在飞归零（被放弃的线程不再占 worker）",
-        to.inflight_count() == 0,
-        str(to.inflight_count()),
-    )
-    v2, e2 = to.run_with_timeout(lambda: "ok", 2.0, "gate-self-opens")
-    check(
-        "🔁 CR9-45② 反向：紧接着的调用照常发起（闸门自行打开，无需重启）",
-        v2 == "ok" and e2 is None,
-        repr(e2),
-    )
-    time.sleep(1.2)  # 等被放弃的那个线程自然结束
-    check(
-        "CR9-45②：被放弃线程结束后 abandoned 回落（D2 递减路径没被这次改动打断）",
-        to.abandoned_count() == before,
-        f"before={before} after={to.abandoned_count()}",
-    )
+    before_inflight = to.inflight_count()
+    hold = threading.Event()
+    started = threading.Event()
+
+    def _blocked() -> str:
+        started.set()
+        hold.wait(20)
+        return "late"
+
+    try:
+        value, err = to.run_with_timeout(_blocked, 0.05, "abandon-slot")
+        check("CR9-45②：超时仍返回 (None, TimeoutError) 且不冒充闸门错误",
+              value is None and type(err) is TimeoutError, repr(err))
+        check("CR9-45②：超时返回时 fn 已启动且线程仍存活", started.is_set() and to.inflight_count() == before_inflight + 1,
+              f"started={started.is_set()} inflight={to.inflight_count()}")
+        check("CR9-45②：超时线程计入 abandoned", to.abandoned_count() == before + 1,
+              f"before={before} after={to.abandoned_count()}")
+
+        cap = to.MAX_INFLIGHT_WATCHDOGS
+        for i in range(1, cap):
+            _, e = to.run_with_timeout(_blocked, 0.01, f"abandon-fill-{i}")
+            if type(e) is not TimeoutError:
+                raise AssertionError(f"fill {i} unexpected error {e!r}")
+        check("CR9-45②：调用方均已超时返回，但名额跟线程占到上限", to.inflight_count() == cap,
+              f"inflight={to.inflight_count()} cap={cap}")
+
+        threads_before = threading.active_count()
+        calls = 0
+
+        def _must_not_run() -> str:
+            nonlocal calls
+            calls += 1
+            return "leaked"
+
+        t0 = time.perf_counter()
+        v, e = to.run_with_timeout(_must_not_run, 15.0, "abandon-over-cap")
+        dt = time.perf_counter() - t0
+        check("CR9-45②：超时线程耗尽名额后新调用立即 WatchdogOpenError，不起线程/不调 fn",
+              v is None and isinstance(e, to.WatchdogOpenError) and dt < 0.05
+              and calls == 0 and threading.active_count() == threads_before,
+              f"err={e!r} calls={calls} dt={dt:.4f}s threads={threads_before}->{threading.active_count()}")
+    finally:
+        hold.set()
+
+    check("🔁 CR9-45② 反向：真实阻塞线程结束后名额和 abandoned 归位",
+          _wait_until(lambda: to.inflight_count() == before_inflight and to.abandoned_count() == before),
+          f"inflight={to.inflight_count()} abandoned={to.abandoned_count()} before={before}")
+    v2, e2 = to.run_with_timeout(lambda: "ok", 2.0, "gate-reopens-after-finish")
+    check("🔁 CR9-45② 反向：线程释放后同一函数照常执行（无重启）",
+          (v2, e2) == ("ok", None), repr(e2))
+
+
+def test_thread_start_failure_returns_slot() -> None:
+    """start 失败没有 runner 可归还名额，发起方必须归还。"""
+    orig = to.threading.Thread
+
+    class _StartFails:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("start failed")
+
+    before = to.inflight_count()
+    to.threading.Thread = _StartFails
+    try:
+        try:
+            to.run_with_timeout(lambda: "never", 1.0, "start-fails")
+            caught = None
+        except RuntimeError as exc:
+            caught = exc
+    finally:
+        to.threading.Thread = orig
+    check("CR9-45②：线程 start 失败原样抛错且名额归位",
+          caught is not None and to.inflight_count() == before,
+          f"caught={caught!r} inflight={to.inflight_count()}")
 
 
 def test_health_reports_both_gauges() -> None:
@@ -205,7 +263,8 @@ def test_health_reports_both_gauges() -> None:
 if __name__ == "__main__":
     test_cap_below_pool()
     test_gate_blocks_at_cap()
-    test_abandoned_call_releases_slot()
+    test_abandoned_calls_hold_slots_until_thread_finishes()
+    test_thread_start_failure_returns_slot()
     test_health_reports_both_gauges()
     fails = [x for x in results if not x[1]]
     print(f"\n===== {len(results) - len(fails)}/{len(results)} 通过 =====")

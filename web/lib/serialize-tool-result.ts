@@ -186,14 +186,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** 按优先级删字段；未列入 priority 的字段先删，列表末尾先删 */
 function dropLowPriority(data: Record<string, unknown>, policy: Policy, count = 1): string[] {
   const rank = new Map(policy.priority.map((k, i) => [k, i]));
-  const keys = Object.keys(data).sort((a, b) => {
-    const ra = rank.get(a);
-    const rb = rank.get(b);
-    if (ra == null && rb == null) return 0;
-    if (ra == null) return -1;
-    if (rb == null) return 1;
-    return ra - rb;
-  });
+  // 删除顺序与保留优先级相反：未列入的字段最先删，接着从列表末尾往开头删。
+  const removalRank = (key: string) => rank.get(key) ?? policy.priority.length;
+  const keys = Object.keys(data).sort((a, b) => removalRank(b) - removalRank(a));
   const removed: string[] = [];
   for (const k of keys) {
     if (removed.length >= count) break;

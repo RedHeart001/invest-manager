@@ -742,6 +742,71 @@ def test_peer_all_equal_is_fifty_and_sample_20_boundary():
     }
 
 
+class _TrackingLimiter:
+    def __init__(self):
+        self.successes = 0
+        self.failures = 0
+
+    def acquire(self, timeout=20.0):
+        return True
+
+    def on_success(self):
+        self.successes += 1
+
+    def on_failure(self):
+        self.failures += 1
+
+
+class _EmptyDisclosureFake(GatedFakeAk):
+    """无报告、行业、人事公告的新基金返回空表时，akshare 先抛 pandas 列数不匹配。"""
+
+    def __init__(self, rejected=False, **kwargs):
+        super().__init__(**kwargs)
+        self.rejected = rejected
+
+    def fund_announcement_report_em(self, symbol):
+        self.report_calls.append(symbol)
+        if self.rejected:
+            raise RuntimeError("em blocked")
+        raise ValueError("Length mismatch: Expected axis has 0 elements, new values have 8 elements")
+
+    def fund_announcement_personnel_em(self, symbol):
+        self.personnel_calls.append(symbol)
+        if self.rejected:
+            raise RuntimeError("em blocked")
+        raise ValueError("Length mismatch: Expected axis has 0 elements, new values have 8 elements")
+
+    def fund_portfolio_industry_allocation_em(self, symbol, date):
+        self.industry_calls.append({"symbol": symbol, "date": date})
+        raise ValueError("Length mismatch: Expected axis has 1 elements, new values have 17 elements")
+
+
+def test_empty_report_industry_and_personnel_tables_are_success_not_breaker_failures(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = _EmptyDisclosureFake()
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    tracker = _TrackingLimiter()
+    monkeypatch.setattr(mod, "EM_LIMITER", tracker)
+    p = mod.AkshareProvider()
+    d = p.get_fund_dossier("110022")
+    assert d["status"] == "ok" and d["degraded"] is False and d["gaps"] == [], d
+    assert d["disclosure"]["reports"] == [] and d["disclosure"]["announcements"] == []
+    assert d["disclosure"]["industry"] is None
+    assert tracker.failures == 0 and tracker.successes == 6, tracker.__dict__
+    assert "110022" in p._fund_report_cache and "110022" in p._fund_announcements_cache
+
+    rejected = _EmptyDisclosureFake(rejected=True)
+    monkeypatch.setitem(sys.modules, "akshare", rejected)
+    tracker = _TrackingLimiter()
+    monkeypatch.setattr(mod, "EM_LIMITER", tracker)
+    q = mod.AkshareProvider()
+    with _raises(ProviderError):
+        q._fetch_fund_announcements("110022")
+    assert tracker.failures == 1 and tracker.successes == 0
+    with _raises(ProviderError):
+        q.get_fund_report("110022")
+    assert tracker.failures == 2 and tracker.successes == 2
+
 def test_peer_insufficient_sample_disappears_or_returns_none():
     rows = [
         {"code": f"{i:06d}", "date": "2026-12-28", "oneYear": float(i), "threeYear": float(i), "sinceInception": float(i)}

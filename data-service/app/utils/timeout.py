@@ -7,8 +7,8 @@
 Python 无法强杀线程，因此本模块用"守护线程 + join 超时"让**调用方按时返回并降级**；
 被放弃的线程仍是 daemon，会在上游恢复/连接超时后自然结束（不会阻止进程退出）。
 
-CR9-45②（2026-10-01）再加一道**在飞上限**：并发等待达到上限后，新调用不起线程、
-不发外部请求、立即返回降级——把"上游挂起"能占住的线程池 worker 数钉死在上限内
+CR9-45②（2026-10-01）再加一道**在飞上限**：仍存活的看门狗调用达到上限后，
+新调用不起线程、不发外部请求、立即返回降级——把"上游挂起"能占住的线程池 worker 数钉死在上限内
 （见 `MAX_INFLIGHT_WATCHDOGS` 的取值理由）。
 
 用法：
@@ -35,17 +35,16 @@ _abandoned = 0
 ABANDONED_WARN_THRESHOLD = 20
 
 # CR9-45②（2026-10-01，主人点头）：**在飞上限**。
-# `_inflight` 数的是"当前正卡在 t.join() 上的调用数"——FastAPI 的同步端点全部共用
-# anyio 默认 **40** 线程池，所以这个数**就是本模块正在占住的池 worker 数**。
+# `_inflight` 数的是**已发起但 fn 尚未返回的看门狗线程**。调用方超时返回后，
+# 守护线程仍可能阻塞，名额必须跟着实际线程活到它结束；不能随 join 释放。
 # 09-28 夜实测：上游挂起时 abandoned 计数爬到 102，期间连零外部依赖的 `/health`
 # 都拿不到 worker（`curl -m 8` 全 000）——观测通道与被观测对象抢同一份资源。
 # 上限取 **12**：按 sync 形态（一轮 5 类、分钟级占桶）留出的并发，
 # 40 − 12 = **28** 个 worker 永远留给"不经过本模块"的请求（含 `/health`）。
-# 超限的新调用**不起线程、不发外部请求**，立即返回降级——既不再占 worker，
+# 超限的新调用**不起线程、不发外部请求**，立即返回降级——既不再新增阻塞线程，
 # 也不在上游已经挂起的时刻继续给它加请求量。
-# 为什么不需要"半开探测"：`_inflight` 由主线程在 join 返回时递减，
-# 而 join 最多等 `seconds` 秒 ⇒ 上游恢复后本闸门在 ≤seconds 内**自行打开**，
-# 不存在永久锁死。
+# 名额由看门狗线程在 fn 返回后的 finally 中释放；长期挂起耗尽名额时闸门保持关闭
+#（显式 WatchdogOpenError），不会虚假取消，也不会越限起线程。进程重启清空。
 MAX_INFLIGHT_WATCHDOGS = 12
 _inflight_lock = threading.Lock()
 _inflight = 0
@@ -67,8 +66,16 @@ def abandoned_count() -> int:
 
 
 def inflight_count() -> int:
-    """当前卡在超时等待中的看门狗调用数（= 被本模块占住的线程池 worker 数）。"""
+    """当前已发起且 fn 尚未返回的看门狗线程数（含调用方已超时但线程仍存活的）。"""
     return _inflight
+
+
+def _release_inflight_slot() -> None:
+    global _inflight, _gate_warned
+    with _inflight_lock:
+        _inflight -= 1
+        if _inflight < MAX_INFLIGHT_WATCHDOGS:
+            _gate_warned = False
 
 
 def run_with_timeout(
@@ -78,7 +85,7 @@ def run_with_timeout(
 ) -> Tuple[T | None, BaseException | None]:
     """在守护线程中执行 fn，最多等待 seconds 秒。
 
-    返回 (结果, 异常)：超时时返回 (None, TimeoutError)；fn 抛错时返回 (None, 原异常)；
+    返回 (结果, 异常)：超时时返回 (None, TimeoutError)，但后台线程仍占用名额；fn 抛错时返回 (None, 原异常)；
     在飞已达上限时返回 (None, WatchdogOpenError) 且**不发起 fn**（不发外部请求）。
     """
     global _abandoned, _inflight, _gate_warned
@@ -97,6 +104,11 @@ def run_with_timeout(
             with _abandoned_lock:
                 if box.get("_abandoned"):
                     _abandoned = max(0, _abandoned - 1)
+                # 主线程以完成标志（而非仍可能存活的 t）判定是否计入 abandoned，
+                # 消除 runner 已检查但尚未退出时被主线程二次计数的窗口。
+                box["_done"] = True
+        # fn 已完成（正常/异常）；名额归实际执行者，不能由超时方释放。
+        _release_inflight_slot()
 
     with _inflight_lock:
         if _inflight >= MAX_INFLIGHT_WATCHDOGS:
@@ -112,35 +124,24 @@ def run_with_timeout(
             )
         _inflight += 1
 
+    t = threading.Thread(target=_runner, name=name, daemon=True)
     try:
-        t = threading.Thread(target=_runner, name=name, daemon=True)
         t.start()
-        t.join(seconds)
-    finally:
-        # 主线程离开 join 即归还名额：无论 fn 已完成、超时被放弃还是 start() 失败。
-        # 被放弃的线程仍在后台存活，但它不再占线程池 worker，只由 _abandoned 记账。
-        with _inflight_lock:
-            _inflight -= 1
-            if _inflight < MAX_INFLIGHT_WATCHDOGS:
-                _gate_warned = False
+    except BaseException:
+        # start 失败时 runner 不会运行，只能由发起方归还名额。
+        _release_inflight_slot()
+        raise
+    t.join(seconds)
 
     if t.is_alive():
-        # D2（CR7-12，2026-09-25）：置标志与计数必须在同一把锁内，并与 runner 的
-        # finally 递减互斥——此前 `box["_abandoned"] = True` 在锁外先写、runner
-        # 恰在两步之间读走 finally → 只加不减（计数虚高）。现在持锁置标志：
-        # runner 的 finally 同样持锁读改，两个顺序都正确——
-        #   a) 主线程先拿锁：标志已置 + 计数 +1，runner 后续递减；
-        #   b) runner 先拿锁：标志未置 → 不递减（它本来就不该递减），主线程
-        #      随后 +1 但二次确认 is_alive()——若已结束则不虚增。
+        # 置标志、计数和 runner 的完成标志共用一把锁：先完成的不再计入。
+        count = None
         with _abandoned_lock:
-            if not t.is_alive():
-                # 拿到锁的瞬间线程已自然结束：不计数（避免 +1 后无人递减）
-                pass
-            else:
+            if not box.get("_done"):
                 box["_abandoned"] = True
                 _abandoned += 1
                 count = _abandoned
-        if t.is_alive():
+        if count is not None:
             if count >= ABANDONED_WARN_THRESHOLD:
                 log.warning(
                     "watchdog abandoned threads = %d (>= %d)：上游疑似持续挂起，请排查数据源",
@@ -148,10 +149,7 @@ def run_with_timeout(
                     ABANDONED_WARN_THRESHOLD,
                 )
             return None, TimeoutError(f"{name} 超时（>{seconds}s），已放弃等待并降级")
-        # 极窄窗口（持锁判定存活 → 释放锁后线程结束）：按正常结束处理
-        if "error" in box:
-            return None, box["error"]
-        return box.get("value"), None
+        # 极窄窗口（join 返回存活 → 线程结束并置完成标志）：按正常结束处理。
     if "error" in box:
         return None, box["error"]
     return box.get("value"), None

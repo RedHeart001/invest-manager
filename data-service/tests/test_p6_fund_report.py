@@ -184,6 +184,59 @@ check(
     f"calls={sys.modules['akshare'].calls[before6:]}",
 )
 
+# 真实 000015 暴露：空表虽被消费侧判为披露为空，却先经 `_em_request` 记了两次
+# 上游失败，恰好触发东财全源熔断。计数必须和"空披露 vs 真失败"保持同一口径。
+import app.providers.akshare_provider as provider_mod
+
+
+class Tracker:
+    def __init__(self):
+        self.successes = 0
+        self.failures = 0
+
+    def acquire(self, timeout=20.0):
+        return True
+
+    def on_success(self):
+        self.successes += 1
+
+    def on_failure(self):
+        self.failures += 1
+
+
+def get_report_with_tracker(fake_ak):
+    install(fake_ak)
+    prov = fresh_provider()
+    tracker = Tracker()
+    original = provider_mod.EM_LIMITER
+    provider_mod.EM_LIMITER = tracker
+    try:
+        data = prov.get_fund_report("110022")
+    finally:
+        provider_mod.EM_LIMITER = original
+    return data, tracker
+
+
+data7, tracker7 = get_report_with_tracker(FakeAk(ANNOUNCEMENTS, INDUSTRY, empty_ind=True))
+check(
+    "行业两年空表不记失败：报告成功 + 两次明确空表均为上游成功",
+    data7["industry"] is None
+    and "industryNote" not in data7
+    and tracker7.successes == 3
+    and tracker7.failures == 0,
+    f"successes={tracker7.successes} failures={tracker7.failures} keys={list(data7.keys())}",
+)
+
+data8, tracker8 = get_report_with_tracker(FakeAk(ANNOUNCEMENTS, INDUSTRY, fail_ind=True))
+check(
+    "行业真实失败仍两次记失败并保留 industryNote",
+    data8["industry"] is None
+    and data8.get("industryNote") == "em blocked"
+    and tracker8.successes == 1
+    and tracker8.failures == 2,
+    f"successes={tracker8.successes} failures={tracker8.failures} note={data8.get('industryNote')}",
+)
+
 install(FakeAk(ANNOUNCEMENTS, INDUSTRY, fail_ann=True, fail_ind=True))
 prov4 = fresh_provider()
 try:

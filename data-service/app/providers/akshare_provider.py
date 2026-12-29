@@ -170,6 +170,24 @@ def _em_ak_request(fn, seconds: float = 30.0, name: str = "akshare"):
     return _em_request(_guarded)
 
 
+def _em_announcement_request(fn, seconds: float, name: str):
+    """公告表空结果按成功计数：akshare 对无记录的公告表建 8 列会先抛 pandas 异常。
+
+    028004／028251 实测 `Expected axis has 0 elements`；这是上游正常返回空列表，
+    在 `_em_request` 计数前转为 None，其他异常仍按真实失败计数。
+    """
+    def _allow_empty_axis():
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "Length mismatch" in msg and "Expected axis has 0 elements" in msg:
+                return None
+            raise
+
+    return _em_ak_request(_allow_empty_axis, seconds, name)
+
+
 def _ak_request(fn, seconds: float = 30.0, name: str = "akshare"):
     """非东财域名族的 akshare 调用：看门狗超时 ＋ **本族自己的闸**（CR9-97／#66 甲）。
 
@@ -1091,8 +1109,13 @@ class AkshareProvider(BaseProvider):
             return cached[1]
 
         reports: list[dict] = []
+        last_err = None
         try:
-            df = _em_ak_request(lambda: ak.fund_announcement_report_em(symbol=code), 40.0, "ak.fund_announcement_report_em")
+            df = _em_announcement_request(
+                lambda: ak.fund_announcement_report_em(symbol=code),
+                40.0,
+                "ak.fund_announcement_report_em",
+            )
             if df is not None and len(df) > 0:
                 rows = df.copy()
                 rows["_d"] = rows["公告日期"].astype(str)
@@ -1114,29 +1137,34 @@ class AkshareProvider(BaseProvider):
                             "id": str(r.get("报告ID", "") or ""),
                         }
                     )
-        except Exception:  # noqa: BLE001 —— 报告清单不可用不阻塞行业配置
+        except Exception as e:  # noqa: BLE001 —— 报告清单不可用不阻塞行业配置
             reports = []
+            last_err = e
 
         industry: dict | None = None
-        last_err = None
-        for year in (str(bj_year), str(bj_year - 1)):
+
+        def _industry_allocation(year: str):
             try:
-                df2 = _em_ak_request(
-                    lambda y=year: ak.fund_portfolio_industry_allocation_em(
-                        symbol=code, date=y
-                    ),
-                    40.0,
-                    "ak.fund_portfolio_industry_allocation_em",
-                )
+                return ak.fund_portfolio_industry_allocation_em(symbol=code, date=year)
             except Exception as e:  # noqa: BLE001
                 # CR10-56：akshare 在 `QuarterInfos` 为空时先建 1 列再套 17 个列名，
                 # 必然抛 pandas `Length mismatch`。018392 的 2026／2025 两年都是
                 # HTTP 200 + `QuarterInfos: []`，这是上游明确答空（行业未披露），
-                # 不是取数失败；只有这一种形状映射为空，其他异常仍走 last_err。
-                # `_em_ak_request` 会把原异常包成 ProviderError，故按消息判而不是按类型。
+                # 不是取数失败。在 `_em_request` 计数之前把这一种形状映射为空，
+                # 避免重复空表误计失败并触发全局熔断；其他异常原样上抛计失败。
                 msg = str(e)
                 if "Length mismatch" in msg and "Expected axis has" in msg:
-                    continue
+                    return None
+                raise
+
+        for year in (str(bj_year), str(bj_year - 1)):
+            try:
+                df2 = _em_ak_request(
+                    lambda y=year: _industry_allocation(y),
+                    40.0,
+                    "ak.fund_portfolio_industry_allocation_em",
+                )
+            except Exception as e:  # noqa: BLE001
                 last_err = e
                 continue
             if df2 is None or len(df2) == 0:
@@ -1156,7 +1184,9 @@ class AkshareProvider(BaseProvider):
                 }
                 break
 
-        if not reports and industry is None:
+        # 明确答空的基金（新品尚无定期报告和行业配置）不是取数失败；只有至少一次
+        # 真实异常且什么也没取得时，才把整条报告腿判为失败。
+        if not reports and industry is None and last_err is not None:
             raise ProviderError(
                 f"fund report failed: {code} ({last_err or 'no data'})"
             )
@@ -1263,7 +1293,7 @@ class AkshareProvider(BaseProvider):
         """人事公告：正常路径直取（不增正常 TTL），成功结果写入宽限快照缓存。"""
         import akshare as ak
 
-        df = _em_ak_request(
+        df = _em_announcement_request(
             lambda: ak.fund_announcement_personnel_em(symbol=code),
             40.0,
             "ak.fund_announcement_personnel_em",

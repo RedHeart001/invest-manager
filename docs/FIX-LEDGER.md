@@ -1,22 +1,44 @@
 # 修复账本（FIX-LEDGER）
 
-> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为基金体验修复、完整验证、正式容器重建与文档同步。
+> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为基金体验修复后的残余边界复核、实测缺陷修复、正式容器重建与文档同步。
 
 ## 当前状态
 
-- **日期与基线**：2026-12-29 晚间 +08；分支 `dev`，基线 `5599677`（随基金收口文档同步），前后历史提交保留；本轮交付基金体验修复，提交与推送结果见 `git log`。
-- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。旧 `/product`、`/watchlist`、`/news` 仍可达且部分可操作；`/news` 非基金专属，旧搜索仍默认全资产标签。收口复核六项均已修复、验证并装载，剩余未实测边界见本轮章节。
+- **日期与基线**：2026-12-29 夜间 +08；分支 `dev`，代码基线 `aef90b6`（基金体验修复交付），更早历史提交保留；本轮残余边界修复、验证、重建及提交结果见 `git log`。
+- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。夜间复核实网与真实 LLM 边界，修复看门狗慢线程名额、东财空表误计失败、工具大载荷误删核心字段三项缺陷并装载。仍只支持原范围；真实费率／税费、账号鉴权是未实施范围而非待修缺陷，见本轮章节。
 - **数据库**：Prisma 迁移 **17** 个；`FundEvaluation` 新增非空 `verifiedAt`（迁移 `20261229220000_fund_snapshot_verified_at`，旧行回填 createdAt、createdAt 不变，保留 `(code,methodologyVersion,inputHash)` 唯一并新增 `(code,verifiedAt)` 索引）；`FundPosition` 不变（`code` 唯一）。本机 `dev.db` 已 deploy，正式库迁移 17 已成功应用且 `integrity_check=ok`。
-- **正式运行（22:00 前现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy，已重建为体验修复版本；镜像沿用标签 Web=`hotspot-1219-cand`（新 ID `cbc5831e97e4b84249c6b0155f0330015db60dd688f4b798d44d08393b669016`）、DS=`catchup-1226-cand`（新 ID `707d1ac9d1aabf3ef33c1f8336f0be9a4a1420d8a7900a87c5c08a8f814032a0`），**标签不代表代码日期**。回滚镜像另标 `pre-fund-fix-1229`：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16）。
+- **正式运行（22:49 现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy，已重建为体验修复＋夜间残余边界修复版本（Web 启于 14:49:04Z、DS 启于 14:49:10Z）；镜像标签沿用 Web=`hotspot-1219-cand`（新 ID `c86bb2f4b04cf562db25a98137c2549003d924dd297ff1623ecea7c5c3ac9f38`）、DS=`catchup-1226-cand`（新 ID `84f29da7ad56dabbeb3aa151bb982add2148ff09c00d827a43860c64c37008f3`），**标签不代表代码日期**。
+- **回滚镜像（`pre-fund-fix-1229`）**：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16）。
 - **暴露面**：Web 仅在 `127.0.0.1:3000` 监听并经 Tailscale serve（tailnet only）暴露；DS 只在 Compose 内 `expose 8000`，未发布到宿主机；可选 MCP profile 未启动。
 - **正式数据现值（22:00 前现查）**：仅在 110022 上做真实评估验收，保留真实历史共 **6 行**（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`、无缺口，5 条 partial 只为历史快照，不作为当前复用对象。`FundPosition` 仍 **0 行**；`UserProfile` 仍只有 1 条既有默认档案，不代表用户已确认期限／风险／回撤。未改写或清理正式历史。
 - **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：升级前 `docker compose exec -T data-service python -m scripts.backup_db` 成功，生成 `dev-20261229-215312.db`（85,135,360 bytes，容器 `/backup/` 对应宿主机 `backups/`，gitignored），`integrity_check=ok`，内容为迁移 16 的升级前快照。早先 09:11 备份与 12-30 03:30 定时不变；恢复旧镜像时不能把已迁移 17 的库直接配旧 schema，需按运维手册同时恢复匹配备份。
-- **本轮验证**：`node scripts/gate.mjs --offline` 全绿（`gate1-245`，2026-12-29 22:04:02 +08，98s）：tsc 0 错误、Vitest 1292/1292（120 文件）、DS 49 套 1945/1945、docs `NEW=0／KNOWN=0/0`、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-245-1229-2204.out`；真实接口与容器迁移读数见「2026-12-29 晚间 基金体验修复」。收尾仅回填门禁读数并重跑 docs 扫描；历史 `gate1-243` 等旧读数为收口时点证据，不冒充现值。
+- **本轮验证**：最终离线门禁 `gate1-247` 全绿，精确读数见「2026-12-29 夜间 基金残余边界复核与修复」；此前 `gate1-245` 是晚间体验修复门禁，`gate1-246` 是夜间文档同步前中间读数，均不冒充最终状态。
+
+## 2026-12-29 夜间 基金残余边界复核与修复（已装载）
+
+用户要求解释上轮列出的五项未闭环边界并评估整改；批准后实施已证实缺陷，不新增费率／税费计算或账号鉴权功能，不加表／端点，不自动交易。正式库仅只读核对；真实 LLM 与实网抽样均在独立过程／临时库完成，不写正式持仓、档案或评估。
+
+### 根因、修复与实测
+
+1. **真实 LLM 基金对话**：前两轮隔离真实模型对话发现，模型收到 `evaluate_fund` 结果却只能推测快照，因为工具载荷超限时删错了字段。`web/lib/serialize-tool-result.ts:187` 的 `dropLowPriority` 按优先级升序从头删，与注释要保留高优先字段相反；改为按反向保留顺位从低优先删起（未列字段最先，最高优先的 `snapshotId`／`evidenceUrl`／`assessment` 等最后），补基金大载荷第 5 个测试，覆盖合法 JSON≤4000、核心字段保留、未知 `debugTrace` 最先删除、仅低优先字段进入 `omitted`。修复后同步到独立副本并核对源码 SHA256，清临时构建缓存，真实 `/api/chat` 1 次：HTTP 200、25.189s、`done=true` 为末事件且 error／warn 各 0；3 次真实工具调用为 `evaluate_fund`／`get_fund_positions`／`load_skill`，`evaluate_fund` 2820 字符合法 JSON，快照、证据链接、适配、条件、日期与三窗口业绩保留，`omitted` 恰为末尾 6 个低优先字段。真实模型另生成可选摘要：上游 JSON 调用 HTTP 200、7.811s、`completion_tokens=2402`；SSE `summary_pending → summary(ok=true,kind=decision,tookMs=7816) → done`，摘要写入隔离库 2204 字符且与 SSE 深比较相等。最终回答 3200 字符，所引快照号、链接、收益／回撤／百分位与工具载荷一致，指出成本集中度按已录成本约 100% 与用户口述 20% 的差异，不编造当前净值或盈亏；最终 assistant 与 SSE delta 拼接、库记录一致，档案／持仓／快照未被改写。累计真实 `/api/chat` 3 次（含前两轮基线与受控注入摘要 HTTP 500 的失败路径），无重试；最后 1 次正常成功路径验证完成。
+  回执目录 `web/runtime/fund-llm-e2e-1229/`（gitignored）含 `REPORT.md`、`retest_validation.json`（40/40）与事件／回答摘录。
+2. **基金类型实网抽样**：独立两轮、每轮新进程与新 provider、每次缓存为空、共享该轮 limiter，共 **10 类 10 只**真实调用且 10 只均返回 dossier，总墙钟 220.238s；第一轮 4 只、第二轮 6 只，停止时东财处于冷却／受限流约束，未再扩大请求或重试。5 只 supported-schema 样本：000082 股票型、000001 混合型-灵活、000051 指数型-股票（ETF 联接）、000015 债券型-长债，均 `ok／supported=true／gaps=[]`；028004 混合型-偏债为真实短历史样本，修复后复测 20.732s、`ok／degraded=false`，仅保留短历史导致无 1y／3y 的缺口。另 5 只被显式范围拒绝而非评价成功：000198 货币基金（仅展示，真实净值腿失败并记录缺口）、000041 QDII、005215 FOF、160105 LOF、028251 名称含 REITs 的指数基金（数据源分类为指数型-其他，仅确认其触发现有范围拒绝，不认证为纯 REITs 资产）。未新增场内 ETF 实网样本；样本只证明这些对象与路径，不代表每类所有拓扑、短历史或全部缺口组合。回执 `data-service/runtime/fund-live-samples-1229/`（gitignored）。
+3. **80 秒预算与慢线程**：`data-service/app/utils/timeout.py` 修复名额提前释放：被放弃线程真正存活期间仍占用 inflight／abandoned 名额，线程 `finally` 在主锁内标记完成并释放一次；线程启动失败由发起方原样返回名额；`join` 超时只放弃等待，不释放名额、不虚假取消。阈值 12／40 与 `/health` 字段不变。真实主应用 ASGI 探针中 12 个受控阻塞请求超时后仍占满 12 名额，`/health` 即时 200、计数归位前拒绝第 13 个且不建线程，释放后名额归零且新请求成功；启动失败单独覆盖。`AkshareProvider` 在真实 `FUND_DOSSIER_BUDGET_S=80.0` 下由受控阻塞腿跑满实际 80.0s，五独立腿均进入后按总预算返回 `partial`，6 条缺口显式，无编造业绩／同业值，晚到结果写缓存被拒且缓存无残留。回执 `data-service/runtime/fund-runtime-probe-1229.json`。这是受控探测跑满真实预算路径，不等同真实上游自然撞满 80s 或持续多请求压力测试；未宣称后者。
+4. **实网新发现的空表误计熔断**：`data-service/app/providers/akshare_provider.py` 对东财行业配置空记录表的精确异常（含 `Length mismatch` 与 `Expected axis has`）在请求计数前映射为空；报告与人事公告空表（含 `Expected axis has 0 elements`）改经有界 helper 只映射该已知无记录形态，其他异常仍计入失败。`get_fund_report` 区分正常空报告／行业与真实失败：合法空结果可成功缓存，真实异常仍报错并保留原因。否则正常空表会被当成源故障，触发全局冷却并污染后续基金。028004 修复后全新 provider 实测不再出现该异常及熔断，报告／公告／行业为空无数据行、无虚假缺口；000015 行业真未披露与空表映射的语义区分保留。本轮未重新实网调用 000015 验证计数，由追踪单测守护。
+
+### 验证与边界
+
+- 定向验证：`test_p6_fund_report.py` 23/23、`test_fund_dossier.py` 61/61、`test_cr9_45_inflight_cap.py` 18/18、`test_cr9_45_health_async.py` 22/22、`test_p2_m8.py` 160/160；`serialize-tool-result.test.ts` 5/5，`tsc --noEmit` 通过。
+- **最终离线门禁**：`gate1-247`（2026-12-29 22:57 +08，97s）全绿：tsc 0 错误、Vitest 1293/1293（120 文件）、DS 离线逐套 49 套 1952/1952、docs 基线对账 NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-247-1229-2257.out`。此前 `gate1-246`（22:40，100s）为中间读数，不冒充最终状态。
+- 正式重建与装载：Web 新镜像仅重建该服务，DS 新镜像包含看门狗与 provider 修复；`docker compose up -d --no-build` 后两容器 healthy。只读核对 `/api/health` 200／status ok／db ok，DS `/health` 200／status ok／version 0.5.0／watchdogs 为 0／cap 12／ingest token configured；正式库 `integrity_check=ok`、17 条已完成迁移，仍为 6 条 110022 评估（1 ok、5 历史 partial）、`FundPosition` 0、`UserProfile` 1；首页与最新快照详情页 200。无新正式写入或配置变更。
+- **真实费率、销售服务费与税费**：不是取数遗漏的确定性代码 bug，而是尚未建模的财务事实。当前只核验基金层面的部分费用披露，销售服务费可能缺失、申购／赎回／持有期优惠与税率均未按账户真实成交核验，故保留显式 caveat，不填猜测默认值，也不做税前／税后收益、份额批次或跨基金税务。实现需真实合同／费率表、交易规则与适用税制证据，不能以定期报告摘要替代；本轮不擅自扩展。通用基金业绩仍为分红再投资复权净值，不等于投资者到手收益。
+- **账号鉴权与限额**：产品当前定位只给本机／Tailscale 自用；Origin 校验与写入 token 是基础保护，不是用户登录、会话隔离、授权或完整限流。正式部署仍只绑定回环／Tailscale，不暴露公网；开放公网、上云或多用户前单独立项补账号、高成本接口限流、访问审计等。本轮不新增半套 auth。
+- 其他真实验证限制保留：LLM E2E 只覆盖一个已装载成功场景与先前失败路径，未穷举模型、UI、并发或所有工具；可选摘要不是必达 SLA；实网样本外部依赖可失效；自然 80s、长期高并发慢线程、存储耗尽等未压测。监控名额满时仍会拒绝新请求，需重启恢复，这是现有明确边界。没有因上述残余边界宣称全部实网认证。
 
 ## 2026-12-29 个人基金收口（已交付）
 ## 2026-12-29 晚间 基金体验修复（已装载）
 
-需求来源：用户批准立即落地基金体验修复、完整验证、更新 Docker 正式容器并提交推送（m01324）。基线 5599677；本轮不改变个人基金研究／决策辅助边界，不新增表、端点或自动交易。
+以下保留 2026-12-29 晚间体验修复的历史证据。需求来源：用户批准立即落地基金体验修复、完整验证、更新 Docker 正式容器并提交推送（m01324）。基线 5599677；该轮不改变个人基金研究／决策辅助边界，不新增表、端点或自动交易。
 
 ### 本轮修复
 
