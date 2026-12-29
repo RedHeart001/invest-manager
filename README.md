@@ -1,6 +1,6 @@
 # Invest Manager
 
-个人投资理财助手。需求与设计见 [docs/PLAN.md](docs/PLAN.md)，执行进度见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+个人基金研究／决策辅助助手（2026-12-29 起收口到场外基金：基金工作台、可追溯评估快照、手动持仓与条件式对话参考）。需求与设计见 [docs/PLAN.md](docs/PLAN.md)，执行进度见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 ## 文档
 
@@ -27,7 +27,7 @@ data-service/  Python FastAPI（AkShare/OpenBB 数据适配层，不写业务库
 scripts/       冒烟、离线门禁、docs 扫描、隔离 Compose 验证与 B2 上传脚本
 ```
 
-主要页面：`/`（热点）、`/search`、`/product/[type]/[code]`（详情）、`/watchlist`、`/chat`、`/news`（五领域资讯订阅）、`/settings/profile`（全局个人档案）。资讯与档案的边界见 [docs/AI-ENHANCEMENTS.md](docs/AI-ENHANCEMENTS.md) §6.1：`/news` 只展示已入库事件与简报，`/settings/profile` 只保存你明确提供或确认的信息。
+主要页面：`/`（基金工作台）、`/search?type=fund`（基金库）、`/funds/[code]`（基金评估与手动持仓）、`/chat`（基金助手）、`/settings/profile`（个人档案）；`/product/[type]/[code]`、`/watchlist`、`/news` 等历史页面仅保留可达。资讯与档案的边界见 [docs/AI-ENHANCEMENTS.md](docs/AI-ENHANCEMENTS.md) §6.1：`/news` 只展示已入库事件与简报，`/settings/profile` 只保存你明确提供或确认的信息。
 
 ## 本地启动
 

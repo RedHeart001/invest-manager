@@ -184,14 +184,14 @@ describe("闸2 L2 键名：清单要的键，快照与 ds 源码都得承认", (
   });
 
   it("覆盖面读数（不许把「没采到」读成「没问题」）", () => {
-    expect(coverage(snap)).toMatchObject({ declared: DS_CONTRACT.length, 分母: 10 });
+    expect(coverage(snap)).toMatchObject({ declared: DS_CONTRACT.length, 分母: 11 });
     // 分母里没进快照的那几枚：每一枚都必须已有登记 ⇒ "没采到"要有名字与理由，不许只剩一个总数
     const c = coverage(snap) as { 未进快照文件: string[]; 已登记未采: string[]; 无名未采: string[] };
     expect(c.无名未采).toEqual([]);
     expect(c.未进快照文件).toEqual(c.已登记未采);
   });
 
-  it("分母口径（10-12 主人的字＝10；10-13 CR9-92 落 `/quote/realtime` 曾到 11；10-17 CR9-115 撤掉 `/quote/verified` ⇒ 回到 10）：排除表自证，跑满＝100%", () => {
+  it("分母口径（10-17 CR9-115 撤掉 `/quote/verified` ⇒ 10；12-29 新增 `/fund/dossier` ⇒ 11）：排除表自证，跑满＝100%", () => {
     const paths = DS_CONTRACT.map((c) => c.path);
     // 排除表里写错一个路径名＝那条排除静默失效、分母悄悄变化 ⇒ 必须逐条点名
     const ghost = Object.keys(NO_LIVE_PROBE).filter((p) => !paths.includes(p));
@@ -301,7 +301,7 @@ describe("闸2 L2 键名：清单要的键，快照与 ds 源码都得承认", (
       ...snap,
       endpoints: Object.fromEntries(Object.entries(snap.endpoints).filter(([p]) => p !== "/products")),
     };
-    expect(unnamedUncapturedEndpoints(synthetic, {})).toEqual(["/products"]);
+    expect(unnamedUncapturedEndpoints(synthetic, {})).toEqual(["/fund/dossier", "/products"]);
     expect(unnamedUncapturedEndpoints(synthetic)).toEqual(["/products"]);
     expect(obsoleteUncapturedEndpoints(snap)).toEqual([]);
   });
@@ -319,10 +319,13 @@ describe("闸2 L2 键名：清单要的键，快照与 ds 源码都得承认", (
     // L2 从此真检查它（此前 `if (!snap) return []` 让它一条键都没比过）
     expect(missingContractKeys(pk, snap.endpoints["/products"])).toEqual([]);
     expect(unnamedUncapturedEndpoints(snap)).toEqual([]);
-    const stillRegistered = { "/products": "假想那条还没摘的登记" };
+    const stillRegistered = {
+      "/products": "假想那条还没摘的登记",
+      "/fund/dossier": "已登记未采的新端点",
+    };
     expect(obsoleteUncapturedEndpoints(snap, stillRegistered)).toEqual(["/products"]);
     expect(unnamedUncapturedEndpoints(snap, stillRegistered)).toEqual([]);
-    expect(coverage(snap).未进快照文件).toEqual([]);
+    expect(coverage(snap).未进快照文件).toEqual(["/fund/dossier"]);
     expect(obsoleteUncapturedEndpoints(snap, {})).toEqual([]);
   });
 });

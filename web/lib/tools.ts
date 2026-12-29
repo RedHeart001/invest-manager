@@ -14,6 +14,15 @@ import type { LlmToolDef } from "./llm";
 import { beijingToday, beijingShiftDays, beijingStamp } from "./time";
 import { fetchEvents, narrowByDates, pickEventDates, type EventsResult } from "./events";
 import { isProfileField, updateInvestorProfile } from "./investor-profile";
+import {
+  evaluateFund,
+  getFundEvaluationById,
+  getLatestFundEvaluation,
+  viewSnapshot,
+  type FundEvaluationView,
+} from "./fund-evaluation";
+import { isFundCode } from "./fund-facts";
+import { listFundPositions } from "./fund-positions";
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
 
@@ -42,7 +51,12 @@ const SUBJECT_TOOLS = new Set([
   "deep_research",
   "get_research_report",
 ]);
-const CODE_ONLY_TOOLS = new Set(["get_fund_holdings", "get_fund_report"]);
+const CODE_ONLY_TOOLS = new Set([
+  "get_fund_holdings",
+  "get_fund_report",
+  "evaluate_fund",
+  "get_fund_evaluation",
+]);
 
 type ToolArgsGuard = { args: Record<string, unknown> } | { err: string };
 
@@ -282,6 +296,70 @@ export const PROFILE_TOOL: LlmToolDef = {
     },
   },
 };
+
+// 基金专注工具集：与历史投资工具（AGENT_TOOLS）分开注册，聊天路由只注入这一组。
+// 「评估事实」「个人适配」「建议快照引用」由服务端快照产出，模型不得自行编造或改算。
+export const FUND_TOOLS: LlmToolDef[] = [
+  {
+    type: "function",
+    function: {
+      name: "search_funds",
+      description: "按名称、代码或拼音搜索场外基金，返回匹配列表。用户只给基金名称时先查代码。",
+      parameters: {
+        type: "object",
+        properties: {
+          q: { type: "string", description: "基金名称、六位代码或拼音关键词" },
+          limit: { type: "number", description: "可选，返回条数（默认 8，最大 10）" },
+        },
+        required: ["q"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "evaluate_fund",
+      description:
+        "获取并评估一只场外基金：生成或复用不可变事实快照，返回数据完整性、与用户档案/已录持仓的适配。回答基金评估或投资建议前必须调用，并引用返回的 snapshotId / evidenceUrl。缺档案或持仓时会返回 needs_information，应请用户补充而不是猜测。",
+      parameters: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "六位基金代码" },
+          refresh: {
+            type: "boolean",
+            description: "可选；仅当用户明确要求重新取数时设 true，默认复用 6 小时内有效快照",
+          },
+        },
+        required: ["code"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_fund_evaluation",
+      description:
+        "读取已保存的基金评估快照（指定 snapshotId，或该基金最新一份）。只读，不访问外部数据源；用于解释已有结论或核对历史快照。",
+      parameters: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "六位基金代码" },
+          snapshotId: { type: "string", description: "可选；已有快照 id" },
+        },
+        required: ["code"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_fund_positions",
+      description:
+        "读取用户手动录入的基金持仓（份额、平均成本、确认时间）。只读；空表表示尚未录入，不等于确认零持仓；不得替用户写入或修改持仓。",
+      parameters: { type: "object", properties: {}, required: [] },
+    },
+  },
+];
 
 const round2 = (v: number | null | undefined) =>
   v == null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100;
@@ -634,6 +712,149 @@ async function toolUpdateInvestorProfile(
   };
 }
 
+const FUND_SUITABILITY_TEXT: Record<string, string> = {
+  insufficient_data: "数据不足，暂不能给出建议",
+  needs_information: "需要补充个人信息或确认资料时效",
+  not_suitable: "与已填条件的硬约束冲突",
+  can_discuss_conditions: "资料条件下可讨论，附条件与局限",
+};
+
+/** 给 LLM 的证据包：快照引用 + 服务端已算好的事实/缺口/适配，不发送整份原始披露。 */
+function fundEvidence(view: FundEvaluationView, reused?: boolean) {
+  const identity = view.dossier.identity;
+  const performance = view.dossier.performance;
+  const disclosure = view.dossier.disclosure;
+  return {
+    snapshotId: view.id,
+    evidenceUrl: `/funds/${view.code}?snapshot=${view.id}`,
+    code: view.code,
+    methodologyVersion: view.methodologyVersion,
+    createdAt: view.createdAt,
+    ...(reused === undefined ? {} : { reused }),
+    asOf: view.dossier.asOf,
+    assessment: view.assessment,
+    suitability: view.suitability,
+    conditions: view.conditions,
+    identity: identity
+      ? {
+          name: identity.name,
+          fullName: identity.fullName,
+          type: identity.type,
+          manager: identity.manager,
+          company: identity.company,
+          inceptionDate: identity.inceptionDate,
+          sizeText: identity.sizeText,
+          sizeAsOf: identity.sizeAsOf,
+          benchmark: identity.benchmark,
+          trackingTarget: identity.trackingTarget,
+          annualFees: identity.annualFees,
+          supported: identity.supported,
+          unsupportedReason: identity.unsupportedReason,
+        }
+      : null,
+    performance: performance
+      ? {
+          basis: performance.basis,
+          startDate: performance.startDate,
+          endDate: performance.endDate,
+          observations: performance.observations,
+          windows: performance.windows.map((w) => ({
+            key: w.key,
+            label: w.label,
+            startDate: w.startDate,
+            endDate: w.endDate,
+            spanDays: w.spanDays,
+            observations: w.observations,
+            totalReturnPct: w.totalReturnPct,
+            annualizedReturnPct: w.annualizedReturnPct,
+            annualizedVolatilityPct: w.annualizedVolatilityPct,
+            maxDrawdownPct: w.maxDrawdownPct,
+            drawdownPeakDate: w.drawdownPeakDate,
+            drawdownTroughDate: w.drawdownTroughDate,
+            recoveryDate: w.recoveryDate,
+            recoveryDays: w.recoveryDays,
+          })),
+          dataGaps: performance.dataGaps,
+          peer: performance.peer,
+        }
+      : null,
+    disclosure: disclosure
+      ? {
+          holdings: disclosure.holdings
+            ? { quarter: disclosure.holdings.quarter, top: disclosure.holdings.holdings.slice(0, 5) }
+            : null,
+          industry: disclosure.industry
+            ? { asOf: disclosure.industry.asOf, top: disclosure.industry.items.slice(0, 5) }
+            : null,
+          reports: disclosure.reports.slice(0, 3),
+          announcements: disclosure.announcements.slice(0, 4),
+        }
+      : null,
+    gaps: view.dossier.gaps,
+    sources: view.dossier.sources,
+    note: view.dossier.note,
+  };
+}
+
+async function toolSearchFunds(args: { q?: unknown; limit?: unknown }): Promise<ToolResult> {
+  const q = String(args.q ?? "").trim();
+  if (!q) return { ok: false, summary: "缺少搜索关键词 q" };
+  const limit = Math.min(Math.max(Number(args.limit) || 8, 1), 10);
+  const results = (await searchProducts({ q, type: "fund", limit })).filter((r) => r.type === "fund");
+  return {
+    ok: results.length > 0,
+    summary: results.length ? `找到 ${results.length} 只基金` : "未找到匹配的基金",
+    data: results.map((r) => ({ code: r.code, name: r.name, price: round2(r.price), changePct: round2(r.changePct) })),
+  };
+}
+
+async function toolEvaluateFund(args: { code?: unknown; refresh?: unknown }): Promise<ToolResult> {
+  const code = String(args.code ?? "").trim();
+  if (!isFundCode(code)) return { ok: false, summary: "基金代码必须是 6 位数字" };
+  const { snapshotId, reused } = await evaluateFund(code, { refresh: args.refresh === true });
+  const view = await getFundEvaluationById(snapshotId);
+  if (!view) return { ok: false, summary: "评估快照写入后无法读取，请重试" };
+  const dataStatus = view.assessment.status === "insufficient" ? "数据不足" : view.assessment.status === "partial" ? "资料部分可用" : "资料可用";
+  const fit = FUND_SUITABILITY_TEXT[view.suitability.status] ?? view.suitability.status;
+  return {
+    ok: true,
+    summary: `评估快照 ${view.id}（${dataStatus}；适配：${fit}${reused ? "；本次复用近期快照" : ""}）`,
+    data: fundEvidence(view, reused),
+  };
+}
+
+async function toolGetFundEvaluation(args: { code?: unknown; snapshotId?: unknown }): Promise<ToolResult> {
+  const code = String(args.code ?? "").trim();
+  if (!isFundCode(code)) return { ok: false, summary: "基金代码必须是 6 位数字" };
+  const snapshotId = String(args.snapshotId ?? "").trim();
+  let view: FundEvaluationView | null;
+  if (snapshotId) {
+    view = await getFundEvaluationById(snapshotId);
+    if (view && view.code !== code) return { ok: false, summary: "该快照不属于所给基金代码" };
+  } else {
+    const row = await getLatestFundEvaluation(code);
+    view = row ? await viewSnapshot(row) : null;
+  }
+  if (!view) return { ok: false, summary: "暂无已保存的评估快照，请先调用 evaluate_fund 生成" };
+  const fit = FUND_SUITABILITY_TEXT[view.suitability.status] ?? view.suitability.status;
+  return {
+    ok: true,
+    summary: `读取评估快照 ${view.id}（适配：${fit}；适配按当前档案/持仓重算，事实仍为该快照）`,
+    data: fundEvidence(view),
+  };
+}
+
+async function toolGetFundPositions(): Promise<ToolResult> {
+  const items = await listFundPositions();
+  return {
+    ok: true,
+    summary: items.length
+      ? `已录入 ${items.length} 只基金持仓`
+      : "尚未录入基金持仓；空表不等于确认零持仓",
+    data: { positions: items, note: "份额与平均成本由用户手动录入；平均成本口径未核实前只用于成本集中度提示，不代表市值占比" },
+  };
+}
+
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,
@@ -663,6 +884,14 @@ export async function executeTool(
         return await toolGetResearchReport(g.args as { type?: string; code: string });
       case "update_investor_profile":
         return await toolUpdateInvestorProfile(args, context);
+      case "search_funds":
+        return await toolSearchFunds(g.args as { q?: unknown; limit?: unknown });
+      case "evaluate_fund":
+        return await toolEvaluateFund(g.args as { code?: unknown; refresh?: unknown });
+      case "get_fund_evaluation":
+        return await toolGetFundEvaluation(g.args as { code?: unknown; snapshotId?: unknown });
+      case "get_fund_positions":
+        return await toolGetFundPositions();
       default:
         return { ok: false, summary: `未知工具：${name}` };
     }

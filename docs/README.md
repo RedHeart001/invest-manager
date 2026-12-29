@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-个人投资理财辅助 Agent：热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent。
+个人基金研究／决策辅助 Agent（2026-12-29 起收口到场外基金）：基金工作台与评估快照、手动持仓、基金资讯与对话建议；其他资产仅保留历史页面与取数能力。
 
 - **web/**：Next.js 15（App Router）+ React 19 + Prisma/SQLite；界面 + BFF，唯一对外端口和唯一写库方。
 - **data-service/**：FastAPI 取数服务，**不写业务库**（业务库只有 web 写）；同步状态、美股任务、热点状态与刷新摘要等运行态落在 `.gitignore` 内的 `runtime/`。Compose 网络内 `expose 8000`，不发布到宿主机；采集结果经 HTTP 回调 web 落库。

@@ -86,8 +86,8 @@ git diff --cached | grep -iE '(sk-|tvly-|ghp_|AKIA)[A-Za-z0-9_-]{10,}'
 
 ### 30 秒认识本项目
 
-- 个人投资理财辅助 Agent：热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent。
-- `web/`：Next.js 15 + React 19 + Prisma/SQLite，界面 + BFF，唯一对外端口和唯一写库方。
+- 个人基金研究／决策辅助 Agent（2026-12-29 起收口）：基金工作台 / 可追溯评估快照 / 手动持仓 / 条件式对话参考；其它资产页面仅保留历史可达。
+- `web/`：Next.js 15 + React 19 + Prisma/SQLite，界面 + BFF，唯一对外端口和唯一写库方；基金评估与持仓在 `web/app/funds/`、`web/lib/fund-*.ts` 与 `web/app/api/funds/`。
 - `data-service/`：FastAPI 无业务状态取数服务，不写业务库；运行时状态与库快照均在 `.gitignore` 内。Compose 网络内不发布宿主机端口，采集结果经 HTTP 回调 web 落库。
 - 行情与主数据来自 akshare、Tavily、yfinance 等，走多源降级；LLM 走 OpenAI 兼容端点。
 - P0–P7 建设阶段已完成，此后进入审查期。当前轮次、下一可用编号与逐项状态现查 `docs/FIX-LEDGER.md`。

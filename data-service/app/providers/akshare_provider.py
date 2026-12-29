@@ -24,6 +24,18 @@ from .base import (
     register_list,
 )
 from ..config import load_env
+from ..fund_dossier import (
+    build_dossier,
+    compute_peer,
+    compute_performance,
+    describe_window_gaps,
+    normalize_fund_code,
+    parse_nav_frame,
+    parse_overview_row,
+    parse_personnel_announcements,
+    parse_rank_frame,
+    peer_group_for_type,
+)
 from ..utils.http import direct_proxies, direct_session
 from ..utils.limiter import get_limiter
 from ..utils.timeutil import beijing_now, beijing_today
@@ -524,6 +536,17 @@ class AkshareProvider(BaseProvider):
         # 不缓存取数失败——失败必须每次如实重试，不能把一次故障钉成 30 分钟空态。
         self._fund_holdings_empty_cache: Lru[str, tuple[float, dict]] = Lru(
             env_capacity("AK_FUND_HOLDINGS_CACHE_MAX", 256)
+        )
+        # 基金档案（GET /fund/dossier）：基本资料/同类收益表/成立来净值历史三腿各自限容缓存。
+        # 失败不写缓存；同类收益表按组共享（整表一次请求，1 小时）。
+        self._fund_overview_cache: Lru[str, tuple[float, dict]] = Lru(
+            env_capacity("AK_FUND_OVERVIEW_CACHE_MAX", 256)
+        )
+        self._fund_rank_cache: Lru[str, tuple[float, list[dict]]] = Lru(
+            env_capacity("AK_FUND_RANK_CACHE_MAX", 8)
+        )
+        self._fund_nav_history_cache: Lru[str, tuple[float, list[dict]]] = Lru(
+            env_capacity("AK_FUND_NAV_HISTORY_CACHE_MAX", 128)
         )
         self._yield_curve = None
         self._yield_curve_ts = 0.0
@@ -1084,6 +1107,218 @@ class AkshareProvider(BaseProvider):
         if industry_note is None:
             self._fund_report_cache[code] = (time.time(), result)
         return result
+
+    # ---------- 基金档案（GET /fund/dossier：真实事实聚合） ----------
+
+    FUND_DOSSIER_OVERVIEW_TTL = 21600  # 基本资料（东财 HTML 解析慢）6 小时
+    FUND_DOSSIER_RANK_TTL = 3600  # 同类收益表整表按组共享 1 小时
+    FUND_DOSSIER_NAV_TTL = 1800  # 成立来净值走势 30 分钟
+    FUND_DOSSIER_ANNOUNCEMENT_LIMIT = 20
+
+    def _cached_fund_overview(self, code: str) -> dict:
+        """基金基本资料：东财 HTML 解析慢 → 按代码缓存 6 小时；表异常不缓存。"""
+        import akshare as ak
+
+        cached = self._fund_overview_cache.get(code)
+        if cached and time.time() - cached[0] < self.FUND_DOSSIER_OVERVIEW_TTL:
+            return cached[1]
+        df = _em_ak_request(
+            lambda: ak.fund_overview_em(symbol=code),
+            40.0,
+            "ak.fund_overview_em",
+        )
+        if df is None or len(df) == 0:
+            raise ProviderError(f"fund overview empty: {code}")
+        cols = {str(c) for c in df.columns}
+        if not ("基金简称" in cols or "基金全称" in cols) or "基金类型" not in cols:
+            raise ProviderError(
+                f"fund overview missing required columns for {code}: {sorted(cols)[:12]}"
+            )
+        row = df.iloc[0]
+        row_code = normalize_fund_code(row.get("基金代码"))
+        if row_code is not None and row_code != code:
+            raise ProviderError(f"fund overview code mismatch: requested {code}, got {row_code}")
+        identity = parse_overview_row(row)
+        if identity.get("name") is None and identity.get("fullName") is None:
+            raise ProviderError(f"fund overview has no name: {code}")
+        self._fund_overview_cache[code] = (time.time(), identity)
+        return identity
+
+    def _cached_fund_rank(self, group: str) -> list[dict]:
+        """同类收益表：整表一张，按组名缓存 1 小时；空表/缺列是显式失败，不写缓存。"""
+        import akshare as ak
+
+        cached = self._fund_rank_cache.get(group)
+        if cached and time.time() - cached[0] < self.FUND_DOSSIER_RANK_TTL:
+            return cached[1]
+        df = _em_ak_request(
+            lambda: ak.fund_open_fund_rank_em(symbol=group),
+            60.0,
+            "ak.fund_open_fund_rank_em",
+        )
+        try:
+            rows = parse_rank_frame(df)
+        except ValueError as e:
+            raise ProviderError(f"fund rank invalid for {group}: {e}") from e
+        self._fund_rank_cache[group] = (time.time(), rows)
+        return rows
+
+    def _cached_fund_nav_history(self, code: str) -> list[dict]:
+        """成立来单位净值走势（净值日期/日增长率）：走 akshare 族闸 + 看门狗；失败不缓存。"""
+        import akshare as ak
+
+        cached = self._fund_nav_history_cache.get(code)
+        if cached and time.time() - cached[0] < self.FUND_DOSSIER_NAV_TTL:
+            return cached[1]
+        df = _ak_request(
+            lambda: ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来"),
+            40.0,
+            "ak.fund_open_fund_info_em",
+        )
+        try:
+            rows = parse_nav_frame(df)
+        except ValueError as e:
+            raise ProviderError(f"fund nav history invalid for {code}: {e}") from e
+        if not any(r["date"] for r in rows):
+            raise ProviderError(f"fund nav history has no valid date: {code}")
+        self._fund_nav_history_cache[code] = (time.time(), rows)
+        return rows
+
+    def get_fund_dossier(self, code: str) -> dict:
+        """基金档案事实聚合（供 Web 评估/对话）：基本资料 + 复权业绩 + 同类收益百分位 + 披露。
+
+        各腿独立降级：单腿失败写入 gaps/failures 与显式 note，不阻塞其余真实事实；
+        全失败才 unavailable。业绩一律按日增长率链式复权，缺失不填 0。
+        """
+        gaps: list[str] = []
+        failures: list[str] = []
+        sources: list[str] = []
+
+        def fail(message: str) -> None:
+            gaps.append(message)
+            failures.append(message)
+
+        identity = None
+        try:
+            identity = self._cached_fund_overview(code)
+            sources.append("ak.fund_overview_em")
+        except Exception as e:  # noqa: BLE001 —— 单腿失败不阻塞其余事实
+            fail(f"基本资料获取失败（ak.fund_overview_em）：{e}")
+
+        performance = None
+        nav_rows = None
+        try:
+            nav_rows = self._cached_fund_nav_history(code)
+            sources.append("ak.fund_open_fund_info_em")
+        except Exception as e:  # noqa: BLE001
+            fail(f"净值走势获取失败（ak.fund_open_fund_info_em）：{e}")
+        if nav_rows is not None:
+            performance = compute_performance(nav_rows)
+            if performance is None:
+                fail("净值走势无任何有效日期观测，业绩不可计算")
+            else:
+                gaps.extend(describe_window_gaps(performance))
+
+        supported = None
+        group = None
+        if identity is not None:
+            supported = identity.get("supported")
+            group = peer_group_for_type(identity.get("type"))
+
+        target_group = group if supported is True else None
+        peer = None
+        if target_group is None:
+            if identity is not None:
+                if supported is False:
+                    gaps.append(
+                        f"基金类型不支持首期评估（{identity.get('unsupportedReason') or 'unsupported'}），不计算同类收益百分位"
+                    )
+                elif supported is None:
+                    gaps.append(
+                        f"无法判定基金类型（{identity.get('unsupportedReason') or '类型缺失'}），不计算同类收益百分位"
+                    )
+                else:
+                    gaps.append("基金类型未映射到同类收益组，不计算同类收益百分位")
+            else:
+                gaps.append("基本资料不可用，无法确定同类收益组，不计算同类收益百分位")
+        else:
+            try:
+                rank_rows = self._cached_fund_rank(target_group)
+                sources.append("ak.fund_open_fund_rank_em")
+                peer, peer_gaps = compute_peer(rank_rows, code, target_group)
+                gaps.extend(peer_gaps)
+            except Exception as e:  # noqa: BLE001
+                fail(f"同类收益表获取失败（ak.fund_open_fund_rank_em，{target_group}）：{e}")
+        if performance is not None:
+            performance["peer"] = peer
+
+        holdings_part = None
+        holdings_ok = False
+        try:
+            h = self.get_fund_holdings(code)
+            holdings_part = {"quarter": h.get("quarter"), "holdings": h.get("holdings", [])}
+            holdings_ok = True
+            sources.append("ak.fund_portfolio_hold_em")
+        except Exception as e:  # noqa: BLE001
+            fail(f"重仓持股获取失败（get_fund_holdings）：{e}")
+
+        reports_part: list[dict] = []
+        industry_part = None
+        reports_ok = False
+        try:
+            rep = self.get_fund_report(code)
+            reports_ok = True
+            reports_part = rep.get("reports", [])
+            if rep.get("industryNote"):
+                fail(f"行业配置获取失败（get_fund_report）：{rep['industryNote']}")
+            else:
+                industry_part = rep.get("industry")
+            if reports_part:
+                sources.append("ak.fund_announcement_report_em")
+            if industry_part is not None:
+                sources.append("ak.fund_portfolio_industry_allocation_em")
+        except Exception as e:  # noqa: BLE001
+            fail(f"定期报告与行业配置获取失败（get_fund_report）：{e}")
+
+        announcements_part: list[dict] = []
+        announcements_ok = False
+        try:
+            import akshare as ak
+
+            df = _em_ak_request(
+                lambda: ak.fund_announcement_personnel_em(symbol=code),
+                40.0,
+                "ak.fund_announcement_personnel_em",
+            )
+            try:
+                announcements_part = parse_personnel_announcements(
+                    df, code, self.FUND_DOSSIER_ANNOUNCEMENT_LIMIT
+                )
+            except ValueError as e:
+                raise ProviderError(f"fund personnel announcements invalid: {e}") from e
+            announcements_ok = True
+            sources.append("ak.fund_announcement_personnel_em")
+        except Exception as e:  # noqa: BLE001
+            fail(f"人事公告获取失败（ak.fund_announcement_personnel_em）：{e}")
+
+        disclosure = None
+        if holdings_ok or reports_ok or announcements_ok:
+            disclosure = {
+                "holdings": holdings_part,
+                "industry": industry_part,
+                "reports": reports_part,
+                "announcements": announcements_part,
+            }
+
+        return build_dossier(
+            code=code,
+            identity=identity,
+            performance=performance,
+            disclosure=disclosure,
+            gaps=gaps,
+            failures=failures,
+            sources=sources,
+        )
 
     # ---------- 国债收益率曲线（P2 明细区：债券槽位） ----------
 

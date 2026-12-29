@@ -9,6 +9,9 @@ vi.mock("./tools", () => ({
   AGENT_TOOLS: [
     { type: "function", function: { name: "deep_research", parameters: {} } },
   ],
+  FUND_TOOLS: [
+    { type: "function", function: { name: "evaluate_fund", parameters: {} } },
+  ],
   executeTool: (...a: unknown[]) => executeTool(...a),
 }));
 vi.mock("./mcp", () => ({
@@ -44,5 +47,10 @@ describe("executeAgentTool 上下文分派（WP2）", () => {
     await executeAgentTool("mcp_demo_search", { q: "x" }, { sessionId: "s-1" });
     expect(callMcpTool).toHaveBeenCalledWith("mcp_demo_search", { q: "x" });
     expect(callMcpTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("基金工具也属于内置工具，收到 context", async () => {
+    await executeAgentTool("evaluate_fund", { code: "000001" }, { sessionId: "s-2" });
+    expect(executeTool).toHaveBeenCalledWith("evaluate_fund", { code: "000001" }, { sessionId: "s-2" });
   });
 });

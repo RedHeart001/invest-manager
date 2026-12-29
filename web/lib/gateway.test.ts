@@ -360,7 +360,13 @@ describe("buildSystemPrompt 复用技能清单（P2-2）", () => {
 describe("状态面板", () => {
   it("三分命名空间齐全，且不回传技能正文", async () => {
     const status = await gatewayStatus();
-    expect(status.namespaces.builtin.count).toBe(9);
+    expect(status.namespaces.builtin.count).toBe(4);
+    expect(status.namespaces.builtin.tools).toEqual([
+      "search_funds",
+      "evaluate_fund",
+      "get_fund_evaluation",
+      "get_fund_positions",
+    ]);
     expect(status.namespaces.skill.skills).toEqual([
       "fund-report-analysis",
       "hotspot-daily",

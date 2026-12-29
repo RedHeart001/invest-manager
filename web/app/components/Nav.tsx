@@ -20,12 +20,12 @@ import {
 //
 // 2026-11-01（R18）：新增「自选」一级＋第五个产品页入口。`key` 必须能在
 // `FROM_KEYS`／`FROM_LABEL` 里找到，否则 `lib/provenance.test.ts` 会红。
-const ITEMS: { key: FromKey; href: string; label: string }[] = [
-  { key: "home", href: "/", label: "首页" },
-  { key: "search", href: "/search", label: "搜索" },
-  { key: "watchlist", href: "/watchlist", label: "自选" },
-  { key: "news", href: "/news", label: "资讯" },
-  { key: "chat", href: "/chat", label: "智能助手" },
+// 产品收口为个人基金研究后，一级导航只保留基金工作台、基金库、智能助手与个人档案。
+// 来路白名单与旧产品页的返回逻辑保持不变（历史路由仍可达），只收口一级入口。
+const ITEMS: { key: FromKey; href: string; label: string; match: string }[] = [
+  { key: "home", href: "/", label: "基金工作台", match: "/" },
+  { key: "search", href: "/search?type=fund", label: "基金库", match: "/search" },
+  { key: "chat", href: "/chat", label: "智能助手", match: "/chat" },
 ];
 
 export default function Nav() {
@@ -54,12 +54,11 @@ export default function Nav() {
 
   const activeKey = onProduct ? urlFrom ?? storedFrom : null;
 
-  const isActive = (item: (typeof ITEMS)[number]) =>
-    onProduct
-      ? item.key === activeKey
-      : item.href === "/"
-        ? pathname === "/"
-        : pathname.startsWith(item.href);
+  const isActive = (item: (typeof ITEMS)[number]) => {
+    if (onProduct) return item.key === activeKey;
+    if (item.match === "/") return pathname === "/" || pathname.startsWith("/funds/");
+    return pathname.startsWith(item.match);
+  };
 
   return (
     <nav className="mx-auto flex max-w-5xl items-center gap-6 px-6 py-3">

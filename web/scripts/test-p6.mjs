@@ -117,10 +117,12 @@ async function main() {
     ok("HTTP 200", res.status === 200, `status=${res.status}`);
 
     const ns = status.namespaces ?? {};
-    ok("builtin 工具数 = 9（L1 7 + L2 2）", ns.builtin?.count === 9, `count=${ns.builtin?.count}`);
+    ok("builtin 工具数 = 4（基金工作台工具）", ns.builtin?.count === 4, `count=${ns.builtin?.count}`);
     ok(
-      "builtin 含 P6 新增 get_fund_report",
-      (ns.builtin?.tools ?? []).includes("get_fund_report"),
+      "builtin 含基金评估四工具",
+      JSON.stringify(ns.builtin?.tools) ===
+        JSON.stringify(["search_funds", "evaluate_fund", "get_fund_evaluation", "get_fund_positions"]),
+      JSON.stringify(ns.builtin?.tools),
     );
     ok(
       "builtin 工具名无命名空间前缀（P4 兼容）",
@@ -179,8 +181,8 @@ async function main() {
     const miss = await chatMeta("帮我算一下 1 加 1 等于几", sessionIds);
     ok("未命中技能：meta.skills 为空", Array.isArray(miss.meta?.skills) && miss.meta.skills.length === 0, JSON.stringify(miss.meta?.skills));
     ok(
-      routerMode === "keyword" ? "meta.toolCount ≥ 10（9 内置 + MCP）" : "meta.toolCount ≥ 11（9 内置 + MCP + load_skill）",
-      (miss.meta?.toolCount ?? 0) >= (routerMode === "keyword" ? 10 : 11),
+      routerMode === "keyword" ? "meta.toolCount ≥ 5（4 基金工具 + 档案）" : "meta.toolCount ≥ 6（4 基金工具 + 档案 + load_skill）",
+      (miss.meta?.toolCount ?? 0) >= (routerMode === "keyword" ? 5 : 6),
       `toolCount=${miss.meta?.toolCount}`,
     );
     checkDoneSkills("未命中技能", miss);
@@ -191,9 +193,9 @@ async function main() {
     const multi = await chatMeta("热点日报 和 均线 还有 基金季报 一起看", sessionIds);
 
     if (routerMode === "keyword") {
-      ok("命中热点技能", (hot.meta?.skills ?? []).includes("hotspot-daily"), JSON.stringify(hot.meta?.skills));
+      ok("非基金技能不再注入聊天", !(hot.meta?.skills ?? []).includes("hotspot-daily"), JSON.stringify(hot.meta?.skills));
       ok("命中基金报告技能", (fund.meta?.skills ?? []).includes("fund-report-analysis"), JSON.stringify(fund.meta?.skills));
-      ok("命中技术面技能", (tech.meta?.skills ?? []).includes("tech-indicators"), JSON.stringify(tech.meta?.skills));
+      ok("技术面技能不再注入聊天", !(tech.meta?.skills ?? []).includes("tech-indicators"), JSON.stringify(tech.meta?.skills));
       ok("同时激活数被限制（≤3）", (multi.meta?.skills ?? []).length <= 3, JSON.stringify(multi.meta?.skills));
       checkDoneSkills("多技能消息", multi);
     } else {

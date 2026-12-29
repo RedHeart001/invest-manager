@@ -410,3 +410,33 @@ model EvidenceLink {
   @@index([ownerType, ownerId])
   @@index([createdAt])
 }
+
+// ---------- 基金决策（基金聚焦首版） ----------
+
+// 一次可复核的基金事实评估。输入指纹去重，旧快照不覆盖；只认事实输入，
+// 不保存依赖个人档案的适配结论（档案变化后应重算）。
+model FundEvaluation {
+  id                 String   @id @default(cuid())
+  code               String
+  methodologyVersion String
+  inputHash          String
+  status             String // ok | partial | insufficient
+  asOf               String? // 净值最新日期（YYYY-MM-DD）
+  factsJson          String // 归一化事实 + 登记证据，不含个人适配
+  createdAt          DateTime @default(now())
+
+  @@unique([code, methodologyVersion, inputHash])
+  @@index([code, createdAt])
+}
+
+// 手动持仓快照，不接券商、不做交易流水。shares/avgCost 只由用户确认更新。
+model FundPosition {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  shares      Float
+  avgCost     Float?
+  confirmedAt DateTime @default(now())
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

@@ -55,6 +55,12 @@ vi.mock("@/lib/gateway", () => ({
   },
   executeAgentTool: vi.fn(),
   getAgentTools: async () => [],
+  getFundAgentTools: () => [
+    { type: "function", function: { name: "search_funds", parameters: {} } },
+    { type: "function", function: { name: "evaluate_fund", parameters: {} } },
+    { type: "function", function: { name: "get_fund_evaluation", parameters: {} } },
+    { type: "function", function: { name: "get_fund_positions", parameters: {} } },
+  ],
 }));
 vi.mock("@/lib/skills", () => ({
   skillRouterMode: () => "keyword",
@@ -137,11 +143,10 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
     expect(ROUTE_SRC).toContain("checkRequestOrigin(req)");
   });
 
-  it("接线＝守卫排在第一次读 body 之前，因而也排在 `startResearch` 之前", () => {
+  it("接线＝守卫排在第一次读 body 之前", () => {
     const guardAt = ROUTE_SRC.indexOf("checkRequestOrigin(req)");
     expect(guardAt).toBeGreaterThan(-1);
     expect(guardAt).toBeLessThan(ROUTE_SRC.indexOf("req.json("));
-    expect(guardAt).toBeLessThan(ROUTE_SRC.indexOf("startResearch("));
     expect(ROUTE_SRC).toContain("{ status: 403 }");
   });
 
@@ -198,7 +203,7 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
     expect(appendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("模型 function calling 的 deep_research 携带当前会话 id（WP2）", async () => {
+  it("模型 function calling 的 evaluate_fund 携带当前会话 id（WP2）", async () => {
     chatStream
       .mockImplementationOnce(() =>
         (async function* toolRound() {
@@ -209,8 +214,8 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
                 id: "call-1",
                 type: "function",
                 function: {
-                  name: "deep_research",
-                  arguments: '{"type":"stock","code":"600519"}',
+                    name: "evaluate_fund",
+                    arguments: '{"code":"000001"}',
                 },
               },
             ],
@@ -223,39 +228,37 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
         })(),
       );
 
-    const res = await POST(req({ message: "查一下 600519" }));
+    const res = await POST(req({ message: "评估 000001 这只基金" }));
     await res.text();
 
     expect(executeAgentTool).toHaveBeenCalledWith(
-      "deep_research",
-      { type: "stock", code: "600519" },
+      "evaluate_fund",
+      { code: "000001" },
       { sessionId: "s-1" },
     );
   });
 });
 
-describe("R22：证据链、单触发与档案上下文", () => {
-  it("关键词命中深度研究时只启动一次，且模型工具集不再暴露 deep_research", async () => {
-    hoisted.researchTarget = { code: "600519", type: "stock" };
-    startResearch.mockResolvedValue({ status: "running" });
+describe("R22：基金专注工具集与档案上下文", () => {
+  it("聊天只暴露基金工具、档案工具与技能加载器，不再暴露通用行情／研报工具", async () => {
     chatStream.mockImplementationOnce(() =>
       (async function* finalRound() {
-        yield { type: "delta", content: "研究已启动，先看已有数据。" };
+        yield { type: "delta", content: "请先评估基金。" };
       })(),
     );
 
-    const res = await POST(req({ message: "深度分析 600519" }));
-    const text = await res.text();
-
-    expect(startResearch).toHaveBeenCalledTimes(1);
-    expect(startResearch).toHaveBeenCalledWith("stock", "600519", undefined, "s-1");
-    expect(text).toContain("event: task");
-    expect(text).toContain('"status":"running"');
-    expect((text.match(/深度研究已启动/g) ?? []).length).toBe(1);
-    expect(text).not.toContain("event: intent");
+    const res = await POST(req({ message: "深度分析 000001" }));
+    await res.text();
 
     const first = chatStreamCalls[0] as { tools: { function: { name: string } }[] };
-    expect(first.tools.map((t) => t.function.name)).not.toContain("deep_research");
+    const names = first.tools.map((t) => t.function.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["search_funds", "evaluate_fund", "get_fund_evaluation", "get_fund_positions"]),
+    );
+    expect(names).not.toContain("deep_research");
+    expect(names).not.toContain("get_quote");
+    expect(names).not.toContain("get_fund_report");
+    expect(startResearch).not.toHaveBeenCalled();
   });
 
   it("system prompt 注入新手档案与会话决策上下文", async () => {
@@ -282,8 +285,14 @@ describe("R22：证据链、单触发与档案上下文", () => {
   it("工具结果进入模型与历史时仍是合法 JSON，且保留 asOf", async () => {
     vi.mocked(executeAgentTool).mockResolvedValueOnce({
       ok: true,
-      summary: "贵州茅台 1500 元",
-      data: { name: "贵州茅台", price: 1500, source: "tencent", asOf: "2026-12-11T14:30:00+08:00" },
+      summary: "基金评估快照已生成",
+      data: {
+        snapshotId: "snap-1",
+        evidenceUrl: "/funds/000001?snapshot=snap-1",
+        assessment: { status: "insufficient" },
+        suitability: { status: "insufficient_data" },
+        asOf: "2026-12-11",
+      },
     });
     chatStream
       .mockImplementationOnce(() =>
@@ -292,9 +301,9 @@ describe("R22：证据链、单触发与档案上下文", () => {
             type: "tool_calls",
             toolCalls: [
               {
-                id: "quote-1",
+                id: "eval-1",
                 type: "function",
-                function: { name: "get_quote", arguments: '{"type":"stock","code":"600519"}' },
+                function: { name: "evaluate_fund", arguments: '{"code":"000001"}' },
               },
             ],
           };
@@ -302,19 +311,22 @@ describe("R22：证据链、单触发与档案上下文", () => {
       )
       .mockImplementationOnce(() =>
         (async function* finalRound() {
-          yield { type: "delta", content: "现价 1500 元。" };
+          yield { type: "delta", content: "已生成评估快照。" };
         })(),
       );
 
-    const res = await POST(req({ message: "查一下 600519" }));
+    const res = await POST(req({ message: "评估 000001" }));
     await res.text();
 
     const toolCall = appendMessage.mock.calls.find((c) => c[1] === "tool");
     expect(toolCall).toBeTruthy();
     const content = String(toolCall?.[2] ?? "");
-    const parsed = JSON.parse(content) as { data?: { asOf?: string; source?: string } };
-    expect(parsed.data?.asOf).toBe("2026-12-11T14:30:00+08:00");
-    expect(parsed.data?.source).toBe("tencent");
+    const parsed = JSON.parse(content) as {
+      data?: { asOf?: string; snapshotId?: string; evidenceUrl?: string };
+    };
+    expect(parsed.data?.asOf).toBe("2026-12-11");
+    expect(parsed.data?.snapshotId).toBe("snap-1");
+    expect(parsed.data?.evidenceUrl).toBe("/funds/000001?snapshot=snap-1");
   });
 });
 
@@ -480,7 +492,7 @@ describe("P2-2：技能目录单请求单次扫描", () => {
         name: "alpha",
         description: "甲技能",
         triggers: ["你好"],
-        tools: [],
+        tools: ["evaluate_fund"],
         dir: "/tmp/alpha",
         bodyChars: 4,
         updatedAt: 0,
@@ -494,10 +506,10 @@ describe("P2-2：技能目录单请求单次扫描", () => {
 
     expect(loadSkills).toHaveBeenCalledTimes(1);
     expect(createSkillLoader).toHaveBeenCalledTimes(1);
-    expect(createSkillLoader.mock.calls[0]?.[0]).toBe(skills);
+    expect(createSkillLoader.mock.calls[0]?.[0]).toEqual([skills[0]]);
     const args = hoisted.systemPromptArgs[0] as unknown[];
     expect(args[0]).toBe("你好");
-    expect(args[2]).toBe(skills);
+    expect(args[2]).toEqual([skills[0]]);
   });
 
   it("连续两次请求各扫描一次（不跨请求缓存技能清单）", async () => {

@@ -135,6 +135,27 @@ export const DS_CONTRACT: readonly EndpointContract[] = [
       + "加必需要求就得先重采）。",
   },
   {
+    path: "/fund/dossier",
+    method: "GET",
+    requiredTop: [
+      "code",
+      "asOf",
+      "status",
+      "degraded",
+      "note",
+      "source",
+      "identity",
+      "performance",
+      "disclosure",
+      "gaps",
+      "sources",
+    ],
+    readBy: ["web/lib/fund-evaluation.ts"],
+    note:
+      "个人基金决策（2026-12-29）新增：三个数据腿各自降级，信封键两态都带；"
+      + "Web 侧另有 assertFundDossier 做运行期形状校验。尚未进契约快照文件，见 UNCAPTURED_ENDPOINTS。",
+  },
+  {
     path: "/bond/yieldcurve",
     method: "GET",
     requiredTop: ["degraded", "note", "curve"],
@@ -384,6 +405,8 @@ export function snapshotDenominator(declared: readonly string[] = DS_CONTRACT.ma
  * ⇒ 空登记表也必须点名它）。
  */
 export const UNCAPTURED_ENDPOINTS: Record<string, string> = {
+  "/fund/dossier":
+    "2026-12-29 新增的基金档案端点，需要人工窗口用真实数据采一次契约快照；当前以 ds 侧单测与 Web assertFundDossier 守护，尚未跑现场腿",
   // 销账沿革（CR9-124，10-19 11:52:48）＝`/products` 由现场腿点名真采到：`status 200`·`error null`·
   // `vanished []`·`topLevel [count,degraded,note,products,source,type]`·
   // `rows.products [code,exchange,name,pinyin,pinyinInitials,tags,type]` ⇒ 那条登记当场过期（留着＝

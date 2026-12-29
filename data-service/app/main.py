@@ -5,6 +5,7 @@ REST 接口，供 Next.js BFF 调用。不建库、不写盘。
 """
 
 import os
+import re
 
 # Windows 上 requests 会读取系统注册表代理；系统代理不可达时东财等
 # 国内数据源请求全部失败（ProxyError）。数据源默认直连，需要走代理时
@@ -20,6 +21,7 @@ from fastapi.responses import JSONResponse
 
 from .hotspot import scheduler as hotspot_scheduler
 from . import backup_scheduler, sync_scheduler
+from .fund_dossier import unavailable_dossier
 from .providers import (
     ProviderError,
     ProviderNotSupported,
@@ -422,6 +424,28 @@ def fund_report(
             "industry": None,
         }
     return {**data, "degraded": False, "note": None}
+
+
+# ---------- 基金档案事实层（Web 评估与对话数据源） ----------
+
+
+@app.get("/fund/dossier")
+def fund_dossier(
+    code: str = Query(..., description="场外基金代码，如 110022"),
+):
+    """基金档案事实：基本资料 + 复权业绩 + 同类收益百分位 + 披露清单。
+
+    各数据腿独立降级并显式标注 gaps/note；代码不合法返回 400，
+    Provider 整体失败返回 200 + status=unavailable 的显式降级信封（沿用现有降级约定）。
+    """
+    if not re.fullmatch(r"[0-9]{6}", code or ""):
+        raise HTTPException(status_code=400, detail="基金代码必须为 6 位数字")
+    try:
+        provider = _primary("fund")
+        data = provider.get_fund_dossier(code)
+    except ProviderError as e:
+        return unavailable_dossier(code, str(e))
+    return data
 
 
 # ---------- P3 新增：热点 pipeline（M1） ----------

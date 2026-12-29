@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { LlmNotConfiguredError, type LlmMessage, type LlmToolCall, chatJson, chatStream } from "@/lib/llm";
-import { buildSystemPrompt, executeAgentTool, getAgentTools } from "@/lib/gateway";
+import { buildSystemPrompt, executeAgentTool, getFundAgentTools } from "@/lib/gateway";
 import { createSkillLoader, loadSkills, skillRouterMode } from "@/lib/skills";
 import { appendMessage, attachMessageSummary, createSession, getMessages } from "@/lib/chat";
 import { repairToolPairing } from "@/lib/chat-history";
-import { startResearch } from "@/lib/research";
-import { extractResearchTarget } from "@/lib/research-target";
 import { checkRequestOrigin } from "@/lib/request-origin";
 import { trimContext } from "@/lib/context-budget";
 import { prisma } from "@/lib/prisma";
-import { PROFILE_TOOL } from "@/lib/tools";
+import { FUND_TOOLS, PROFILE_TOOL } from "@/lib/tools";
 import { serializeToolResult } from "@/lib/serialize-tool-result";
 import { applyExplicitMemory, getInvestorProfile, profileToContext } from "@/lib/investor-profile";
 import {
@@ -28,12 +26,13 @@ import { buildSummaries, wantedSummaries } from "@/lib/chat-summary";
 export const dynamic = "force-dynamic";
 
 const MAX_TOOL_ROUNDS = 4;
-const INTENT_RE = /深度分析|深度研究|研报|全面评估/;
+// 基金专注聊天只注入基金工具；技能目录也只保留推荐工具与基金工具有交集的技能。
+const FUND_TOOL_NAMES = new Set([...FUND_TOOLS, PROFILE_TOOL].map((t) => t.function.name));
 
 export async function POST(req: NextRequest) {
   // CR10-12：POST 是简单请求 ⇒ 外站页面用 `sendBeacon`／`no-cors`＋`text/plain` 装 JSON
   // 就能把这一发打进来（`Request.json()` 不看 Content-Type），而一发＝一次真 LLM 调用，
-  // 正文命中 `INTENT_RE` 还会 `startResearch` 起整轮研报。守卫只拦浏览器跨站那一形，
+  // 一发请求会真实调用 LLM 与数据服务。守卫只拦浏览器跨站那一形，
   // 无 Origin/Referer 的本机脚本照旧放行（`request-origin.ts:48`）。
   const blocked = checkRequestOrigin(req);
   if (blocked) {
@@ -74,10 +73,8 @@ export async function POST(req: NextRequest) {
   });
   const profile = await getInvestorProfile();
 
-  // R22 / A7：决策上下文只从用户明确提供的信息抽取；普通行情查询不触发。
-  const researchTarget = INTENT_RE.test(message) ? extractResearchTarget(message) : null;
+  // R22 / A7：决策上下文只从用户明确提供的信息抽取；普通查询不触发。
   const extracted = extractDecisionContext(message, existingDecisionContext, {
-    ...(researchTarget ?? {}),
     // 档案里已有的期限／风险不再作为缺失项反问用户。
     profile: {
       investmentHorizon: profile.investmentHorizon,
@@ -119,59 +116,16 @@ export async function POST(req: NextRequest) {
         // - hybrid（默认）：高置信触发词直接注入正文，长尾仍由模型 load_skill
         const mode = skillRouterMode();
         // P2-2（2026-12-17）：每请求只扫描一次技能目录，loader 与 system prompt 复用同一份实时清单。
-        const all = loadSkills();
+        const all = loadSkills().filter((s) => s.tools.some((name) => FUND_TOOL_NAMES.has(name)));
         const loader = createSkillLoader(all);
         const sys = buildSystemPrompt(message, contextPrompt, all);
-        // 工具集：内置（名字不变）+ 受限档案工具 + 已连接的 MCP + load_skill（keyword 档不注册）
+        // 工具集：基金工具 + 受限档案工具 + load_skill（keyword 档不注册）；不注入通用行情/研报/MCP 工具
         const tools = [
-          ...(await getAgentTools()),
+          ...getFundAgentTools(),
           PROFILE_TOOL,
           ...(mode !== "keyword" && loader.def ? [loader.def] : []),
         ];
-        // A3：关键词路径已经处理了本轮深度研究时，不再向模型开放 deep_research，
-        // 保证一次请求只有一个触发 owner。名称请求仍可先 search_products 再启动研究。
-        const researchHandled = Boolean(researchTarget);
-        const visibleTools = researchHandled
-          ? tools.filter((t) => t.function.name !== "deep_research")
-          : tools;
-        send("meta", { sessionId: sid, skills: sys.activeSkills, toolCount: visibleTools.length });
-
-        // 意图升档（PLAN M4/M5：关键词规则命中 → 真实触发 L2 深度研究）
-        if (researchTarget) {
-          const { code, type } = researchTarget;
-          try {
-            const result = await startResearch(type, code, undefined, sid);
-            if (result.status === "done") {
-              send("task", {
-                kind: "research",
-                status: "done",
-                code,
-                text: `深度研究：${code} 今日研报已完成（评级：${result.report.rating}）`,
-              });
-            } else if (result.status === "running") {
-              send("task", {
-                kind: "research",
-                status: "running",
-                code,
-                text: `深度研究已启动（${code}，约 2~5 分钟），完成后在此会话推送`,
-              });
-            } else {
-              send("task", {
-                kind: "research",
-                status: "failed",
-                code,
-                text: `深度研究未启动：${result.reason ?? "未知原因"}`,
-              });
-            }
-          } catch (e) {
-            send("task", {
-              kind: "research",
-              status: "failed",
-              code,
-              text: `深度研究启动失败：${e instanceof Error ? e.message : "unknown"}`,
-            });
-          }
-        }
+        send("meta", { sessionId: sid, skills: sys.activeSkills, toolCount: tools.length });
 
         // 组装 LLM 消息（系统提示 + 历史 + 本轮用户消息）
         // CR-01（本轮 code review）：历史条目可能因"取最近 200 条"窗口切割、
@@ -248,7 +202,7 @@ export async function POST(req: NextRequest) {
           // → 模型看不到工具输出，多轮 function calling 静默失效。
           for await (const chunk of chatStream({
             messages: trimContext(messages),
-            tools: visibleTools,
+            tools,
             signal: req.signal,
           })) {
             if (chunk.type === "delta") {
