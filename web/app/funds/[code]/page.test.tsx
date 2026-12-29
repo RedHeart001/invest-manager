@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  notFound: vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }),
+  getFundEvaluationById: vi.fn(),
+  getLatestFundEvaluation: vi.fn(),
+  viewSnapshot: vi.fn(),
+  listFundPositions: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+vi.mock("@/lib/fund-evaluation", () => ({
+  getFundEvaluationById: mocks.getFundEvaluationById,
+  getLatestFundEvaluation: mocks.getLatestFundEvaluation,
+  viewSnapshot: mocks.viewSnapshot,
+}));
+vi.mock("@/lib/fund-positions", () => ({ listFundPositions: mocks.listFundPositions }));
+vi.mock("@/app/components/FundDecisionClient", () => ({
+  default: () => null,
+}));
+
+import FundPage from "./page";
+
+const row = { id: "snap-1", code: "110022", createdAt: new Date(), verifiedAt: new Date() };
+const view = { id: "snap-1", code: "110022", methodologyVersion: "fund-facts-v1" };
+const positions = [{ id: "p1", code: "110022", shares: 1000, avgCost: 2, confirmedAt: "2026-12-29T00:00:00.000Z", note: null, updatedAt: "2026-12-29T00:00:00.000Z" }];
+
+function load(code = "110022", snapshot?: string) {
+  return FundPage({
+    params: Promise.resolve({ code }),
+    searchParams: Promise.resolve(snapshot === undefined ? {} : { snapshot }),
+  });
+}
+
+async function loadProps(code = "110022", snapshot?: string) {
+  const element = await load(code, snapshot) as unknown as { props: Record<string, unknown> };
+  return element.props;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.listFundPositions.mockResolvedValue(positions);
+});
+
+describe("基金评估页服务端加载", () => {
+  it("无快照参数时加载最近快照并展示", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(row);
+    mocks.viewSnapshot.mockResolvedValue(view);
+    const props = await loadProps();
+    expect(mocks.getLatestFundEvaluation).toHaveBeenCalledWith("110022");
+    expect(props).toMatchObject({ code: "110022", initialView: view, positions, snapshotError: null, positionsError: null });
+    expect(mocks.notFound).not.toHaveBeenCalled();
+  });
+
+  it("深链快照不存在或属于其他基金时不展示该证据，仍可重新取数", async () => {
+    mocks.getFundEvaluationById.mockResolvedValue({ ...view, code: "000001" });
+    const props = await loadProps("110022", "snap-other");
+    expect(mocks.getLatestFundEvaluation).not.toHaveBeenCalled();
+    expect(props).toMatchObject({ initialView: null, positions });
+    expect(props.snapshotError).toContain("指定的评估快照不存在或不属于这只基金");
+    expect(props.positionsError).toBeNull();
+  });
+
+  it("深链快照读取失败时显式报错且不误用最近快照", async () => {
+    mocks.getFundEvaluationById.mockRejectedValue(new Error("快照格式无效"));
+    const props = await loadProps("110022", "snap-bad");
+    expect(mocks.getLatestFundEvaluation).not.toHaveBeenCalled();
+    expect(props).toMatchObject({ initialView: null });
+    expect(props.snapshotError).toContain("评估快照读取或校验失败：快照格式无效");
+  });
+
+  it("最近快照校验失败不影响页面加载与持仓读取", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(row);
+    mocks.viewSnapshot.mockRejectedValue(new Error("输入不完整"));
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialView: null, positions });
+    expect(props.snapshotError).toContain("最近评估快照读取或校验失败：输入不完整");
+  });
+
+  it("持仓读取失败时保留已加载的评估并给出异常提示", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(row);
+    mocks.viewSnapshot.mockResolvedValue(view);
+    mocks.listFundPositions.mockRejectedValue(new Error("数据库暂不可用"));
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialView: view, positions: [], snapshotError: null });
+    expect(props.positionsError).toContain("持仓读取失败：数据库暂不可用");
+    expect(props.positionsError).toContain("不代表没有持仓");
+  });
+
+  it("非法基金代码直接 notFound，不读取任何数据", async () => {
+    await expect(load("abc")).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(mocks.notFound).toHaveBeenCalledTimes(1);
+    expect(mocks.getLatestFundEvaluation).not.toHaveBeenCalled();
+    expect(mocks.listFundPositions).not.toHaveBeenCalled();
+  });
+});

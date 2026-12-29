@@ -42,6 +42,7 @@ export type FundEvaluationView = {
   methodologyVersion: string;
   inputHash: string;
   createdAt: string;
+  verifiedAt: string;
   assessment: FundAssessment;
   suitability: FundSuitability;
   dossier: FundDossier;
@@ -63,11 +64,14 @@ export type FundEvaluationSummary = {
   status: string;
   asOf: string | null;
   createdAt: string;
+  verifiedAt: string;
 };
+
+export type FundEvaluationOutcome = "reused" | "created" | "verified";
 
 type SnapshotRow = {
   id: string; code: string; methodologyVersion: string; inputHash: string; status: string;
-  asOf: string | null; factsJson: string; createdAt: Date;
+  asOf: string | null; factsJson: string; createdAt: Date; verifiedAt: Date;
 };
 
 function toProfileFit(profile: Awaited<ReturnType<typeof getInvestorProfile>>): FitProfile {
@@ -99,6 +103,7 @@ export async function viewSnapshot(row: SnapshotRow, now = new Date()): Promise<
     methodologyVersion: row.methodologyVersion,
     inputHash: row.inputHash,
     createdAt: row.createdAt.toISOString(),
+    verifiedAt: row.verifiedAt.toISOString(),
     assessment,
     suitability,
     dossier,
@@ -113,39 +118,44 @@ export async function viewSnapshot(row: SnapshotRow, now = new Date()): Promise<
   };
 }
 
-export async function getFundEvaluationById(id: string): Promise<FundEvaluationView | null> {
+export async function getFundEvaluationById(id: string, now = new Date()): Promise<FundEvaluationView | null> {
   const row = await prisma.fundEvaluation.findUnique({ where: { id } });
-  return row ? viewSnapshot(row) : null;
+  return row ? viewSnapshot(row, now) : null;
 }
 
 export async function listFundEvaluations(opts: { code?: string; limit?: number } = {}): Promise<FundEvaluationSummary[]> {
   const limit = Math.min(Math.max(opts.limit ?? 10, 1), 50);
   const rows = await prisma.fundEvaluation.findMany({
     where: opts.code ? { code: opts.code } : {},
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ verifiedAt: "desc" }, { createdAt: "desc" }],
     take: limit,
-    select: { id: true, code: true, methodologyVersion: true, inputHash: true, status: true, asOf: true, createdAt: true },
+    select: { id: true, code: true, methodologyVersion: true, inputHash: true, status: true, asOf: true, createdAt: true, verifiedAt: true },
   });
-  return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
+  return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(), verifiedAt: r.verifiedAt.toISOString() }));
 }
 
 export async function getLatestFundEvaluation(code: string): Promise<SnapshotRow | null> {
-  return prisma.fundEvaluation.findFirst({ where: { code }, orderBy: { createdAt: "desc" } });
+  return prisma.fundEvaluation.findFirst({
+    where: { code },
+    orderBy: [{ verifiedAt: "desc" }, { createdAt: "desc" }],
+  });
 }
 
-/** 评估固定事实输入和口径指纹；同输入重复请求复用已有快照。 */
-export async function persistFundDossier(raw: unknown, code: string) {
+/** 评估固定事实输入和口径指纹；同输入再次确认只更新最近核验时间，事实和首次生成时间不变。 */
+export async function persistFundDossier(raw: unknown, code: string, now = new Date()) {
   const dossier = assertFundDossier(raw, code);
   const assessment = assessFundDossier(dossier);
   const inputHash = fundInputHash(dossier);
-  const row = await prisma.fundEvaluation.upsert({
-    where: {
-      code_methodologyVersion_inputHash: {
-        code,
-        methodologyVersion: FUND_METHODOLOGY_VERSION,
-        inputHash,
-      },
+  const where = {
+    code_methodologyVersion_inputHash: {
+      code,
+      methodologyVersion: FUND_METHODOLOGY_VERSION,
+      inputHash,
     },
+  };
+  const existing = await prisma.fundEvaluation.findUnique({ where });
+  const row = await prisma.fundEvaluation.upsert({
+    where,
     create: {
       code,
       methodologyVersion: FUND_METHODOLOGY_VERSION,
@@ -153,31 +163,39 @@ export async function persistFundDossier(raw: unknown, code: string) {
       status: assessment.status,
       asOf: assessment.dataAsOf,
       factsJson: JSON.stringify(dossier),
+      createdAt: now,
+      verifiedAt: now,
     },
-    update: {},
+    update: { verifiedAt: now },
   });
-  return { row, dossier, assessment };
+  const outcome: "created" | "verified" = existing ? "verified" : "created";
+  return { row, dossier, assessment, outcome };
 }
 
 /**
- * 取当前事实并落快照。refresh=false 时，6 小时内且非不可用/数据不足的最新快照直接复用；
+ * 取当前事实并落快照。refresh=false 时，仅当最新快照是当前方法版本、资料状态 ok、
+ * 最近 6 小时内核验过且净值日期未过期才复用；partial/insufficient 与旧方法版本一律重取。
  * 用户点击刷新/重新评估应传 refresh=true，不能把缓存当作今天的新事实。
  */
 export async function evaluateFund(
   rawCode: string,
   opts: { refresh?: boolean; now?: Date } = {},
-): Promise<{ snapshotId: string; reused: boolean }> {
+): Promise<{ snapshotId: string; reused: boolean; outcome: FundEvaluationOutcome }> {
   const code = String(rawCode ?? "").trim();
   if (!isFundCode(code)) throw new Error("基金代码必须是 6 位数字");
   const now = opts.now ?? new Date();
   if (!opts.refresh) {
     const latest = await getLatestFundEvaluation(code);
+    const verifiedAge = latest ? now.getTime() - latest.verifiedAt.getTime() : -1;
     if (
       latest &&
-      now.getTime() - latest.createdAt.getTime() < FUND_SNAPSHOT_REUSE_MS &&
-      latest.status !== "insufficient"
+      latest.methodologyVersion === FUND_METHODOLOGY_VERSION &&
+      latest.status === "ok" &&
+      verifiedAge >= 0 &&
+      verifiedAge < FUND_SNAPSHOT_REUSE_MS &&
+      !freshnessOf(latest.asOf, now).stale
     ) {
-      return { snapshotId: latest.id, reused: true };
+      return { snapshotId: latest.id, reused: true, outcome: "reused" };
     }
   }
   let raw: unknown;
@@ -186,8 +204,8 @@ export async function evaluateFund(
   } catch (e) {
     throw new Error(`基金事实取数失败：${e instanceof Error ? e.message : String(e)}`);
   }
-  const { row } = await persistFundDossier(raw, code);
-  return { snapshotId: row.id, reused: false };
+  const { row, outcome } = await persistFundDossier(raw, code, now);
+  return { snapshotId: row.id, reused: false, outcome };
 }
 
 export function freshnessSummary(view: FundEvaluationView, now = new Date()) {

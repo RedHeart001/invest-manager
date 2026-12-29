@@ -9,7 +9,9 @@ import inspect
 import json
 import math
 import os
+import re
 import sys
+import threading
 import time
 
 import pandas as pd
@@ -281,6 +283,136 @@ class FakeAk:
         self.personnel_calls.append(symbol)
         self._check("personnel")
         return self.personnel_df
+
+
+class GatedFakeAk(FakeAk):
+    """可门控的合成 akshare：四接口继承 FakeAk，另提供持仓/报告/行业接口。
+
+    用于验证并发启动、总预算放行、晚到任务与真实缓存写入路径（不触网）。
+    """
+
+    def __init__(self, gates=None, gate_timeout=5.0, **kwargs):
+        super().__init__(**kwargs)
+        self.gates = dict(gates or {})
+        self.gate_timeout = gate_timeout
+        self.entered = {}
+        self.finished = {}
+        self._gate_lock = threading.Lock()
+        self.holdings_calls = []
+        self.report_calls = []
+        self.industry_calls = []
+
+    def _enter(self, name):
+        with self._gate_lock:
+            self.entered.setdefault(name, threading.Event()).set()
+        gate = self.gates.get(name)
+        if gate is not None and not gate.wait(self.gate_timeout):
+            raise RuntimeError(f"gate timeout: {name}")
+
+    def _finish(self, name):
+        with self._gate_lock:
+            self.finished.setdefault(name, threading.Event()).set()
+
+    def wait_entered(self, name, timeout=2.0):
+        with self._gate_lock:
+            ev = self.entered.setdefault(name, threading.Event())
+        return ev.wait(timeout)
+
+    def wait_finished(self, name, timeout=2.0):
+        with self._gate_lock:
+            ev = self.finished.setdefault(name, threading.Event())
+        return ev.wait(timeout)
+
+    def has_entered(self, name):
+        with self._gate_lock:
+            ev = self.entered.get(name)
+            return bool(ev is not None and ev.is_set())
+
+    def reset_gate(self, name, gate):
+        with self._gate_lock:
+            self.gates[name] = gate
+            self.entered[name] = threading.Event()
+            self.finished[name] = threading.Event()
+
+    def fund_overview_em(self, symbol):
+        self._enter("overview")
+        try:
+            return super().fund_overview_em(symbol)
+        finally:
+            self._finish("overview")
+
+    def fund_open_fund_info_em(self, symbol, indicator=None, period=None):
+        self._enter("nav")
+        try:
+            return super().fund_open_fund_info_em(symbol, indicator=indicator, period=period)
+        finally:
+            self._finish("nav")
+
+    def fund_open_fund_rank_em(self, symbol):
+        self._enter("rank")
+        try:
+            return super().fund_open_fund_rank_em(symbol)
+        finally:
+            self._finish("rank")
+
+    def fund_announcement_personnel_em(self, symbol):
+        self._enter("personnel")
+        try:
+            return super().fund_announcement_personnel_em(symbol)
+        finally:
+            self._finish("personnel")
+
+    def fund_portfolio_hold_em(self, symbol, date):
+        self.holdings_calls.append({"symbol": symbol, "date": date})
+        self._enter("holdings")
+        try:
+            self._check("holdings")
+            return pd.DataFrame(
+                [
+                    {
+                        "股票代码": "600519",
+                        "股票名称": "贵州茅台",
+                        "占净值比例": 9.5,
+                        "季度": "2026Q3",
+                    }
+                ]
+            )
+        finally:
+            self._finish("holdings")
+
+    def fund_announcement_report_em(self, symbol):
+        self.report_calls.append(symbol)
+        self._enter("report")
+        try:
+            self._check("report")
+            return pd.DataFrame(
+                [
+                    {
+                        "公告标题": "2026年第3季度报告",
+                        "公告日期": "2026-10-25",
+                        "报告ID": "R1",
+                    }
+                ]
+            )
+        finally:
+            self._finish("report")
+
+    def fund_portfolio_industry_allocation_em(self, symbol, date):
+        self.industry_calls.append({"symbol": symbol, "date": date})
+        self._enter("industry")
+        try:
+            self._check("industry")
+            return pd.DataFrame(
+                [
+                    {
+                        "行业类别": "制造业",
+                        "占净值比例": 80.0,
+                        "截止时间": "2026-09-30",
+                    }
+                ]
+            )
+        finally:
+            self._finish("industry")
 
 
 # ===================== 纯函数：基本资料 =====================
@@ -830,21 +962,37 @@ def test_provider_dossier_full_facts_caching_reuse_and_rank_shared(monkeypatch, 
 
 
 def test_dossier_cache_capacities_bounded_and_env_configurable(monkeypatch):
-    for name in ("AK_FUND_OVERVIEW_CACHE_MAX", "AK_FUND_RANK_CACHE_MAX", "AK_FUND_NAV_HISTORY_CACHE_MAX"):
+    for name in (
+        "AK_FUND_OVERVIEW_CACHE_MAX",
+        "AK_FUND_RANK_CACHE_MAX",
+        "AK_FUND_NAV_HISTORY_CACHE_MAX",
+        "AK_FUND_HOLDINGS_SUCCESS_CACHE_MAX",
+        "AK_FUND_ANNOUNCEMENTS_CACHE_MAX",
+    ):
         monkeypatch.delenv(name, raising=False)
     from app.providers.akshare_provider import AkshareProvider
     p = AkshareProvider()
     assert p._fund_overview_cache.capacity == 256
     assert p._fund_rank_cache.capacity == 8
     assert p._fund_nav_history_cache.capacity == 128
+    assert p._fund_holdings_success_cache.capacity == 256
+    assert p._fund_announcements_cache.capacity == 256
     monkeypatch.setenv("AK_FUND_OVERVIEW_CACHE_MAX", "2")
     monkeypatch.setenv("AK_FUND_RANK_CACHE_MAX", "3")
     monkeypatch.setenv("AK_FUND_NAV_HISTORY_CACHE_MAX", "4")
+    monkeypatch.setenv("AK_FUND_HOLDINGS_SUCCESS_CACHE_MAX", "5")
+    monkeypatch.setenv("AK_FUND_ANNOUNCEMENTS_CACHE_MAX", "6")
     q = AkshareProvider()
     assert (q._fund_overview_cache.capacity, q._fund_rank_cache.capacity, q._fund_nav_history_cache.capacity) == (2, 3, 4)
+    assert (q._fund_holdings_success_cache.capacity, q._fund_announcements_cache.capacity) == (5, 6)
     for key in ("a", "b", "c"):
         q._fund_overview_cache[key] = (time.time(), {})
     assert len(q._fund_overview_cache) == 2 and "a" not in q._fund_overview_cache
+    for i in range(8):
+        q._fund_holdings_success_cache[f"h{i}"] = (time.time(), {})
+        q._fund_announcements_cache[f"n{i}"] = (time.time(), [])
+    assert len(q._fund_holdings_success_cache) == 5 and "h0" not in q._fund_holdings_success_cache
+    assert len(q._fund_announcements_cache) == 6 and "n0" not in q._fund_announcements_cache
 
 
 @parametrize(
@@ -993,6 +1141,304 @@ def test_disclosure_partial_failures_use_null_not_empty_falsehood(monkeypatch, p
     assert len(d2["disclosure"]["reports"]) == 1
     assert len(d2["disclosure"]["announcements"]) == 2
     assert "ak.fund_portfolio_industry_allocation_em" not in d2["sources"]
+
+
+def test_dossier_budget_and_grace_limits_are_explicit():
+    from app.providers.akshare_provider import (
+        AkshareProvider,
+        FUND_DOSSIER_BUDGET_S,
+        FUND_DOSSIER_GRACE_MAX_AGE_S,
+    )
+
+    assert FUND_DOSSIER_BUDGET_S == 80.0
+    assert FUND_DOSSIER_GRACE_MAX_AGE_S == 24 * 3600
+    p = AkshareProvider()
+    assert p.FUND_DOSSIER_BUDGET_S == 80.0
+    assert p.FUND_DOSSIER_GRACE_MAX_AGE_S == 24 * 3600
+
+
+def test_dossier_independent_legs_start_concurrently_and_rank_after_overview(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    gates = {
+        name: threading.Event()
+        for name in ("overview", "nav", "holdings", "report", "rank", "personnel")
+    }
+    fake = GatedFakeAk(gates=gates)
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    p.FUND_DOSSIER_BUDGET_S = 8.0
+    holder = {}
+    errors = []
+
+    def call():
+        try:
+            holder["d"] = p.get_fund_dossier("110022")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    worker = threading.Thread(target=call, daemon=True)
+    worker.start()
+    try:
+        for leg in ("overview", "nav", "holdings", "report", "personnel"):
+            assert fake.wait_entered(leg, 2.0), f"独立腿未并发启动: {leg}"
+        assert not fake.has_entered("rank"), "overview 未返回前不得启动 rank"
+        gates["overview"].set()
+        assert fake.wait_entered("rank", 2.0), "overview 判定后应立即启动 rank"
+        assert not gates["nav"].is_set() and not gates["holdings"].is_set()
+        assert not gates["report"].is_set() and not gates["personnel"].is_set()
+    finally:
+        for ev in gates.values():
+            ev.set()
+        worker.join(5.0)
+    assert not errors and not worker.is_alive()
+    d = holder["d"]
+    assert d["status"] == "ok" and d["degraded"] is False and d["note"] is None
+    assert d["performance"]["peer"] is not None and d["performance"]["peer"]["group"] == "股票型"
+    assert fake.rank_calls == ["股票型"]
+
+
+def test_dossier_budget_expiry_returns_promptly_and_late_leg_does_not_write_cache(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    release = threading.Event()
+    fake = GatedFakeAk(gates={"holdings": release}, gate_timeout=2.0)
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    p.FUND_DOSSIER_BUDGET_S = 0.2
+    started = time.monotonic()
+    d = p.get_fund_dossier("110022")
+    elapsed = time.monotonic() - started
+    assert 0.15 <= elapsed < 1.0, elapsed
+    assert d["status"] == "partial" and d["degraded"] is True
+    assert d["identity"] is not None and d["performance"] is not None
+    assert d["disclosure"] is not None and d["disclosure"]["holdings"] is None
+    assert d["disclosure"]["industry"] is not None and len(d["disclosure"]["announcements"]) == 2
+    assert any("重仓持股获取超时" in g and "超过 0.2 秒总预算" in g for g in d["gaps"])
+    assert "重仓持股获取失败" not in d["note"]
+    assert not any("该腿使用最近一次成功缓存" in g for g in d["gaps"])
+    assert "cache:ak.fund_portfolio_hold_em" not in d["sources"]
+    assert "110022" not in p._fund_holdings_success_cache
+    snapshot = json.dumps(d, ensure_ascii=False, sort_keys=True)
+    release.set()
+    assert fake.wait_finished("holdings", 2.0)
+    time.sleep(0.1)
+    assert "110022" not in p._fund_holdings_success_cache  # 晚到成功不得回写已返回请求的缓存
+    assert json.dumps(d, ensure_ascii=False, sort_keys=True) == snapshot
+    p.FUND_DOSSIER_BUDGET_S = 5.0
+    d2 = p.get_fund_dossier("110022")
+    assert d2["status"] == "ok" and d2["degraded"] is False and d2["note"] is None
+    assert d2["disclosure"]["holdings"] == {
+        "quarter": "2026Q3",
+        "holdings": [{"code": "600519", "name": "贵州茅台", "weight": 9.5}],
+    }
+    assert "110022" in p._fund_holdings_success_cache
+
+
+def test_dossier_timeout_uses_grace_snapshot_without_refreshing_it(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = GatedFakeAk()
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    d0 = p.get_fund_dossier("110022")
+    assert d0["status"] == "ok"
+    old_ts = p._fund_holdings_success_cache["110022"][0]
+    gate = threading.Event()
+    fake.reset_gate("holdings", gate)
+    p.FUND_DOSSIER_BUDGET_S = 0.2
+    started = time.monotonic()
+    d1 = p.get_fund_dossier("110022")
+    elapsed = time.monotonic() - started
+    assert 0.15 <= elapsed < 1.0, elapsed
+    assert d1["status"] == "partial" and d1["degraded"] is True
+    assert d1["disclosure"]["holdings"] == d0["disclosure"]["holdings"]
+    assert d1["asOf"] == d0["asOf"] == "2026-12-28"
+    assert p._fund_holdings_success_cache["110022"][0] == old_ts
+    gap = next(g for g in d1["gaps"] if "重仓持股获取超时" in g)
+    assert "该腿使用最近一次成功缓存" in gap and "缓存年龄" in gap and "缓存时间" in gap and "北京时间" in gap
+    assert "cache:ak.fund_portfolio_hold_em" in d1["sources"]
+    assert d1["source"] == "akshare"
+    snapshot = json.dumps(d1, ensure_ascii=False, sort_keys=True)
+    gate.set()
+    assert fake.wait_finished("holdings", 2.0)
+    time.sleep(0.1)
+    assert p._fund_holdings_success_cache["110022"][0] == old_ts  # 晚到成功不续龄
+    assert json.dumps(d1, ensure_ascii=False, sort_keys=True) == snapshot
+    p.FUND_DOSSIER_BUDGET_S = 5.0
+    fake.gates.pop("holdings", None)
+    d2 = p.get_fund_dossier("110022")
+    assert d2["status"] == "ok" and d2["degraded"] is False and d2["note"] is None
+    assert all(not s.startswith("cache:") for s in d2["sources"])
+    assert p._fund_holdings_success_cache["110022"][0] > old_ts
+
+
+def test_dossier_uses_24h_grace_snapshot_on_failures_with_age_and_failure_notes_and_recovers(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = GatedFakeAk()
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    d0 = p.get_fund_dossier("110022")
+    assert d0["status"] == "ok"
+    cache_keys = [
+        (p._fund_overview_cache, "110022"),
+        (p._fund_nav_history_cache, "110022"),
+        (p._fund_rank_cache, "股票型"),
+        (p._fund_report_cache, "110022"),
+        (p._fund_holdings_success_cache, "110022"),
+        (p._fund_announcements_cache, "110022"),
+    ]
+    aged_at = time.time() - 7 * 3600
+    for cache, key in cache_keys:
+        cache[key] = (aged_at, cache[key][1])
+    before_ts = {(id(cache), key): cache[key][0] for cache, key in cache_keys}
+    fake.fail = {"overview", "nav", "rank", "holdings", "report", "industry", "personnel"}
+    d1 = p.get_fund_dossier("110022")
+    assert d1["status"] == "partial" and d1["degraded"] is True
+    assert d1["identity"] == d0["identity"]
+    assert d1["performance"] == d0["performance"]
+    assert d1["disclosure"] == d0["disclosure"]
+    assert d1["asOf"] == "2026-12-28" and d1["source"] == "akshare"
+    assert d1["sources"] == [
+        "cache:ak.fund_overview_em",
+        "cache:ak.fund_open_fund_info_em",
+        "cache:ak.fund_open_fund_rank_em",
+        "cache:ak.fund_portfolio_hold_em",
+        "cache:ak.fund_announcement_report_em",
+        "cache:ak.fund_portfolio_industry_allocation_em",
+        "cache:ak.fund_announcement_personnel_em",
+    ]
+    cached_gaps = [g for g in d1["gaps"] if "该腿使用最近一次成功缓存" in g]
+    assert len(cached_gaps) == 6 and len(d1["gaps"]) == 6
+    for text in (
+        "基本资料获取失败",
+        "净值走势获取失败",
+        "同类收益表获取失败",
+        "重仓持股获取失败",
+        "定期报告与行业配置获取失败",
+        "人事公告获取失败",
+    ):
+        assert any(text in g and "该腿使用最近一次成功缓存" in g for g in cached_gaps), text
+    for g in cached_gaps:
+        assert "缓存年龄" in g and "缓存时间" in g and "北京时间" in g
+    assert any(re.search(r"缓存年龄 252\d\d 秒", g) for g in cached_gaps)
+    for cache, key in cache_keys:
+        assert cache[key][0] == before_ts[(id(cache), key)]  # 失败回退不写入、不续龄
+    assert d1["note"] and "基本资料获取失败" in d1["note"]
+
+    fake.fail = set()
+    fake.overview_row = _overview(**{"基金简称": "恢复后的消费基金"})
+    d2 = p.get_fund_dossier("110022")
+    assert d2["status"] == "ok" and d2["degraded"] is False and d2["note"] is None
+    assert d2["identity"]["name"] == "恢复后的消费基金"
+    assert d2["sources"] == [
+        "ak.fund_overview_em",
+        "ak.fund_open_fund_info_em",
+        "ak.fund_open_fund_rank_em",
+        "ak.fund_portfolio_hold_em",
+        "ak.fund_announcement_report_em",
+        "ak.fund_portfolio_industry_allocation_em",
+        "ak.fund_announcement_personnel_em",
+    ]
+    for cache, key in cache_keys:
+        assert cache[key][0] > before_ts[(id(cache), key)]
+
+
+def test_dossier_ignores_grace_snapshot_older_than_24h_and_does_not_refresh(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = GatedFakeAk()
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    assert p.get_fund_dossier("110022")["status"] == "ok"
+    cache_keys = [
+        (p._fund_overview_cache, "110022"),
+        (p._fund_nav_history_cache, "110022"),
+        (p._fund_rank_cache, "股票型"),
+        (p._fund_report_cache, "110022"),
+        (p._fund_holdings_success_cache, "110022"),
+        (p._fund_announcements_cache, "110022"),
+    ]
+    aged_at = time.time() - (mod.FUND_DOSSIER_GRACE_MAX_AGE_S + 60)
+    for cache, key in cache_keys:
+        cache[key] = (aged_at, cache[key][1])
+    before_ts = {(id(cache), key): cache[key][0] for cache, key in cache_keys}
+    fake.fail = {"overview", "nav", "rank", "holdings", "report", "industry", "personnel"}
+    d = p.get_fund_dossier("110022")
+    assert d["status"] == "unavailable" and d["degraded"] is True
+    assert d["identity"] is None and d["performance"] is None and d["disclosure"] is None
+    assert d["asOf"] is None and d["sources"] == []
+    assert all("该腿使用最近一次成功缓存" not in g for g in d["gaps"])
+    assert len(d["gaps"]) == 6
+    for text in (
+        "基本资料获取失败",
+        "净值走势获取失败",
+        "重仓持股获取失败",
+        "定期报告与行业配置获取失败",
+        "人事公告获取失败",
+    ):
+        assert text in d["note"]
+    for cache, key in cache_keys:
+        assert cache[key][0] == before_ts[(id(cache), key)]
+
+
+def test_holdings_and_announcements_cache_success_and_use_grace_on_failure(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = GatedFakeAk(fail={"holdings", "personnel"})
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    d1 = p.get_fund_dossier("110022")
+    assert d1["status"] == "partial" and d1["degraded"] is True
+    assert "110022" not in p._fund_holdings_success_cache
+    assert "110022" not in p._fund_announcements_cache
+    assert d1["disclosure"]["holdings"] is None
+    assert "重仓持股获取失败" in d1["note"] and "人事公告获取失败" in d1["note"]
+
+    fake.fail = set()
+    d2 = p.get_fund_dossier("110022")
+    assert d2["status"] == "ok" and d2["degraded"] is False and d2["note"] is None
+    assert d2["disclosure"]["holdings"] == {
+        "quarter": "2026Q3",
+        "holdings": [{"code": "600519", "name": "贵州茅台", "weight": 9.5}],
+    }
+    assert len(d2["disclosure"]["announcements"]) == 2
+    assert "110022" in p._fund_holdings_success_cache
+    assert "110022" in p._fund_announcements_cache
+    h_ts = p._fund_holdings_success_cache["110022"][0]
+    a_ts = p._fund_announcements_cache["110022"][0]
+
+    fake.fail = {"holdings", "personnel"}
+    d3 = p.get_fund_dossier("110022")
+    assert d3["status"] == "partial" and d3["degraded"] is True
+    assert d3["disclosure"]["holdings"] == d2["disclosure"]["holdings"]
+    assert d3["disclosure"]["announcements"] == d2["disclosure"]["announcements"]
+    assert "cache:ak.fund_portfolio_hold_em" in d3["sources"]
+    assert "cache:ak.fund_announcement_personnel_em" in d3["sources"]
+    assert p._fund_holdings_success_cache["110022"][0] == h_ts
+    assert p._fund_announcements_cache["110022"][0] == a_ts
+    assert any("重仓持股获取失败" in g and "该腿使用最近一次成功缓存" in g for g in d3["gaps"])
+    assert any("人事公告获取失败" in g and "该腿使用最近一次成功缓存" in g for g in d3["gaps"])
+
+
+def test_report_industry_partial_failure_uses_cached_full_report_when_available(monkeypatch, patched_limiter_env):
+    mod = patched_limiter_env
+    fake = GatedFakeAk()
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    p = mod.AkshareProvider()
+    d0 = p.get_fund_dossier("110022")
+    assert d0["status"] == "ok"
+    cached = p._fund_report_cache["110022"][1]
+    p._fund_report_cache["110022"] = (time.time() - p.FUND_REPORT_TTL - 60.0, cached)
+    old_ts = p._fund_report_cache["110022"][0]
+    fake.fail = {"industry"}
+    d1 = p.get_fund_dossier("110022")
+    assert d1["status"] == "partial" and d1["degraded"] is True
+    assert d1["disclosure"]["reports"] == d0["disclosure"]["reports"]
+    assert d1["disclosure"]["industry"] == d0["disclosure"]["industry"]
+    assert any(
+        "行业配置获取失败（get_fund_report）：industry blocked" in g
+        and "该腿使用最近一次成功缓存" in g
+        for g in d1["gaps"]
+    )
+    assert "cache:ak.fund_announcement_report_em" in d1["sources"]
+    assert "cache:ak.fund_portfolio_industry_allocation_em" in d1["sources"]
+    assert p._fund_report_cache["110022"][0] == old_ts
 
 
 # ===================== 接口 / 序列化 =====================

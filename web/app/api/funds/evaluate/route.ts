@@ -17,10 +17,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "refresh 必须是布尔值" }, { status: 400 });
   }
   try {
-    const { snapshotId, reused } = await evaluateFund(code, { refresh: body?.refresh === true });
+    const { snapshotId, reused, outcome } = await evaluateFund(code, { refresh: body?.refresh === true });
     const view = await getFundEvaluationById(snapshotId);
     if (!view) return NextResponse.json({ error: "评估快照写入后无法读取" }, { status: 500 });
-    return NextResponse.json({ ok: true, snapshotId, reused, view });
+    return NextResponse.json({ ok: true, snapshotId, reused, outcome, view });
   } catch (e) {
     const message = e instanceof Error ? e.message : "基金评估失败";
     // 取数失败属于上游不可用，明确用 502，避免前端误认为参数错误。

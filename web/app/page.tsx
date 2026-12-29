@@ -36,13 +36,16 @@ function fmtTime(value: string | null): string {
 
 export default async function Home() {
   let profile: InvestorProfile = DEFAULT_PROFILE;
+  let profileDegraded = false;
   let positions: FundPositionView[] = [];
   let evaluations: FundEvaluationSummary[] = [];
   const errors: string[] = [];
 
   try {
     profile = await getInvestorProfile();
+    profileDegraded = Boolean(profile.degraded);
   } catch (e) {
+    profileDegraded = true;
     errors.push(e instanceof Error ? e.message : "个人档案加载失败");
   }
   try {
@@ -56,11 +59,13 @@ export default async function Home() {
     errors.push(e instanceof Error ? e.message : "评估快照加载失败");
   }
 
-  const missingProfile = [
-    profile.investmentHorizon ? null : "投资期限",
-    profile.riskTolerance ? null : "风险承受",
-    profile.maxDrawdownPct === null ? "可承受最大回撤" : null,
-  ].filter((x): x is string => Boolean(x));
+  const missingProfile = profileDegraded
+    ? []
+    : [
+        profile.investmentHorizon ? null : "投资期限",
+        profile.riskTolerance ? null : "风险承受",
+        profile.maxDrawdownPct === null ? "可承受最大回撤" : null,
+      ].filter((x): x is string => Boolean(x));
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-8">
@@ -106,23 +111,23 @@ export default async function Home() {
             编辑个人档案 →
           </Link>
         </div>
-        {profile.degraded && (
+        {profileDegraded && (
           <p className="mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            档案读取异常，当前按默认值展示；这不代表你没有填写条件，请以个人档案页为准。
+            个人档案本次读取异常：不把默认值当作你已确认的条件，无法完成档案适配。请刷新页面重试；持仓记录仍独立可用。
           </p>
         )}
         <dl className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-xs text-zinc-500">投资期限</dt>
-            <dd>{profile.investmentHorizon ? HORIZON_LABEL[profile.investmentHorizon] ?? profile.investmentHorizon : "未填写"}</dd>
+            <dd>{profileDegraded ? "读取失败，暂不能确认" : profile.investmentHorizon ? HORIZON_LABEL[profile.investmentHorizon] ?? profile.investmentHorizon : "未填写"}</dd>
           </div>
           <div>
             <dt className="text-xs text-zinc-500">风险承受</dt>
-            <dd>{profile.riskTolerance ? RISK_LABEL[profile.riskTolerance] ?? profile.riskTolerance : "未填写"}</dd>
+            <dd>{profileDegraded ? "读取失败，暂不能确认" : profile.riskTolerance ? RISK_LABEL[profile.riskTolerance] ?? profile.riskTolerance : "未填写"}</dd>
           </div>
           <div>
             <dt className="text-xs text-zinc-500">可承受最大回撤（历史口径）</dt>
-            <dd>{profile.maxDrawdownPct === null ? "未填写" : `${profile.maxDrawdownPct}%`}</dd>
+            <dd>{profileDegraded ? "读取失败，暂不能确认" : profile.maxDrawdownPct === null ? "未填写" : `${profile.maxDrawdownPct}%`}</dd>
           </div>
         </dl>
         {missingProfile.length > 0 && (
@@ -145,7 +150,7 @@ export default async function Home() {
       <section className="mt-4 rounded-lg border border-zinc-200 p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold">最近评估快照</h2>
-          <span className="text-xs text-zinc-500">最多显示 12 条，按生成时间倒序</span>
+          <span className="text-xs text-zinc-500">最多显示 12 条，按最近核验时间倒序</span>
         </div>
         {evaluations.length === 0 ? (
           <p className="mt-3 text-sm text-zinc-500">还没有保存的评估。从上方搜索一只基金，在详情页生成第一份快照。</p>
@@ -162,6 +167,8 @@ export default async function Home() {
                   {item.asOf ?? "未知"}
                   {" · 生成于 "}
                   {fmtTime(item.createdAt)}
+                  {" · 最近核验 "}
+                  {fmtTime(item.verifiedAt)}
                 </span>
               </li>
             ))}

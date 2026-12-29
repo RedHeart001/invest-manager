@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { FUND_CODE_RE } from "@/lib/fund-portfolio";
+import { FUND_CODE_RE, FundPositionValidationError } from "@/lib/fund-portfolio";
 import { deleteFundPosition, listFundPositions, saveFundPosition } from "@/lib/fund-positions";
 import { checkRequestOrigin } from "@/lib/request-origin";
 
@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     return NextResponse.json({ items: await listFundPositions() });
-  } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "持仓读取失败" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "持仓读取失败，请稍后重试" }, { status: 500 });
   }
 }
 
@@ -21,7 +21,11 @@ export async function PUT(req: NextRequest) {
   try {
     return NextResponse.json({ ok: true, item: await saveFundPosition(body) });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "持仓保存失败" }, { status: 400 });
+    if (e instanceof FundPositionValidationError) {
+      return NextResponse.json({ error: e.message }, { status: 400 });
+    }
+    // 数据库等运行错误不是用户输入问题，不回 400；不向客户端泄露底层错误细节。
+    return NextResponse.json({ error: "持仓保存失败，请稍后重试" }, { status: 500 });
   }
 }
 
@@ -33,7 +37,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const count = await deleteFundPosition(code);
     return NextResponse.json({ ok: true, count });
-  } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "持仓删除失败" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "持仓删除失败，请稍后重试" }, { status: 500 });
   }
 }

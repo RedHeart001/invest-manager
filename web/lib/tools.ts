@@ -20,8 +20,9 @@ import {
   getLatestFundEvaluation,
   viewSnapshot,
   type FundEvaluationView,
+  type FundEvaluationOutcome,
 } from "./fund-evaluation";
-import { isFundCode } from "./fund-facts";
+import { FUND_METHODOLOGY_VERSION, isFundCode } from "./fund-facts";
 import { listFundPositions } from "./fund-positions";
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
@@ -720,7 +721,7 @@ const FUND_SUITABILITY_TEXT: Record<string, string> = {
 };
 
 /** 给 LLM 的证据包：快照引用 + 服务端已算好的事实/缺口/适配，不发送整份原始披露。 */
-function fundEvidence(view: FundEvaluationView, reused?: boolean) {
+function fundEvidence(view: FundEvaluationView, outcome?: FundEvaluationOutcome) {
   const identity = view.dossier.identity;
   const performance = view.dossier.performance;
   const disclosure = view.dossier.disclosure;
@@ -729,8 +730,10 @@ function fundEvidence(view: FundEvaluationView, reused?: boolean) {
     evidenceUrl: `/funds/${view.code}?snapshot=${view.id}`,
     code: view.code,
     methodologyVersion: view.methodologyVersion,
+    methodologyCurrent: view.methodologyVersion === FUND_METHODOLOGY_VERSION,
     createdAt: view.createdAt,
-    ...(reused === undefined ? {} : { reused }),
+    verifiedAt: view.verifiedAt,
+    ...(outcome === undefined ? {} : { outcome, reused: outcome === "reused" }),
     asOf: view.dossier.asOf,
     assessment: view.assessment,
     suitability: view.suitability,
@@ -811,15 +814,20 @@ async function toolSearchFunds(args: { q?: unknown; limit?: unknown }): Promise<
 async function toolEvaluateFund(args: { code?: unknown; refresh?: unknown }): Promise<ToolResult> {
   const code = String(args.code ?? "").trim();
   if (!isFundCode(code)) return { ok: false, summary: "基金代码必须是 6 位数字" };
-  const { snapshotId, reused } = await evaluateFund(code, { refresh: args.refresh === true });
+  const { snapshotId, outcome } = await evaluateFund(code, { refresh: args.refresh === true });
   const view = await getFundEvaluationById(snapshotId);
   if (!view) return { ok: false, summary: "评估快照写入后无法读取，请重试" };
   const dataStatus = view.assessment.status === "insufficient" ? "数据不足" : view.assessment.status === "partial" ? "资料部分可用" : "资料可用";
   const fit = FUND_SUITABILITY_TEXT[view.suitability.status] ?? view.suitability.status;
+  const action = outcome === "reused"
+    ? "本次复用近期快照"
+    : outcome === "created"
+      ? "本次新保存快照"
+      : "数据源事实与已有快照相同，仅更新最近核验时间";
   return {
     ok: true,
-    summary: `评估快照 ${view.id}（${dataStatus}；适配：${fit}${reused ? "；本次复用近期快照" : ""}）`,
-    data: fundEvidence(view, reused),
+    summary: `评估快照 ${view.id}（${dataStatus}；适配：${fit}；${action}；生成于 ${view.createdAt}，最近核验 ${view.verifiedAt}）`,
+    data: fundEvidence(view, outcome),
   };
 }
 
@@ -837,9 +845,12 @@ async function toolGetFundEvaluation(args: { code?: unknown; snapshotId?: unknow
   }
   if (!view) return { ok: false, summary: "暂无已保存的评估快照，请先调用 evaluate_fund 生成" };
   const fit = FUND_SUITABILITY_TEXT[view.suitability.status] ?? view.suitability.status;
+  const outdated = view.methodologyVersion !== FUND_METHODOLOGY_VERSION
+    ? "；注意：该快照使用旧评估口径，仅可参考，请调用 evaluate_fund（refresh=true）重新核验后再给建议"
+    : "";
   return {
     ok: true,
-    summary: `读取评估快照 ${view.id}（适配：${fit}；适配按当前档案/持仓重算，事实仍为该快照）`,
+    summary: `读取评估快照 ${view.id}（适配：${fit}；生成于 ${view.createdAt}，最近核验 ${view.verifiedAt}；适配按当前档案/持仓重算，事实仍为该快照）${outdated}`,
     data: fundEvidence(view),
   };
 }

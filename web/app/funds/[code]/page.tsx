@@ -4,10 +4,12 @@ import FundDecisionClient from "@/app/components/FundDecisionClient";
 import {
   getFundEvaluationById,
   getLatestFundEvaluation,
+  type FundEvaluationView,
   viewSnapshot,
 } from "@/lib/fund-evaluation";
 import { isFundCode } from "@/lib/fund-facts";
 import { listFundPositions } from "@/lib/fund-positions";
+import type { FundPositionView } from "@/lib/fund-portfolio";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +25,44 @@ export default async function FundPage({ params, searchParams }: PageProps) {
   const rawSnapshot = sp.snapshot;
   const snapshotId = typeof rawSnapshot === "string" ? rawSnapshot.trim() : "";
 
-  let view = null;
+  let view: FundEvaluationView | null = null;
+  let snapshotError: string | null = null;
   if (snapshotId) {
-    const found = await getFundEvaluationById(snapshotId);
-    // 深链必须指向该基金自己的快照；否则不展示错配证据。
-    if (!found || found.code !== code) notFound();
-    view = found;
+    try {
+      const found = await getFundEvaluationById(snapshotId);
+      // 深链必须指向该基金自己的快照；否则不展示错配证据。
+      if (!found || found.code !== code) {
+        snapshotError = "指定的评估快照不存在或不属于这只基金，未展示该快照。你仍可点击“生成评估”重新取数。";
+      } else {
+        view = found;
+      }
+    } catch (e) {
+      snapshotError = `评估快照读取或校验失败：${e instanceof Error ? e.message : "未知错误"}。未展示该快照；可重新取数生成。`;
+    }
   } else {
-    const row = await getLatestFundEvaluation(code);
-    if (row) view = await viewSnapshot(row);
+    try {
+      const row = await getLatestFundEvaluation(code);
+      if (row) view = await viewSnapshot(row);
+    } catch (e) {
+      snapshotError = `最近评估快照读取或校验失败：${e instanceof Error ? e.message : "未知错误"}。未展示该快照；可重新取数生成。`;
+    }
   }
-  const positions = await listFundPositions();
-  return <FundDecisionClient code={code} initialView={view} positions={positions} />;
+
+  let positions: FundPositionView[] = [];
+  let positionsError: string | null = null;
+  try {
+    positions = await listFundPositions();
+  } catch (e) {
+    positionsError = `持仓读取失败：${e instanceof Error ? e.message : "未知错误"}；持仓区为空仅表示本次未加载，不代表没有持仓。`;
+  }
+
+  return (
+    <FundDecisionClient
+      code={code}
+      initialView={view}
+      positions={positions}
+      snapshotError={snapshotError}
+      positionsError={positionsError}
+    />
+  );
 }

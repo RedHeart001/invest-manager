@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import type { FundPositionView } from "@/lib/fund-portfolio";
+import { beijingDateOf } from "@/lib/time";
 
 type Props = { initialItems: FundPositionView[]; onChanged?: () => void };
 
@@ -43,7 +44,10 @@ export default function FundPositionPanel({ initialItems, onChanged }: Props) {
     setCode(item.code);
     setShares(String(item.shares));
     setAvgCost(item.avgCost == null ? "" : String(item.avgCost));
-    setConfirmedAt(item.confirmedAt.slice(0, 10));
+    // 库里的 confirmedAt 是 UTC 瞬间；“YYYY-MM-DD”必须按北京日界回填，不能用 UTC 日期。
+    // 例如 2026-12-29T00:00:00+08:00 存为 2026-12-28T16:00:00Z，取 UTC 会少一天。
+    const stored = new Date(item.confirmedAt);
+    setConfirmedAt(Number.isNaN(stored.getTime()) ? todayBeijing() : beijingDateOf(stored));
     setNote(item.note ?? "");
     setError(null); setMessage(null);
   }

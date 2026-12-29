@@ -13,11 +13,13 @@
 
 > ⚠️ **11-28 计数追加（只增这一行；上面两句「36 条」与「现已有 36 条」一律不回改）**＝该轮新增 **C37–C41** 作为第六批，全部来自 CR10 的同步与出网系列（C37 出网按源族、CR10 W1；C38 名单唯一可发布源 fail-closed、W2；C39 自动补试有界、W3；C40 `collecting` 非终态＋幂等收尾＋失败上屏、CR10-49／51／W4；C41 运行态持久化与恢复优先级、CR10-52）。与 C35／C36 同样独立成批、不回头改编号。12-29 已追加 C42–C44，**现值读 C1–C44**。
 
-> **速览**：改代码前必查本文件。§A 是不得回退的工程约束（C1–C34 按来源审查轮次分五批，另加跨层的 C35–C44）；§B 是跨服务/跨语言契约坑（两侧各自解析的参数最易静默出错）；§C 是数据源与外部依赖的实测事实（转债 C-1 / 依赖定版 C-2 / 港股 C-3 / 主备源矩阵 C-4 / 请求扇出 C-5）；§D 是部署与容器化约束。
+> ⚠️ **12-29 晚间计数追加（只增这一行；上面「现值读 C1–C44」保留为当轮记录）**＝同日晚间基金体验修复新增 **C45**（独立成批，不改前 44 条正文与编号），**现值读 C1–C45**。
+
+> **速览**：改代码前必查本文件。§A 是不得回退的工程约束（C1–C34 按来源审查轮次分五批，另加跨层的 C35–C45）；§B 是跨服务/跨语言契约坑（两侧各自解析的参数最易静默出错）；§C 是数据源与外部依赖的实测事实（转债 C-1 / 依赖定版 C-2 / 港股 C-3 / 主备源矩阵 C-4 / 请求扇出 C-5）；§D 是部署与容器化约束。
 
 > **2026-12-29 当前主线**：基金决策只评价 C44 所列场外基金范围；其余历史全资产、股票、五角色研报与旧资讯条目继续约束仍保留的兼容代码，**不代表当前一级入口或基金聊天工具**。通用工程、跨服务契约与部署约束同样适用于基金主线。
 
-## A. 工程约束（C1–C44，不得回退）
+## A. 工程约束（C1–C45，不得回退）
 
 ### 第一批（C1–C17，来自 CR1 / CR2 / 缺陷修复）
 
@@ -196,6 +198,22 @@
 >
 > **守护位置**：`web/lib/fund-facts.ts`、`web/lib/fund-evaluation.ts`、`web/lib/fund-portfolio.ts`、`web/lib/fund-positions.ts`、`web/lib/fund-evaluation.test.ts`、`web/lib/fund-portfolio.test.ts`、`data-service/app/fund_dossier.py`、`data-service/tests/test_fund_dossier.py`；聊天只注入 `FUND_TOOLS` 与档案工具见 §B「网关工具集分套」。
 
+### 第九批（C45，基金快照核验与缺口显式，2026-12-29 晚）
+
+> **C45 基金评估不得用陈旧、部分或降级的快照冒充已核验事实，缓存与读取失败不得静默补默认值（2026-12-29 晚立）**
+>
+> **快照门禁**：Web 仅当最新快照同时满足「当前方法版本 `fund-facts-v1`、事实状态 `ok`、核验时间 `verifiedAt` 距当前不少于 0 且小于 6 小时、`asOf` 未过期」时才复用；`partial`／`insufficient`、旧方法版本、过期或未来核验时间一律不得复用。用户刷新传 `refresh=true`，不得被缓存拦截。响应 `outcome` 只取 `reused`／`created`／`verified`，复用返回 `reused:true`。同 hash 只刷新 `verifiedAt`，不改 `createdAt`；不同事实（含缺口或缓存年龄变化）新建历史快照，不删除旧行。详情页深链不存在、错配、读取异常或旧方法时不得把旧评估当当前结论展示。
+>
+> **事实与档案**：`assertFundDossier` 必须深度校验嵌套结构与数值／日期（不是只查顶层对象）；坏载荷不得落库或穿透页面。读取档案失败或 `profile.degraded=true` 时，适配一律把期限／风险／回撤作为不可确认并返回 `profile` 阻碍，不以默认值补成 `needs_information` 或可讨论；界面三字段明示读取失败。持仓为空仍不等于确认零持仓。
+>
+> **DS 预算与缓存回退**：`get_fund_dossier` 总等待预算 80 秒（六腿中五独立腿并发，分类后派生同类腿），到期返回，不等待后台线程；只有预算内完成且响应未关闭的结果可回写成功缓存。单腿失败或超时只可用不超过 24 小时（`FUND_DOSSIER_GRACE_MAX_AGE_S=24*3600`）的最近成功值，并在 `gaps`／`note`／`sources` 显式写原因、缓存年龄、缓存时间（北京时间）及 `cache:<api>` 来源，整体 `status=partial`、`degraded=true`；超过 24 小时不得使用。失败／超时／晚到不续期成功缓存，缓存时间不是事实日期；后台晚到线程不得写缓存或响应。
+>
+> **接口与日期**：持仓写接口只把输入校验失败（`FundPositionValidationError`）回 400，数据库及未知异常回通用 500 且不泄漏原始信息；GET／DELETE 同样脱敏。评估取数失败回 502，其余未知错误 500；跨站 origin 拒绝 403 不等于鉴权。持仓确认日期的库值是 UTC 瞬间，编辑回填必须按北京时间日界，提交为选定日期 `T00:00:00+08:00`，禁止直接截取 UTC 日期。
+>
+> **为什么**：这些是事实可信度与失败可见性的边界：旧方法、部分事实、超龄缓存、降级档案若被当作完整新事实，条件式建议会建立在错误前提上；把 DB 故障说成输入错误、把 UTC 前一天写回，都会让用户看到错误数据却以为已保存。
+>
+> **守护位置 / 测试**：`web/lib/fund-evaluation.ts`、`web/lib/fund-facts.ts`、`web/lib/fund-portfolio.ts`、`web/app/components/FundDecisionClient.tsx`、`web/app/components/FundPositionPanel.tsx`、`web/app/funds/[code]/page.tsx`、`web/app/api/funds/{evaluate,positions}/route.ts`、`data-service/app/providers/akshare_provider.py`；`web/lib/fund-evaluation.test.ts`、`web/lib/fund-evaluation-service.test.ts`、`web/app/api/funds/evaluate/route.test.ts`、`web/app/api/funds/positions/route.test.ts`、`web/app/components/FundDecisionClient.test.tsx`、`web/app/components/FundPositionPanel.test.tsx`、`web/app/funds/[code]/page.test.tsx`、`web/app/page.test.tsx`、`data-service/tests/test_fund_dossier.py`（60 项）。
+
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成
 > **头部专用**：`web/lib/kline.ts:311-340` 的头部缺口分支确实双判（成功写 `lastChecked`、失败/空响应写 `lastFailed`）；
@@ -241,7 +259,8 @@
 | **provider 边界必须归一异常，chain 不许泛捕（11-13 CR10-28）** | `chain_call` 只捕 `(ProviderError, ProviderNotSupported)`（`chain.py:28`）⇒ provider 裸抛 requests 原始异常会掀掉整个降级循环。真链现查＝`fund=[akshare, tencent, sina]`、`us=[openbb, tencent, sina]`（腾讯**非末源**，逃逸吃掉下一源）；`stock`/`hk` 腾讯是末源 ⇒ 表现为端点崩 | **规则：① 每家 provider 在自己的 I/O 边界把网络/HTTP/非法 JSON 归一为 `ProviderError` 并 `from e` 留因；② 归一只包 I/O＋载荷提取，字段映射与 candle 构造留在包外；③ 不许在 `chain.py` 泛捕 `Exception`，也不许在 provider 边界宽抓——桩与调用方用 `AssertionError` 表达"不该发请求"，宽抓会掩盖编程错误；④ 异常类必须导入期绑定（`from requests.exceptions import RequestException`），因为离线套件把模块的 `requests` 名换成只有 `get` 的替身。** 落地＝`tencent_provider.py:158-171` `_as_provider_error` ＋三处 `with`（`:177`／`:226`／`:355`）；尺＝`tests/test_cr10_28_tencent_error_normalization.py` ⑦ 三枚（**既有套件挡不住宽抓**，D2 钻实测三套仍全绿）。明细＝[history/2026-11-13-cr10-28-腾讯异常归一.md](history/2026-11-13-cr10-28-腾讯异常归一.md) |
 | **`/api/news/ingest` 的两个可选诊断字段（2026-12-12 批 2）** | `sourceFailures?: [{source, reason}]` 与 `startedAt?: ISO` 由 DS `hotspot/pipeline.py` 送出、Web `app/api/news/ingest/route.ts` 收；前者落 `CollectionRun.countsJson.sourceFailures` 并上屏「本期来源失败」，后者落 `CollectionRun.startedAt`。**两侧语义必须一致：缺省＝「不知道」，不是「没有」**——Web 侧据 `startedAtSource: "payload" \| "unknown"` 决定是否展示耗时，DS 侧不送时不出现这两个键（不送空数组、不送空串） | 这两个字段是**诊断数据**：Web 侧形状不对时丢弃并照常落库，**绝不 400**（把「字段坏了」升级成「整批资讯没落库」是拿主链陪葬）。反向约束在 DS：`sourceFailures` 与给人看的 `missing` 文案同源同处（`merge_news` 里由同一份 `attempts` 派生），改一处必须同时看另一处；`startedAt` 必须是**采集区间起点**（`run_pipeline` 的 `started`），拿「Web 处理回调的时刻」冒充会让账本耗时少算几个数量级。两侧断言：DS `tests/test_news_brief.py` ⑦⑧、Web `web/app/api/news/routes.test.ts` 与 `web/lib/news-ingest.test.ts` |
 | **网关工具集分套，数目不同（2026-12-12；2026-12-29 基金收口改基线）** | `AGENT_TOOLS` 仍保留历史 L1/L2 九枚（兼容旧接口与测试，不再发给聊天 LLM）；聊天实际注入的是 `FUND_TOOLS`（`search_funds`／`evaluate_fund`／`get_fund_evaluation`／`get_fund_positions` 四枚）＋显式追加的 `PROFILE_TOOL`（`update_investor_profile`）＋`load_skill`；基金专注聊天不注入 MCP、旧行情/研报工具。`/api/tools/status` 的 `namespaces.builtin` 只数列当前聊天实际暴露的 `FUND_TOOLS`，现为 **4**，不含档案工具。 | 任何"工具总数"断言都要说清是哪一份：`web/lib/gateway.test.ts` 与 `web/scripts/test-p6.mjs` 锁基金四枚与 `builtin=4`，`web/app/api/chat/route.test.ts` 守卫聊天只发基金四工具与档案，不含 `get_quote`／`get_fund_report`／`deep_research`；技能按推荐工具与基金工具名的交集过滤，只有改写后的 `fund-report-analysis` 进入聊天。`FUND_TOOLS` 独立注册，不拼进 `AGENT_TOOLS`，避免改旧兼容基线；旧页面路由保留可达不等于旧工具重新暴露 |
-| **`/fund/dossier` 事实契约（2026-12-29）** | 顶层键固定 `code/asOf/status/degraded/note/source/identity/performance/disclosure/gaps/sources`；业绩 basis 为 `dividend_reinvested_nav_growth`（日增长率链式复权），`maxDrawdownPct` 为正的跌幅百分点，1y 窗口 spanDays<365 时年化为 `null`；`supported=false` 仍返回真实单位净值业绩与 `status=ok`，但 `peer=null` 且有 gap；单腿失败写 `gaps/note` 不阻塞其余事实，Provider 整体失败返回 200＋`status=unavailable`；非法代码 400 | Web 必须经 `assertFundDossier` 校验后再落快照；`web/lib/ds-contract.ts` 登记为未采现场契约快照（以 DS 52 枚单测与 Web `assertFundDossier` 守护，需人工窗口真实数据重采）；data-service 不写 `FundEvaluation`／`FundPosition`，业务库只由 Web 写。快照去重键 `(code,methodologyVersion,inputHash)`，事实只存一次，适配随当前档案与持仓重算 |
+| **`/fund/dossier` 事实契约（2026-12-29）** | 顶层键固定 `code/asOf/status/degraded/note/source/identity/performance/disclosure/gaps/sources`；业绩 basis 为 `dividend_reinvested_nav_growth`（日增长率链式复权），`maxDrawdownPct` 为正的跌幅百分点，1y 窗口 spanDays<365 时年化为 `null`；`supported=false` 仍返回真实单位净值业绩与 `status=ok`，但 `peer=null` 且有 gap；单腿失败写 `gaps/note` 不阻塞其余事实，Provider 整体失败返回 200＋`status=unavailable`；非法代码 400 | Web 必须经 `assertFundDossier` 深度校验后再落快照；`web/lib/ds-contract.ts` 登记为未采现场契约快照（以 DS 60 项单测与 Web `assertFundDossier` 守护，需人工窗口真实数据重采）；data-service 不写 `FundEvaluation`／`FundPosition`，业务库只由 Web 写。快照去重键 `(code,methodologyVersion,inputHash)`，事实只存一次，适配随当前档案与持仓重算 |
+| **`/fund/dossier` 降级与校验现值补充（2026-12-29 晚）** | `get_fund_dossier` 总等待预算 80s，六腿并发（rank 依赖 overview 分类）；响应不得等后台慢腿。单腿失败／超时可用 ≤24h 最近成功缓存兜底并显式记原失败原因、缓存年龄与北京时间，`sources` 追加 `cache:<api>`，整体 `partial/degraded=true`；超过 24h 不用；失败／超时／晚到不续期，晚到结果不得回写；缓存龄不是 `asOf`。成功优先当场写缓存，其他事实仍来自真实响应。Web 深度校验拒绝坏结构，不写入或展示为当前快照 | DS `tests/test_fund_dossier.py` 60 项锁预算、并发、晚到闸门、缓存年龄边界与降级字段；Web `fund-facts` 深度校验、评估服务复用/核验/坏载荷测试；真实上游缺口时页面显式显示来源与缺口。守护见 C45 |
 
 **新增跨语言/跨服务参数的通用规则**：凡是跨进程传递、且两侧各自解析的参数（日期、代码前缀、枚举值），**必须在两侧都写断言**——一侧写错而另一侧静默回落，是本项目已发生两次的错误模式（V1、CR7-2）。
 

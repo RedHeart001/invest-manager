@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   FUND_STALE_DAYS,
+  assertFundDossier,
   assessFundDossier,
   assessFundSuitability,
   freshnessOf,
@@ -131,5 +132,126 @@ describe("条件适配", () => {
     expect(isFundCode("110022")).toBe(true);
     expect(isFundCode("1100")).toBe(false);
     expect(isFundCode(110022)).toBe(false);
+  });
+});
+
+describe("事实边界严格校验", () => {
+  const parse = (mutate: (d: any) => void) => {
+    const raw = structuredClone(dossier()) as any;
+    mutate(raw);
+    return () => assertFundDossier(raw, "110022");
+  };
+
+  it("完整事实通过校验并原样返回", () => {
+    const raw = dossier();
+    expect(assertFundDossier(raw, "110022")).toEqual(raw);
+  });
+
+  it("顶层结构、代码、状态与缺失可空字段均拒绝", () => {
+    expect(() => assertFundDossier(null, "110022")).toThrow("基金事实响应不是对象");
+    expect(() => assertFundDossier([], "110022")).toThrow("基金事实响应不是对象");
+    expect(() => assertFundDossier(dossier(), "110020")).toThrow("基金事实响应的代码与请求不一致");
+    expect(parse((d) => { d.status = "weird"; })).toThrow("基金事实响应状态无法识别");
+    expect(parse((d) => { delete d.gaps; })).toThrow("基金事实响应缺少缺口或来源清单");
+    expect(parse((d) => { d.sources = [1]; })).toThrow(/sources\[0\]/);
+    expect(parse((d) => { delete d.note; })).toThrow(/基金事实格式无效：note/);
+    expect(parse((d) => { d.degraded = "false"; })).toThrow(/degraded/);
+    expect(parse((d) => { d.asOf = "2026-02-30"; })).toThrow(/asOf.*有效的 YYYY-MM-DD 日期/);
+    expect(parse((d) => { delete d.identity; })).toThrow(/基金事实格式无效：identity/);
+    expect(parse((d) => { delete d.performance; })).toThrow(/基金事实格式无效：performance/);
+    expect(parse((d) => { delete d.disclosure; })).toThrow(/基金事实格式无效：disclosure/);
+    expect(() => assertFundDossier({ ...dossier(), identity: "bad" }, "110022")).toThrow("基金基本信息格式无效");
+    expect(() => assertFundDossier({ ...dossier(), performance: "bad" }, "110022")).toThrow("基金业绩格式无效");
+  });
+
+  it("基本信息与年费逐项校验类型、日期、范围和字段存在性", () => {
+    expect(parse((d) => { delete d.identity.manager; })).toThrow(/identity\.manager/);
+    expect(parse((d) => { d.identity.name = 123; })).toThrow(/identity\.name/);
+    expect(parse((d) => { delete d.identity.supported; })).toThrow(/identity\.supported/);
+    expect(parse((d) => { d.identity.supported = "yes"; })).toThrow(/identity\.supported/);
+    expect(parse((d) => { d.identity.inceptionDate = "2025-02-29"; })).toThrow(/identity\.inceptionDate/);
+    expect(parse((d) => { d.identity.annualFees.managementPct = -0.1; })).toThrow(/annualFees\.managementPct/);
+    expect(parse((d) => { delete d.identity.annualFees.custodianPct; })).toThrow(/annualFees\.custodianPct/);
+    expect(parse((d) => { d.identity.annualFees.salesServicePct = "0.2"; })).toThrow(/annualFees\.salesServicePct/);
+  });
+
+  it("业绩窗口拒绝基准漂移、缺失、重复、非有限数、负数回撤与小数天数", () => {
+    expect(parse((d) => { d.performance.basis = "unit_nav"; })).toThrow(/performance\.basis/);
+    expect(parse((d) => { delete d.performance.windows; })).toThrow("基金业绩格式无效");
+    expect(parse((d) => { delete d.performance.peer; })).toThrow(/performance\.peer/);
+    expect(parse((d) => { delete d.performance.windows[0].totalReturnPct; })).toThrow(/windows\[0\]\.totalReturnPct/);
+    expect(parse((d) => { d.performance.windows[0].totalReturnPct = Number.NaN; })).toThrow(/windows\[0\]\.totalReturnPct/);
+    expect(parse((d) => { d.performance.windows[0].maxDrawdownPct = -1; })).toThrow(/windows\[0\]\.maxDrawdownPct/);
+    expect(parse((d) => { d.performance.windows[0].spanDays = 1.5; })).toThrow(/windows\[0\]\.spanDays.*整数/);
+    expect(parse((d) => { d.performance.windows[0].observations = -1; })).toThrow(/windows\[0\]\.observations/);
+    expect(parse((d) => { d.performance.windows[0].drawdownPeakDate = "2026-13-01"; })).toThrow(/windows\[0\]\.drawdownPeakDate/);
+    expect(parse((d) => { d.performance.windows[0].recoveryDays = 0.5; })).toThrow(/windows\[0\]\.recoveryDays.*整数/);
+    expect(parse((d) => { d.performance.windows[1].key = "1y"; })).toThrow(/windows\[1\]\.key.*不重复/);
+    expect(parse((d) => { d.performance.windows[0].key = "5y"; })).toThrow(/windows\[0\]\.key/);
+    expect(parse((d) => { d.performance.dataGaps = [{ reason: "缺" }]; })).toThrow(/dataGaps\[0\]\.date/);
+  });
+
+  it("同类样本与百分位超范围拒绝", () => {
+    expect(parse((d) => { d.performance.peer.percentiles.oneYearPct = 101; })).toThrow(/peer\.percentiles\.oneYearPct/);
+    expect(parse((d) => { d.performance.peer.percentiles.threeYearPct = -1; })).toThrow(/peer\.percentiles\.threeYearPct/);
+    expect(parse((d) => { d.performance.peer.sampleSizes.oneYear = -3; })).toThrow(/peer\.sampleSizes\.oneYear/);
+    expect(parse((d) => { delete d.performance.peer.percentiles.sinceInceptionPct; })).toThrow(/peer\.percentiles\.sinceInceptionPct/);
+  });
+
+  it("披露结构逐项校验，完整披露可通过", () => {
+    const full = dossier({
+      disclosure: {
+        holdings: { quarter: "2026Q3", holdings: [{ code: "600519", name: "示例", weight: 9.9 }, { code: "000001", name: "未知权重", weight: null }] },
+        industry: { asOf: "2026-09-30", items: [{ name: "制造业", weight: 55.2 }] },
+        reports: [{ title: "2026 年第三季度报告", date: "2026-10-25", id: "1" }],
+        announcements: [{ title: "人事变动", date: "2026-11-01", reportId: "2", category: "人事", listUrl: "https://example.com", sourceName: "示例来源" }],
+      },
+    });
+    expect(assertFundDossier(full, "110022").disclosure).toEqual(full.disclosure);
+    expect(parse((d) => { delete d.disclosure; })).toThrow(/disclosure/);
+    expect(parse((d) => { d.disclosure = { holdings: null, reports: [], announcements: [] }; })).toThrow(/disclosure\.industry/);
+    expect(parse((d) => { d.disclosure = { holdings: { quarter: "Q3", holdings: [{ code: "1", name: "x", weight: "9" }] }, industry: null, reports: [], announcements: [] }; })).toThrow(/disclosure\.holdings\.holdings\[0\]\.weight/);
+    expect(parse((d) => { d.disclosure = { holdings: null, industry: { asOf: null, items: [{ name: "x", weight: -1 }] }, reports: [], announcements: [] }; })).toThrow(/disclosure\.industry\.items\[0\]\.weight/);
+    expect(parse((d) => { d.disclosure = { holdings: null, industry: null, reports: [{ title: "x", date: "2026-01-01", id: 7 }], announcements: [] }; })).toThrow(/disclosure\.reports\[0\]\.id/);
+    expect(parse((d) => { d.disclosure = { holdings: null, industry: null, reports: [], announcements: [{ title: "x", date: "", reportId: "1", category: "c", listUrl: "u" }] }; })).toThrow(/disclosure\.announcements\[0\]\.sourceName/);
+  });
+});
+
+describe("档案读取失败时不做适配推断", () => {
+  it("degraded 只报档案与持仓缺失，不产生风险、期限、回撤或限制冲突", () => {
+    const s = assessFundSuitability(
+      dossier(),
+      assessFundDossier(dossier()),
+      { ...profile, productRestrictions: ["不买行业主题基金"], degraded: true },
+      [],
+      now,
+    );
+    expect(s.missing).toEqual(["profile", "holdings"]);
+    expect(s.status).toBe("needs_information");
+    expect(s.reasons.some((r) => r.code === "profile" && r.severity === "blocker")).toBe(true);
+    expect(s.reasons.some((r) => ["horizon", "risk", "drawdown", "restriction"].includes(r.code))).toBe(false);
+  });
+
+  it("即使默认档案里带有短期/保守/零回撤，也不据此判不适配", () => {
+    const s = assessFundSuitability(
+      dossier(),
+      assessFundDossier(dossier()),
+      { investmentHorizon: "short_term", riskTolerance: "conservative", maxDrawdownPct: 0, productRestrictions: [], degraded: true },
+      [{ code: "110022", shares: 1000, avgCost: 2 }],
+      now,
+    );
+    expect(s.status).toBe("needs_information");
+    expect(s.missing).toEqual(["profile"]);
+    expect(s.reasons.some((r) => r.severity === "blocker" && r.code !== "profile")).toBe(false);
+    // 持仓集中度是独立事实，读取失败不抹掉。
+    expect(s.reasons.some((r) => r.code === "concentration")).toBe(true);
+  });
+
+  it("数据本身不足仍优先判数据不足，不被档案读取失败覆盖", () => {
+    const bad = dossier({ status: "unavailable", performance: null });
+    const s = assessFundSuitability(bad, assessFundDossier(bad), { ...profile, degraded: true }, [], now);
+    expect(s.status).toBe("insufficient_data");
+    expect(s.missing).toEqual(["profile", "holdings"]);
+    expect(s.reasons.some((r) => r.code === "data" && r.severity === "blocker")).toBe(true);
   });
 });

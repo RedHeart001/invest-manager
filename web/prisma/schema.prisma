@@ -424,9 +424,10 @@ model FundEvaluation {
   asOf               String? // 净值最新日期（YYYY-MM-DD）
   factsJson          String // 归一化事实 + 登记证据，不含个人适配
   createdAt          DateTime @default(now())
+  verifiedAt         DateTime @default(now()) // 最近一次从数据源确认同一事实的时间
 
   @@unique([code, methodologyVersion, inputHash])
-  @@index([code, createdAt])
+  @@index([code, verifiedAt])
 }
 
 // 手动持仓快照，不接券商、不做交易流水。shares/avgCost 只由用户确认更新。

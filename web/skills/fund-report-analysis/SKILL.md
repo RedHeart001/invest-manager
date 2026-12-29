@@ -28,8 +28,10 @@ recommended_tools:
 ## 执行步骤
 
 1. **确认标的**：场外基金代码（6 位）；用户只给名称时先用 `search_funds` 确认，不要猜代码。
-2. **取事实快照**：调用 `evaluate_fund(code)`。需要最新取数时传 `refresh: true`，否则复用 6 小时内快照。
-   - 记录返回的 `snapshotId`、`evidenceUrl`、`asOf`，后续回答必须引用。
+2. **取事实快照**：调用 `evaluate_fund(code)`。只有当前方法版本、资料状态为 ok、最近核验未满 6 小时且净值未过期的快照才会复用；
+   旧方法、partial/insufficient、核验超时或净值过期都会重新取数。需要最新取数时传 `refresh: true`。
+   - 区分工具返回的 `outcome`：`reused`=复用近期快照；`created`=从数据源获取并新保存；`verified`=事实与已有快照一致，仅更新最近核验时间（未新建快照，生成时间不变）。
+   - 记录返回的 `snapshotId`、`evidenceUrl`、`asOf`、`verifiedAt` 与 `methodologyCurrent`，后续回答必须引用；最近核验时间用 `verifiedAt`，不要把生成时间说成刚核验过。
    - 若返回数据不可用或 `assessment.status=insufficient`，直接说明缺口与阻塞项，不继续给适配结论。
 3. **读评估与适配**：从返回的 `view.assessment` 与 `view.suitability` 逐项解读：
    - `assessment.blockers`：阻断评估的数据缺口；`caveats`：口径与局限。
@@ -43,6 +45,7 @@ recommended_tools:
 
 ## 硬性约束
 - 每次结论必须引用本次评估快照的 `snapshotId`、`asOf` 与 `evidenceUrl`（`/funds/<code>?snapshot=<id>`）。
+- 旧方法快照仅作为历史参考：若 `methodologyCurrent=false` 或说明为旧评估口径，必须提示按当前方法重新核验，不能当作当前结论或复用快照给建议。
 - 定期报告与持仓均为**披露滞后数据**，必须写明截至日期，禁止当作实时持仓。
 - 不保证收益、不做单一总分、不自动交易；范围外基金（货币/QDII/FOF/REITs/场内 ETF/LOF）不评价为可买。
 - 数据缺口显式标注（如"本期行业配置未取得"），不得用常识数字填充；估值、费率、经理与同类数据缺失时明说。

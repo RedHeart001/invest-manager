@@ -3,6 +3,14 @@
 
 export const FUND_CODE_RE = /^\d{6}$/;
 
+/** 输入校验失败（HTTP 400）；数据库等运行错误不得归入此类。 */
+export class FundPositionValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FundPositionValidationError";
+  }
+}
+
 export type FundPositionInput = {
   code: string;
   shares: number;

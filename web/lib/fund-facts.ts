@@ -122,7 +122,7 @@ export type FitProfile = {
 
 export type FitPosition = { code: string; shares: number; avgCost: number | null };
 
-export type SuitabilityCode = "riskTolerance" | "investmentHorizon" | "maxDrawdownPct" | "holdings";
+export type SuitabilityCode = "riskTolerance" | "investmentHorizon" | "maxDrawdownPct" | "holdings" | "profile";
 
 export type SuitabilityReason = {
   code: "data" | "staleness" | "horizon" | "risk" | "drawdown" | "restriction" | "concentration" | "profile";
@@ -146,9 +146,192 @@ export function isFinitePct(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-/** 服务端响应的最小边界校验；不补造缺失字段。 */
+function failDossier(path: string, expected: string): never {
+  throw new Error(`基金事实格式无效：${path} 应为${expected}`);
+}
+
+function recordAt(v: unknown, path: string): Record<string, unknown> {
+  if (v == null || typeof v !== "object" || Array.isArray(v)) failDossier(path, "对象");
+  return v as Record<string, unknown>;
+}
+
+function stringAt(v: unknown, path: string): string {
+  if (typeof v !== "string") failDossier(path, "字符串");
+  return v;
+}
+
+function nullableStringAt(v: unknown, path: string): string | null {
+  if (v === undefined) failDossier(path, "字符串或 null（字段不能缺失）");
+  if (v !== null && typeof v !== "string") failDossier(path, "字符串或 null");
+  return v as string | null;
+}
+
+function booleanAt(v: unknown, path: string): boolean {
+  if (typeof v !== "boolean") failDossier(path, "布尔值");
+  return v;
+}
+
+function finiteNumberAt(v: unknown, path: string, opts: { integer?: boolean; min?: number; max?: number } = {}): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) failDossier(path, "有限数值");
+  if (opts.integer && !Number.isInteger(v)) failDossier(path, "整数");
+  if (opts.min != null && v < opts.min) failDossier(path, `不小于 ${opts.min} 的数值`);
+  if (opts.max != null && v > opts.max) failDossier(path, `不大于 ${opts.max} 的数值`);
+  return v;
+}
+
+function nullableNumberAt(v: unknown, path: string, opts: { integer?: boolean; min?: number; max?: number } = {}): number | null {
+  if (v === undefined) failDossier(path, "有限数值或 null（字段不能缺失）");
+  if (v === null) return null;
+  return finiteNumberAt(v, path, opts);
+}
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidDateString(v: string): boolean {
+  const m = ISO_DATE_RE.exec(v);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+function dateAt(v: unknown, path: string, nullable = true): string | null {
+  if (v === undefined) failDossier(path, nullable ? "有效的 YYYY-MM-DD 日期或 null（字段不能缺失）" : "YYYY-MM-DD 日期");
+  if (v === null) return nullable ? null : failDossier(path, "YYYY-MM-DD 日期");
+  if (typeof v !== "string" || !isValidDateString(v)) failDossier(path, "有效的 YYYY-MM-DD 日期");
+  return v;
+}
+
+function stringArrayAt(v: unknown, path: string): string[] {
+  if (!Array.isArray(v)) failDossier(path, "字符串数组");
+  v.forEach((item, i) => stringAt(item, `${path}[${i}]`));
+  return v as string[];
+}
+
+function validateIdentity(raw: unknown): void {
+  const p = "identity";
+  const id = recordAt(raw, p);
+  for (const key of [
+    "fullName", "name", "type", "sizeText", "sizeAsOf", "manager", "company", "custodian",
+    "benchmark", "trackingTarget", "unsupportedReason",
+  ] as const) {
+    nullableStringAt(id[key], `${p}.${key}`);
+  }
+  dateAt(id.inceptionDate, `${p}.inceptionDate`);
+  const fees = recordAt(id.annualFees, `${p}.annualFees`);
+  for (const key of ["managementPct", "custodianPct", "salesServicePct"] as const) {
+    nullableNumberAt(fees[key], `${p}.annualFees.${key}`, { min: 0 });
+  }
+  if (!("supported" in id) || (id.supported !== null && typeof id.supported !== "boolean")) failDossier(`${p}.supported`, "布尔值或 null");
+}
+
+const WINDOW_KEYS = new Set(["1y", "3y", "sinceInception"]);
+const PERFORMANCE_BASIS = "dividend_reinvested_nav_growth";
+
+function validateWindow(raw: unknown, path: string, seen: Set<string>): void {
+  const w = recordAt(raw, path);
+  if (typeof w.key !== "string" || !WINDOW_KEYS.has(w.key)) failDossier(`${path}.key`, "1y、3y 或 sinceInception");
+  if (seen.has(w.key)) failDossier(`${path}.key`, "不重复的窗口键");
+  seen.add(w.key);
+  stringAt(w.label, `${path}.label`);
+  dateAt(w.startDate, `${path}.startDate`);
+  dateAt(w.endDate, `${path}.endDate`);
+  finiteNumberAt(w.spanDays, `${path}.spanDays`, { integer: true, min: 0 });
+  for (const key of ["totalReturnPct", "annualizedReturnPct"] as const) {
+    nullableNumberAt(w[key], `${path}.${key}`);
+  }
+  for (const key of ["annualizedVolatilityPct", "maxDrawdownPct"] as const) {
+    nullableNumberAt(w[key], `${path}.${key}`, { min: 0 });
+  }
+  for (const key of ["drawdownPeakDate", "drawdownTroughDate", "recoveryDate"] as const) {
+    dateAt(w[key], `${path}.${key}`);
+  }
+  nullableNumberAt(w.recoveryDays, `${path}.recoveryDays`, { integer: true, min: 0 });
+  finiteNumberAt(w.observations, `${path}.observations`, { integer: true, min: 0 });
+}
+
+function validatePerformance(raw: unknown): void {
+  const p = "performance";
+  const perf = recordAt(raw, p);
+  if (perf.basis !== PERFORMANCE_BASIS) failDossier(`${p}.basis`, PERFORMANCE_BASIS);
+  dateAt(perf.startDate, `${p}.startDate`);
+  dateAt(perf.endDate, `${p}.endDate`);
+  finiteNumberAt(perf.observations, `${p}.observations`, { integer: true, min: 0 });
+  if (!Array.isArray(perf.windows)) failDossier(`${p}.windows`, "数组");
+  const seen = new Set<string>();
+  perf.windows.forEach((w, i) => validateWindow(w, `${p}.windows[${i}]`, seen));
+  if (!Array.isArray(perf.dataGaps)) failDossier(`${p}.dataGaps`, "数组");
+  perf.dataGaps.forEach((g, i) => {
+    const gap = recordAt(g, `${p}.dataGaps[${i}]`);
+    dateAt(gap.date, `${p}.dataGaps[${i}].date`);
+    stringAt(gap.reason, `${p}.dataGaps[${i}].reason`);
+  });
+  if (!("peer" in perf)) failDossier(`${p}.peer`, "同类数据对象或 null（字段不能缺失）");
+  if (perf.peer !== null) {
+    const peer = recordAt(perf.peer, `${p}.peer`);
+    stringAt(peer.group, `${p}.peer.group`);
+    dateAt(peer.asOf, `${p}.peer.asOf`);
+    finiteNumberAt(peer.sampleSize, `${p}.peer.sampleSize`, { integer: true, min: 0 });
+    const sizes = recordAt(peer.sampleSizes, `${p}.peer.sampleSizes`);
+    for (const key of ["oneYear", "threeYear", "sinceInception"] as const) {
+      finiteNumberAt(sizes[key], `${p}.peer.sampleSizes.${key}`, { integer: true, min: 0 });
+    }
+    const pct = recordAt(peer.percentiles, `${p}.peer.percentiles`);
+    for (const key of ["oneYearPct", "threeYearPct", "sinceInceptionPct"] as const) {
+      nullableNumberAt(pct[key], `${p}.peer.percentiles.${key}`, { min: 0, max: 100 });
+    }
+  }
+}
+
+function validateDisclosure(raw: unknown): void {
+  const p = "disclosure";
+  const d = recordAt(raw, p);
+  if (!("holdings" in d)) failDossier(`${p}.holdings`, "重仓披露对象或 null（字段不能缺失）");
+  if (!("industry" in d)) failDossier(`${p}.industry`, "行业披露对象或 null（字段不能缺失）");
+  if (d.holdings !== null) {
+    const h = recordAt(d.holdings, `${p}.holdings`);
+    nullableStringAt(h.quarter, `${p}.holdings.quarter`);
+    if (!Array.isArray(h.holdings)) failDossier(`${p}.holdings.holdings`, "数组");
+    h.holdings.forEach((item, i) => {
+      const ip = `${p}.holdings.holdings[${i}]`;
+      const hh = recordAt(item, ip);
+      stringAt(hh.code, `${ip}.code`);
+      stringAt(hh.name, `${ip}.name`);
+      nullableNumberAt(hh.weight, `${ip}.weight`, { min: 0 });
+    });
+  }
+  if (d.industry !== null) {
+    const ind = recordAt(d.industry, `${p}.industry`);
+    nullableStringAt(ind.asOf, `${p}.industry.asOf`);
+    if (!Array.isArray(ind.items)) failDossier(`${p}.industry.items`, "数组");
+    ind.items.forEach((item, i) => {
+      const ip = `${p}.industry.items[${i}]`;
+      const it = recordAt(item, ip);
+      stringAt(it.name, `${ip}.name`);
+      finiteNumberAt(it.weight, `${ip}.weight`, { min: 0 });
+    });
+  }
+  if (!Array.isArray(d.reports)) failDossier(`${p}.reports`, "数组");
+  d.reports.forEach((item, i) => {
+    const rp = `${p}.reports[${i}]`;
+    const r = recordAt(item, rp);
+    stringAt(r.title, `${rp}.title`);
+    stringAt(r.date, `${rp}.date`);
+    stringAt(r.id, `${rp}.id`);
+  });
+  if (!Array.isArray(d.announcements)) failDossier(`${p}.announcements`, "数组");
+  d.announcements.forEach((item, i) => {
+    const ap = `${p}.announcements[${i}]`;
+    const a = recordAt(item, ap);
+    for (const key of ["title", "date", "reportId", "category", "listUrl", "sourceName"] as const) {
+      stringAt(a[key], `${ap}.${key}`);
+    }
+  });
+}
+
+/** 服务端响应的完整边界校验；不补造缺失字段，不把结构漂移带进页面。 */
 export function assertFundDossier(raw: unknown, code: string): FundDossier {
-  if (!raw || typeof raw !== "object") throw new Error("基金事实响应不是对象");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("基金事实响应不是对象");
   const d = raw as Partial<FundDossier>;
   if (d.code !== code) throw new Error("基金事实响应的代码与请求不一致");
   if (!["ok", "partial", "unavailable"].includes(String(d.status))) {
@@ -157,12 +340,24 @@ export function assertFundDossier(raw: unknown, code: string): FundDossier {
   if (!Array.isArray(d.gaps) || !Array.isArray(d.sources)) {
     throw new Error("基金事实响应缺少缺口或来源清单");
   }
-  if (d.identity != null && typeof d.identity !== "object") throw new Error("基金基本信息格式无效");
-  if (d.performance != null) {
+  stringArrayAt(d.gaps, "gaps");
+  stringArrayAt(d.sources, "sources");
+  dateAt(d.asOf, "asOf");
+  booleanAt(d.degraded, "degraded");
+  nullableStringAt(d.note, "note");
+  stringAt(d.source, "source");
+  if (!("identity" in d)) failDossier("identity", "基本信息对象或 null（字段不能缺失）");
+  if (!("performance" in d)) failDossier("performance", "业绩对象或 null（字段不能缺失）");
+  if (!("disclosure" in d)) failDossier("disclosure", "披露对象或 null（字段不能缺失）");
+  if (d.identity !== null && typeof d.identity !== "object") throw new Error("基金基本信息格式无效");
+  if (d.identity !== null) validateIdentity(d.identity);
+  if (d.performance !== null) {
     if (typeof d.performance !== "object" || !Array.isArray(d.performance.windows)) {
       throw new Error("基金业绩格式无效");
     }
+    validatePerformance(d.performance);
   }
+  if (d.disclosure !== null) validateDisclosure(d.disclosure);
   return d as FundDossier;
 }
 
@@ -307,9 +502,14 @@ export function assessFundSuitability(
   now = new Date(),
 ): FundSuitability {
   const missing: SuitabilityCode[] = [];
-  if (!profile.investmentHorizon) missing.push("investmentHorizon");
-  if (!profile.riskTolerance) missing.push("riskTolerance");
-  if (profile.maxDrawdownPct == null || !Number.isFinite(profile.maxDrawdownPct) || profile.maxDrawdownPct < 0 || profile.maxDrawdownPct > 100) missing.push("maxDrawdownPct");
+  const profileUnavailable = profile.degraded === true;
+  if (profileUnavailable) {
+    missing.push("profile");
+  } else {
+    if (!profile.investmentHorizon) missing.push("investmentHorizon");
+    if (!profile.riskTolerance) missing.push("riskTolerance");
+    if (profile.maxDrawdownPct == null || !Number.isFinite(profile.maxDrawdownPct) || profile.maxDrawdownPct < 0 || profile.maxDrawdownPct > 100) missing.push("maxDrawdownPct");
+  }
   if (positions.length === 0) missing.push("holdings");
 
   const reasons: SuitabilityReason[] = [];
@@ -321,7 +521,9 @@ export function assessFundSuitability(
   if (missing.includes("holdings")) {
     reasons.push({ code: "profile", severity: "blocker", message: "尚未录入手动持仓，无法判断这只基金在你组合中的占比；空表不等于已确认零持仓。" });
   }
-  if (missing.some((c) => c !== "holdings")) {
+  if (profileUnavailable) {
+    reasons.push({ code: "profile", severity: "blocker", message: "个人档案本次读取失败，无法确认你的投资期限、风险承受与可接受回撤；读取失败时的默认值不作为已确认条件，请刷新重试后再做适配判断。" });
+  } else if (missing.some((c) => c !== "holdings")) {
     const names: string[] = [];
     if (missing.includes("riskTolerance")) names.push("风险承受偏好");
     if (missing.includes("investmentHorizon")) names.push("投资期限");
@@ -329,8 +531,8 @@ export function assessFundSuitability(
     reasons.push({ code: "profile", severity: "blocker", message: `个人档案缺少：${names.join("、")}；补齐前不能做适配判断。` });
   }
 
-  // 即使档案未填全，已填写的条件仍给出确定结论，方便用户先看到冲突点。
-  if (assessment.status !== "insufficient" && dossier.identity) {
+  // 即使档案未填全，已填写的条件仍给出确定结论；档案读取失败则完全不做适配判断。
+  if (!profileUnavailable && assessment.status !== "insufficient" && dossier.identity) {
     const riskClass = riskClassOf(dossier.identity.type);
     const horizon = profile.investmentHorizon;
     if (horizon === "short_term" && riskClass === "equity") {

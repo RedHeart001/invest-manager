@@ -1,19 +1,48 @@
 # 修复账本（FIX-LEDGER）
 
-> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮只同步文档与记录，不改业务代码、数据库或容器。
+> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为基金体验修复、完整验证、正式容器重建与文档同步。
 
 ## 当前状态
 
-- **日期与基线**：2026-12-29 21:24 +08；分支 `dev`，代码基线 `8194e24`（基金收口），前后历史提交保留；本轮为 docs-only 同步，提交与推送结果见 `git log`。
-- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能。旧 `/product`、`/watchlist`、`/news` 仍可达且部分可操作；`/news` 非基金专属，旧搜索仍默认全资产标签。**已知缺陷待修，见下文专节**。
-- **数据库**：Prisma 迁移 **16** 个，新增 `FundEvaluation`（基金评估快照）与 `FundPosition`（手动持仓，`code` 唯一）；`prisma migrate status` 显示 schema up to date。
-- **正式运行（21:10–21:15 现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy、RestartCount=0，已重建为基金收口版本；镜像沿用标签 DS=`catchup-1226-cand`（内容 ID `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`，20:58 构建）、Web=`hotspot-1219-cand`（`b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`，20:23 构建），**标签不代表代码日期**；参考回退镜像 `opt-1217-cand`、`ui-1219-cand` 仍在本机。
+- **日期与基线**：2026-12-29 晚间 +08；分支 `dev`，基线 `5599677`（随基金收口文档同步），前后历史提交保留；本轮交付基金体验修复，提交与推送结果见 `git log`。
+- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。旧 `/product`、`/watchlist`、`/news` 仍可达且部分可操作；`/news` 非基金专属，旧搜索仍默认全资产标签。收口复核六项均已修复、验证并装载，剩余未实测边界见本轮章节。
+- **数据库**：Prisma 迁移 **17** 个；`FundEvaluation` 新增非空 `verifiedAt`（迁移 `20261229220000_fund_snapshot_verified_at`，旧行回填 createdAt、createdAt 不变，保留 `(code,methodologyVersion,inputHash)` 唯一并新增 `(code,verifiedAt)` 索引）；`FundPosition` 不变（`code` 唯一）。本机 `dev.db` 已 deploy，正式库迁移 17 已成功应用且 `integrity_check=ok`。
+- **正式运行（22:00 前现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy，已重建为体验修复版本；镜像沿用标签 Web=`hotspot-1219-cand`（新 ID `cbc5831e97e4b84249c6b0155f0330015db60dd688f4b798d44d08393b669016`）、DS=`catchup-1226-cand`（新 ID `707d1ac9d1aabf3ef33c1f8336f0be9a4a1420d8a7900a87c5c08a8f814032a0`），**标签不代表代码日期**。回滚镜像另标 `pre-fund-fix-1229`：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16）。
 - **暴露面**：Web 仅在 `127.0.0.1:3000` 监听并经 Tailscale serve（tailnet only）暴露；DS 只在 Compose 内 `expose 8000`，未发布到宿主机；可选 MCP profile 未启动。
-- **交付时数据边界（21:13 现查）**：`FundEvaluation` 与 `FundPosition` 均已建表但为 **0 行**，正式库没有基金评估快照与手动持仓；真实评估与持仓增删只在临时调试库完成（`dev.db` 可留一条 110022 快照，不纳入 Git）。时点数仅为读数：Product 46,405、HotspotDigest 298、NewsItem 839、ChatMessage 120；`UserProfile` 只有 1 条既有默认档案，不表示用户已确认期限／风险／回撤条件。
-- **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：最新本地备份为 12-29 09:11 的启动补备 `dev-20261229-091121.db`，09:14–09:15 已补传并远端复核通过；该备份生成于代码提交 `8194e24` 与迁移 16 之前，只含迁移 15。下一次定时备份为 12-30 03:30、上传任务 04:30；迁移 16 后尚无新的离线备份，备份目录有三组历史 `.db-shm`／`.db-wal` 边文件未清理。
-- **本轮复核（21:25 最终门禁）**：`node scripts/gate.mjs --offline` 全绿（`gate1-243`，96s；前轮 `gate1-242` 106s）：tsc 0、Vitest 1179/1179、DS 49 套 1937/1937、docs `NEW=0／KNOWN=0/0`、断链 0、selftest PASS；回执 `data-service/runtime/gate1-243-1229-2125.out`。本次只改文档；实现审计发现见下「已知缺陷」，未修改业务代码。收尾仅回填读数与索引并跑了 docs 扫描；提交与推送结果见 git log 与 [12-29 报告](history/2026-12-29-个人基金收口交付与复核.md)。
+- **正式数据现值（22:00 前现查）**：仅在 110022 上做真实评估验收，保留真实历史共 **6 行**（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`、无缺口，5 条 partial 只为历史快照，不作为当前复用对象。`FundPosition` 仍 **0 行**；`UserProfile` 仍只有 1 条既有默认档案，不代表用户已确认期限／风险／回撤。未改写或清理正式历史。
+- **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：升级前 `docker compose exec -T data-service python -m scripts.backup_db` 成功，生成 `dev-20261229-215312.db`（85,135,360 bytes，容器 `/backup/` 对应宿主机 `backups/`，gitignored），`integrity_check=ok`，内容为迁移 16 的升级前快照。早先 09:11 备份与 12-30 03:30 定时不变；恢复旧镜像时不能把已迁移 17 的库直接配旧 schema，需按运维手册同时恢复匹配备份。
+- **本轮验证**：`node scripts/gate.mjs --offline` 全绿（`gate1-245`，2026-12-29 22:04:02 +08，98s）：tsc 0 错误、Vitest 1292/1292（120 文件）、DS 49 套 1945/1945、docs `NEW=0／KNOWN=0/0`、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-245-1229-2204.out`；真实接口与容器迁移读数见「2026-12-29 晚间 基金体验修复」。收尾仅回填门禁读数并重跑 docs 扫描；历史 `gate1-243` 等旧读数为收口时点证据，不冒充现值。
 
 ## 2026-12-29 个人基金收口（已交付）
+## 2026-12-29 晚间 基金体验修复（已装载）
+
+需求来源：用户批准立即落地基金体验修复、完整验证、更新 Docker 正式容器并提交推送（m01324）。基线 5599677；本轮不改变个人基金研究／决策辅助边界，不新增表、端点或自动交易。
+
+### 本轮修复
+
+1. **快照核验时间与复用门禁**：迁移 `20261229220000_fund_snapshot_verified_at` 为 `FundEvaluation` 增加非空 `verifiedAt`，旧行回填 `createdAt` 且不改变 `createdAt`，保留唯一 `(code,methodologyVersion,inputHash)` 并新增 `(code,verifiedAt)` 索引。仅最新快照同时满足方法为当前 `fund-facts-v1`、`status=ok`、`verifiedAge` 在 `[0, 6h)` 且按事实日期不陈旧才复用；`partial`、旧方法、过期或越界一律重新取数。同事实默认复用返回 `reused:true／outcome=reused`；`refresh:true` 是强制重取并用同一事实只刷新 `verifiedAt`（`outcome=verified`，`createdAt` 与快照 ID 不变）；新事实形成新 hash 并保留旧行（`outcome=created`）。读取按 `verifiedAt` 倒序。
+2. **坏快照与降级档案**：`assertFundDossier` 深度校验事实结构，损坏或版本不符的快照由页面显式提示，不能展示旧事实或误当当前；详情深链指定的快照不存在／不属于该基金／读取失败时保留持仓区但隐藏旧快照事实。个人档案读取失败或 `degraded=true` 时，档案适配不得使用默认期限／风险／回撤，三项显示读取失败并阻断适配。
+3. **持仓日期时区**：编辑回填与提交统一按北京时间自然日处理，消除东八区零点经 UTC 截取后回退一天；持仓读写失败与输入错误分开提示。
+4. **API 错误分类与脱敏**：持仓输入错误由 `FundPositionValidationError` 识别并返回 400；其余保存、读取、删除故障各返回通用 500，不回传底层异常详情。评估取数错误返回 502，其他服务错误 500；原有跨站 Origin 检查保留，但它不是账号鉴权。
+5. **DS 事实取数有界并发与缓存降级**：基金事实六腿改为有界并发，五条独立腿先并发，`rank` 在 `overview` 识别支持类型后启动；`FUND_DOSSIER_BUDGET_S=80.0` 为总预算，到期即返回已收集事实，关闭写闸门并取消未完成工作，晚到结果不得写入或续期缓存。仅某腿失败或超时时，可用该腿最近一次成功结果兜底，最大年龄 `FUND_DOSSIER_GRACE_MAX_AGE_S=24*3600`；失败记录、缺口说明缓存年龄和北京时间，来源加 `cache:` 前缀，整包标为 `partial／degraded=true`。超过 24 小时不使用，失败或超时不延长缓存。事件/持仓等缺口显式保留，不冒充完整事实。
+6. **工具与技能同口径**：基金工具和技能提示当前方法、最近核验时间、三态结果与旧方法须 refresh；旧方法评估明确提示口径已过期，不能冒充当前。
+7. **守护测试**：新增或补齐评估服务、评估与持仓路由、详情决策组件、持仓面板、详情页与首页测试；DS 基金事实原生脚本从 52 项增至 60 项，覆盖并发预算、依赖启动、缓存年龄边界、失败与晚到不回写。Web 新测试为 `fund-evaluation-service.test.ts` 31 项、`api/funds/evaluate/route.test.ts` 26 项、`api/funds/positions/route.test.ts` 26 项、`FundDecisionClient.test.tsx` 9 项、`FundPositionPanel.test.tsx` 2 项、`funds/[code]/page.test.tsx` 6 项、`app/page.test.tsx` 4 项。
+
+### 验证读数
+
+- **最终离线门禁**：`node scripts/gate.mjs --offline` 全绿（`gate1-245`，2026-12-29 22:04:02 +08，98s）：tsc 0 错误、Vitest 1292/1292（120 文件）、DS 49 套 1945/1945、docs `NEW=0／KNOWN=0/0`、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-245-1229-2204.out`。原先离线回执 `gate1-244` 是文档同步前读数。定向 DS 脚本 60/60 通过，退出码 0；仅出现预期内的行业截面被阻断日志。
+- **真实正式容器全链路**（同一新建镜像，未改配置、未造故障）：首次 21:54:57 评估 110022 耗时约 32.0s，返回 HTTP 200／`ok:true`／`created`，但事实为 `partial／degraded=true`，定期报告腿被东财 DNS 失败阻断，行业配置缺口与失败解释如实返回；21:55:37、21:56:16 及后续至 21:58:16 的请求均在约 0.6–0.8s 返回新 `partial` 快照，报告腿处于上游冷却，公告人事分别以 38、78 等秒年龄的成功缓存兜底，缺口记录缓存年龄与时间，整体不伪装完整。五次 `partial` 均由真实上游结果产生。
+- **恢复后完整事实与复用**：上游冷却恢复后，21:59:12.395 发起的评估耗时 5.498s，返回 200／`ok:true`，快照 `cmy8rvhpg0005ln3clf00ew7n`，`createdAt=verifiedAt=2026-12-29T13:59:12.395Z`、`outcome=created`、`reused:false`、`status=ok`、`degraded=false`、`gaps=[]`，七项来源均为真实 akshare（概况、净值、同类排名、持仓、定期报告、行业配置、人事公告）。立即不刷新再评估：28ms，`reused:true／outcome=reused`，同一快照且两时间不变。随后 `refresh:true`：441ms，`outcome=verified`，同一快照、`createdAt` 不变，`verifiedAt=2026-12-29T13:59:23.230Z`，事实仍 `ok` 无缺口。
+- **正式库落盘**：验收后正式 `/data/dev.db` 检查 `integrity_check=ok`，17 条迁移已应用；`FundEvaluation` 共 6 行（1 条 `ok`、5 条 `partial`，全部为 110022 真实历史），最新 ID 与上项一致；`FundPosition` 0 行，`UserProfile` 仍只有既有默认 1 行。未删除或改写历史。
+- **页面与接口负向探针**：正式首页 200，含最近核验与生成评估入口；最新快照详情页 200，含最近核验、生成评估时间、数据缺口与来源清单，不出现旧缺口、失败兜底或旧方法告警；不存在的快照或把该快照放入其他基金深链，页面以 200 返回明确的不存在／不属于该基金说明且不显示旧事实。评估非法代码、无效 `refresh`、持仓空输入／非法删除代码返回明确 400；跨站 Origin 返回 403；持仓读取为空。上述只读与拒绝请求未制造持仓、未污染正式数据。
+
+### 仍未实测的边界
+
+- 本轮真实联网与容器验收集中在 110022；完整事实、快照复用与强刷、历史留痕已真实走通。其他基金类型、短历史、全部缺口组合仍以合成测试／契约为主，不宣称逐类实网认证；真实 LLM 的基金对话端到端仍未验证。
+- 80 秒总预算、后台慢线程持续占用与竞态顺序由受控测试及写闸门保护；真实上游本轮最慢约 32 秒、恢复后 5.5 秒，未把预算自然跑到 80 秒，也未做持续慢请求压力测试。缓存兜底真实发生，但属于上游失败／冷却后的优先成功结果，不等同 80 秒超时已经实测。
+- 同事实首次并发的预设结果是数据库仅一行；`persistFundDossier` 仍为先查后 upsert，两个同 hash 首写请求极低概率都汇报 `created`，不改变数据或后续复用。该小竞态本轮未改，属单用户本机低概率残留；不得据此宣称强一致三态分类。
+- 申赎费、销售服务费、税费与真实交易成本仍未核验，组合市值／归因／自动交易未实现；无账号鉴权与完整限流的边界不变。此前收口章节的历史交付条件和真实验证读数保留为当时记录，设备数量、镜像标签、数据行数等现值以上文为准。
+
 
 需求来源：用户将投资评估收口到个人基金（`m00042`），要求收集并评估相关信息、提供投资建议前的条件式分析（`m00167`）；批准方案后实施。提交 `8194e24`（35 files，+4302/−181），未改写历史。
 
@@ -21,7 +50,7 @@
 
 1. **范围与定位**：首期评价范围限定场外开放式股票型／混合型／指数型（含 ETF 联接）／债券型；货币基金仅展示；QDII、FOF、REITs、场内 ETF、LOF 暂不评价。仅做研究与决策辅助，不自动投顾、不自动交易。
 2. **基金事实（DS）**：新增 `GET /fund/dossier`。返回身份、分红再投资复权净值业绩（1 年／3 年／成立以来总收益、年化、年化波动、最大回撤与修复、窗口观测数）、同类收益百分位、持仓／行业配置／定期报告／公告、缺口与来源；单腿失败写缺口不阻塞其余事实，整体失败返回 `status=unavailable`，非法代码 400；不写业务库。
-3. **事实评估与个人适配（Web）**：`web/lib/fund-facts.ts` 校验事实并区分完整／部分／不可用；`web/lib/fund-evaluation.ts` 以 `fund-facts-v1` 生成可追溯快照，事实按 `(code, methodologyVersion, inputHash)` 幂等保存；当前实现会在 6 小时内复用非 `insufficient` 快照（未校验新鲜度与 partial，见已知缺陷）；读取时用当前档案与持仓重新计算适配，不回写事实。
+3. **事实评估与个人适配（Web）**：`web/lib/fund-facts.ts` 校验事实并区分完整／部分／不可用；`web/lib/fund-evaluation.ts` 以 `fund-facts-v1` 生成可追溯快照，事实按 `(code, methodologyVersion, inputHash)` 幂等保存；读取时用当前档案与持仓重新计算适配，不回写事实。交付时复用只判创建时间且不区分 partial，同日晚间已改为按当前方法、完整状态、最近核验与新鲜度门禁复用，见晚间章节。
 4. **手动持仓与界面**：`GET/PUT/DELETE /api/funds/positions` 管理手动份额、可选成本、确认时间与备注；`POST /api/funds/evaluate` 触发评估（可指定绕过复用）。工作台显示最近快照；详情页分开展示数据评估、个人适配、缺口与免责声明，不显示单一总分。首页改为基金工作台。
 5. **对话与技能**：聊天实际注入 `FUND_TOOLS` 四枚（`search_funds`、`evaluate_fund`、`get_fund_evaluation`、`get_fund_positions`）＋`update_investor_profile`＋`load_skill`，基金技能按工具交集过滤，旧行情／研报／深度研究工具与 MCP 不再注入基金助手；兼容用 `AGENT_TOOLS` 仍保留在网关。
 6. **数据模型**：`FundEvaluation` 存归一化事实 JSON、方法版本、输入哈希与状态；`FundPosition` 存手动持仓。未新增自动交易、组合市值、收益归因或用户账号表。
@@ -51,23 +80,23 @@
 ### 已知边界（不当作已完成）
 
 - 真实联网仅抽样 110022、110020、510300 三只；货币基金仅展示、QDII／FOF／REITs／LOF／短历史／缺窗口／上游单腿失败等路径只有合成测试或代码契约覆盖，未逐类实网认证。
-- 对话路由与工具注入有单测；**未做真实 LLM 的基金对话 E2E**。正式库只有默认个人档案且未录入持仓／评估快照，因此真实用户适配结论尚未产生。
+- 对话路由与工具注入有单测；**未做真实 LLM 的基金对话 E2E**。收口交付时正式库只有默认个人档案且未录入持仓／评估快照，因此真实用户适配结论尚未产生；晚间真实评估后的正式库现值见「当前状态」。
 - 基金整体业务未核验收申赎费率、销售服务费与税费；同类样本按数据源分类，不同基金报告期可能不同；未验证组合市值、收益归因、分红流水或自动交易。
 - 无用户账号体系与完整鉴权；仅本机回环与 Tailscale 使用，origin 守卫挡不住本机脚本或 curl。完整鉴权和高成本接口限流仍是对外开放前置。
 - 过期的统一判据是北京自然日相差超过 10 天或日期无效／未来；旧快照过期会阻塞适配，但不会自动刷新事实，用户需重新生成评估。
 
-### 已知缺陷与测试盲区（2026-12-29 文档复核发现，未修）
+### 收口时复核发现与测试盲区（同日晚间均已修复，保留当时证据）
 
 | 项 | 证据与影响 | 状态 |
 |---|---|---|
-| 持仓日期编辑回退一天 | `web/app/components/FundPositionPanel.tsx:46` 用 `confirmedAt.slice(0,10)` 取 UTC 日期回填；`:71` 以 `${date}T00:00:00+08:00` 提交。东八区零点换成 UTC 是前一天，保存后再次编辑会逐次少一天 | 未修；无组件测试 |
-| 快照复用与时间元数据不一致 | `web/lib/fund-evaluation.ts:173-181` 只判 `createdAt` 在 6 小时内且状态非 `insufficient`，不校验 `methodologyVersion`、`asOf` 新鲜度，`partial` 也可复用；同 hash upsert 用 `update:{}` 不刷新 `createdAt`，而 `evaluateFund` 返回 `reused:false`，详情页提示“重新获取并保存”与元数据不符 | 未修；无服务测试 |
-| 事实结构校验偏浅 | `web/lib/fund-facts.ts:150` `assertFundDossier` 只查 code／status／gaps／sources／identity／performance 对象与 windows 数组，未校验 disclosure、asOf 类型、窗口数值与 peer／identity 具体字段；上游结构漂移可穿透到页面 | 未修 |
-| 档案降级未阻断适配 | `assessFundSuitability` 不消费 `profile.degraded`；默认档案只在界面警告，缺字段仍落到 `needs_information`，用户可能把默认值当成真实条件 | 未修；界面警告不等同规则拒绝 |
-| 持仓写异常误报客户端错误 | `web/app/api/funds/positions/route.ts:17-26` 把全部保存异常（含数据库故障）返回 400，而不是区分输入错误与服务端失败 | 未修 |
-| 事实取数最坏时延未知 | `data-service/app/providers/akshare_provider.py:1187-1319` `get_fund_dossier` 六腿串行，可能超过 Web 请求的 180000ms 超时；全部依赖 akshare，无腾讯／新浪备用链；未做最坏时延实测 | 未验风险；现场契约快照也未采 |
+| 持仓日期编辑回退一天 | `web/app/components/FundPositionPanel.tsx:46` 用 `confirmedAt.slice(0,10)` 取 UTC 日期回填；`:71` 以 `${date}T00:00:00+08:00` 提交。东八区零点换成 UTC 是前一天，保存后再次编辑会逐次少一天 | 已修（晚间第2、7项；FundPositionPanel 组件测试） |
+| 快照复用与时间元数据不一致 | `web/lib/fund-evaluation.ts:173-181` 只判 `createdAt` 在 6 小时内且状态非 `insufficient`，不校验 `methodologyVersion`、`asOf` 新鲜度，`partial` 也可复用；同 hash upsert 用 `update:{}` 不刷新 `createdAt`，而 `evaluateFund` 返回 `reused:false`，详情页提示“重新获取并保存”与元数据不符 | 已修（晚间第1、7项；verifiedAt 迁移与评估服务／路由测试） |
+| 事实结构校验偏浅 | `web/lib/fund-facts.ts:150` `assertFundDossier` 只查 code／status／gaps／sources／identity／performance 对象与 windows 数组，未校验 disclosure、asOf 类型、窗口数值与 peer／identity 具体字段；上游结构漂移可穿透到页面 | 已修（晚间第2、7项；深度校验及坏快照测试） |
+| 档案降级未阻断适配 | `assessFundSuitability` 不消费 `profile.degraded`；默认档案只在界面警告，缺字段仍落到 `needs_information`，用户可能把默认值当成真实条件 | 已修（晚间第2、7项；档案降级阻断适配及组件测试） |
+| 持仓写异常误报客户端错误 | `web/app/api/funds/positions/route.ts:17-26` 把全部保存异常（含数据库故障）返回 400，而不是区分输入错误与服务端失败 | 已修（晚间第4、7项；输入错误 400，其余脱敏 500，三路由测试） |
+| 事实取数最坏时延未知 | `data-service/app/providers/akshare_provider.py:1187-1319` `get_fund_dossier` 六腿串行，可能超过 Web 请求的 180000ms 超时；全部依赖 akshare，无腾讯／新浪备用链；未做最坏时延实测 | 已修串行与无总预算（晚间第5项：80秒并发预算、依赖启动、24小时缓存兜底与晚到写闸门）；真实最坏墙钟仍未压测 |
 
-- **Web 测试缺口**：`web/lib/fund-evaluation.test.ts` 的 11 项只测 `fund-facts.ts` 纯评估／适配，不测 `fund-evaluation.ts` 的取数、复用、hash、upsert；`fund-portfolio.test.ts` 5 项只测输入解析与成本；`/api/funds/**`、`FundDecisionClient`、`FundPositionPanel`、`fund-positions.ts` 无直接测试。DS 基金套件为原生脚本 52 项（28 个 `def test_*` 加参数化），`pytest --collect` 为不同收集口径，门禁直接跑脚本。
+- **Web 测试缺口（收口时）**：当时 `web/lib/fund-evaluation.test.ts` 的 11 项只测 `fund-facts.ts` 纯评估／适配，不测 `fund-evaluation.ts` 的取数、复用、hash、upsert；`fund-portfolio.test.ts` 5 项只测输入解析与成本；`/api/funds/**`、`FundDecisionClient`、`FundPositionPanel`、`fund-positions.ts` 无直接测试。DS 基金套件当时为原生脚本 52 项（28 个 `def test_*` 加参数化），`pytest --collect` 为不同收集口径，门禁直接跑脚本。晚间新增的 Web 服务、路由、组件、页面测试与 DS 60 项守护见上一章节。
 
 ## 历史未闭与被动观察项
 

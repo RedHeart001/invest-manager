@@ -9,7 +9,9 @@
 import json
 import logging
 import re
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 
 import requests
@@ -38,9 +40,43 @@ from ..fund_dossier import (
 )
 from ..utils.http import direct_proxies, direct_session
 from ..utils.limiter import get_limiter
-from ..utils.timeutil import beijing_now, beijing_today
+from ..utils.timeutil import TZ, beijing_now, beijing_today
 
 logger = logging.getLogger("akshare")
+
+# 基金档案聚合总预算：必须早于 BFF/Web 等待上限返回（Web dsGet 100s），留足余量。
+FUND_DOSSIER_BUDGET_S = 80.0
+# 单腿“最近一次成功值”的宽限快照最长可回退年龄（24 小时）。
+FUND_DOSSIER_GRACE_MAX_AGE_S = 24 * 3600
+
+
+class _DossierRun:
+    """单次 get_fund_dossier 的写入闸门：总预算到期或响应返回后禁止后台任务回写缓存。"""
+
+    def __init__(self, deadline: float, lock: threading.RLock):
+        self.deadline = deadline
+        self._lock = lock
+        self._closed = False
+        self._finished: dict[str, float] = {}
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+
+    def mark_finished(self, leg: str) -> None:
+        with self._lock:
+            self._finished[leg] = time.monotonic()
+
+    def finished_at(self, leg: str) -> float | None:
+        with self._lock:
+            return self._finished.get(leg)
+
+    def write(self, cache, key, value) -> bool:
+        with self._lock:
+            if self._closed or time.monotonic() >= self.deadline:
+                return False
+            cache[key] = (time.time(), value)
+            return True
 
 # 东财行情 CDN 节点：按序降级尝试
 EM_HOSTS = [
@@ -548,6 +584,16 @@ class AkshareProvider(BaseProvider):
         self._fund_nav_history_cache: Lru[str, tuple[float, list[dict]]] = Lru(
             env_capacity("AK_FUND_NAV_HISTORY_CACHE_MAX", 128)
         )
+        # 宽限快照复用既有缓存的真实成功时间戳；holdings 成功结果与人事公告新增限容缓存。
+        # 只服务失败/超时后的有限回退，失败不写、命中旧值不续命。
+        self._fund_holdings_success_cache: Lru[str, tuple[float, dict]] = Lru(
+            env_capacity("AK_FUND_HOLDINGS_SUCCESS_CACHE_MAX", 256)
+        )
+        self._fund_announcements_cache: Lru[str, tuple[float, list[dict]]] = Lru(
+            env_capacity("AK_FUND_ANNOUNCEMENTS_CACHE_MAX", 256)
+        )
+        self._fund_cache_lock = threading.RLock()
+        self._fund_dossier_local = threading.local()
         self._yield_curve = None
         self._yield_curve_ts = 0.0
         # #75（10-16）：转债→正股整张映射，单键缓存（一张表，不按代码分键 ⇒ 容量不是问题）
@@ -937,10 +983,34 @@ class AkshareProvider(BaseProvider):
     # CR10-56：两年都明确答空时的短 TTL（只缓存空结论，不缓存失败）
     FUND_HOLDINGS_EMPTY_TTL = 1800
 
+    def _fund_cache_get(self, cache, key):
+        with self._fund_cache_lock:
+            return cache.get(key)
+
+    def _fund_cache_put(self, cache, key, value) -> bool:
+        run = getattr(self._fund_dossier_local, "run", None)
+        if run is not None:
+            return run.write(cache, key, value)
+        with self._fund_cache_lock:
+            cache[key] = (time.time(), value)
+        return True
+
+    def _fund_cache_grace(self, cache, key):
+        """读取 24h 内最近一次成功快照 (value, cache_ts)；超龄无条目返回 None。"""
+        now = time.time()
+        with self._fund_cache_lock:
+            cached = cache.get(key)
+        if not cached:
+            return None
+        cache_ts, value = cached
+        if max(0.0, now - cache_ts) > self.FUND_DOSSIER_GRACE_MAX_AGE_S:
+            return None
+        return value, cache_ts
+
     def get_fund_holdings(self, code: str) -> dict:
         import akshare as ak
 
-        cached = self._fund_holdings_empty_cache.get(code)
+        cached = self._fund_cache_get(self._fund_holdings_empty_cache, code)
         if cached and time.time() - cached[0] < self.FUND_HOLDINGS_EMPTY_TTL:
             return cached[1]
 
@@ -975,12 +1045,14 @@ class AkshareProvider(BaseProvider):
                     }
                 )
             if holdings:
-                return {
+                result = {
                     "code": code,
                     "quarter": latest,
                     "holdings": holdings,
                     "source": f"{self.source}-fund-holdings",
                 }
+                self._fund_cache_put(self._fund_holdings_success_cache, code, result)
+                return result
             errs.append(f"{year}: 有披露但未解析出股票持仓")
         # CR10-56：只有"两年都明确答空、零异常"才允许断言这只基金没有股票持仓。
         # 任意一年失败时仍诚实降级——此前这里会拼出 `(None)`，把取数失败说成空态。
@@ -991,7 +1063,8 @@ class AkshareProvider(BaseProvider):
                 "holdings": [],
                 "source": f"{self.source}-fund-holdings",
             }
-            self._fund_holdings_empty_cache[code] = (time.time(), result)
+            self._fund_cache_put(self._fund_holdings_empty_cache, code, result)
+            self._fund_cache_put(self._fund_holdings_success_cache, code, result)
             return result
         raise ProviderError(f"fund holdings failed: {code} ({'; '.join(errs) or 'no data'})")
 
@@ -1013,7 +1086,7 @@ class AkshareProvider(BaseProvider):
         # CR9-16（§B 北京时间口径）：年份走北京时间，与本文件其余日期口径一致
         bj_year = beijing_now().year
 
-        cached = self._fund_report_cache.get(code)
+        cached = self._fund_cache_get(self._fund_report_cache, code)
         if cached and time.time() - cached[0] < self.FUND_REPORT_TTL:
             return cached[1]
 
@@ -1105,7 +1178,7 @@ class AkshareProvider(BaseProvider):
             result["industryNote"] = industry_note
         # 部分失败不写 6 小时缓存：否则一次冷却会被放大成 6 小时的"未披露"。
         if industry_note is None:
-            self._fund_report_cache[code] = (time.time(), result)
+            self._fund_cache_put(self._fund_report_cache, code, result)
         return result
 
     # ---------- 基金档案（GET /fund/dossier：真实事实聚合） ----------
@@ -1114,12 +1187,14 @@ class AkshareProvider(BaseProvider):
     FUND_DOSSIER_RANK_TTL = 3600  # 同类收益表整表按组共享 1 小时
     FUND_DOSSIER_NAV_TTL = 1800  # 成立来净值走势 30 分钟
     FUND_DOSSIER_ANNOUNCEMENT_LIMIT = 20
+    FUND_DOSSIER_BUDGET_S = FUND_DOSSIER_BUDGET_S
+    FUND_DOSSIER_GRACE_MAX_AGE_S = FUND_DOSSIER_GRACE_MAX_AGE_S
 
     def _cached_fund_overview(self, code: str) -> dict:
         """基金基本资料：东财 HTML 解析慢 → 按代码缓存 6 小时；表异常不缓存。"""
         import akshare as ak
 
-        cached = self._fund_overview_cache.get(code)
+        cached = self._fund_cache_get(self._fund_overview_cache, code)
         if cached and time.time() - cached[0] < self.FUND_DOSSIER_OVERVIEW_TTL:
             return cached[1]
         df = _em_ak_request(
@@ -1141,14 +1216,14 @@ class AkshareProvider(BaseProvider):
         identity = parse_overview_row(row)
         if identity.get("name") is None and identity.get("fullName") is None:
             raise ProviderError(f"fund overview has no name: {code}")
-        self._fund_overview_cache[code] = (time.time(), identity)
+        self._fund_cache_put(self._fund_overview_cache, code, identity)
         return identity
 
     def _cached_fund_rank(self, group: str) -> list[dict]:
         """同类收益表：整表一张，按组名缓存 1 小时；空表/缺列是显式失败，不写缓存。"""
         import akshare as ak
 
-        cached = self._fund_rank_cache.get(group)
+        cached = self._fund_cache_get(self._fund_rank_cache, group)
         if cached and time.time() - cached[0] < self.FUND_DOSSIER_RANK_TTL:
             return cached[1]
         df = _em_ak_request(
@@ -1160,14 +1235,14 @@ class AkshareProvider(BaseProvider):
             rows = parse_rank_frame(df)
         except ValueError as e:
             raise ProviderError(f"fund rank invalid for {group}: {e}") from e
-        self._fund_rank_cache[group] = (time.time(), rows)
+        self._fund_cache_put(self._fund_rank_cache, group, rows)
         return rows
 
     def _cached_fund_nav_history(self, code: str) -> list[dict]:
         """成立来单位净值走势（净值日期/日增长率）：走 akshare 族闸 + 看门狗；失败不缓存。"""
         import akshare as ak
 
-        cached = self._fund_nav_history_cache.get(code)
+        cached = self._fund_cache_get(self._fund_nav_history_cache, code)
         if cached and time.time() - cached[0] < self.FUND_DOSSIER_NAV_TTL:
             return cached[1]
         df = _ak_request(
@@ -1181,15 +1256,45 @@ class AkshareProvider(BaseProvider):
             raise ProviderError(f"fund nav history invalid for {code}: {e}") from e
         if not any(r["date"] for r in rows):
             raise ProviderError(f"fund nav history has no valid date: {code}")
-        self._fund_nav_history_cache[code] = (time.time(), rows)
+        self._fund_cache_put(self._fund_nav_history_cache, code, rows)
         return rows
+
+    def _fetch_fund_announcements(self, code: str) -> list[dict]:
+        """人事公告：正常路径直取（不增正常 TTL），成功结果写入宽限快照缓存。"""
+        import akshare as ak
+
+        df = _em_ak_request(
+            lambda: ak.fund_announcement_personnel_em(symbol=code),
+            40.0,
+            "ak.fund_announcement_personnel_em",
+        )
+        try:
+            rows = parse_personnel_announcements(
+                df, code, self.FUND_DOSSIER_ANNOUNCEMENT_LIMIT
+            )
+        except ValueError as e:
+            raise ProviderError(f"fund personnel announcements invalid: {e}") from e
+        self._fund_cache_put(self._fund_announcements_cache, code, rows)
+        return rows
+
+    def _run_fund_dossier_leg(self, run: _DossierRun, fn):
+        self._fund_dossier_local.run = run
+        try:
+            return fn()
+        finally:
+            self._fund_dossier_local.run = None
 
     def get_fund_dossier(self, code: str) -> dict:
         """基金档案事实聚合（供 Web 评估/对话）：基本资料 + 复权业绩 + 同类收益百分位 + 披露。
 
-        各腿独立降级：单腿失败写入 gaps/failures 与显式 note，不阻塞其余真实事实；
-        全失败才 unavailable。业绩一律按日增长率链式复权，缺失不填 0。
+        独立腿并发启动；同类收益表依赖基本资料的 supported/group，判定后立即启动。
+        总预算 FUND_DOSSIER_BUDGET_S 到期即返回已完成事实，未完成腿写显式缺口；
+        失败/超时可用 ≤24h 的最近成功快照降级（partial + 缓存标记），后台晚到结果不回写。
         """
+        budget_s = max(0.0, float(self.FUND_DOSSIER_BUDGET_S))
+        deadline = time.monotonic() + budget_s
+        budget_label = f"{budget_s:g}"
+        run = _DossierRun(deadline, self._fund_cache_lock)
         gaps: list[str] = []
         failures: list[str] = []
         sources: list[str] = []
@@ -1198,26 +1303,216 @@ class AkshareProvider(BaseProvider):
             gaps.append(message)
             failures.append(message)
 
-        identity = None
+        outcomes: dict[str, dict] = {}
+        run_state = {"rank_submitted": False, "rank_group": None}
+
+        def failure_text(leg: str, exc, *, timeout: bool) -> str:
+            if leg == "overview":
+                return (
+                    f"基本资料获取超时（超过 {budget_label} 秒总预算）"
+                    if timeout
+                    else f"基本资料获取失败（ak.fund_overview_em）：{exc}"
+                )
+            if leg == "nav":
+                return (
+                    f"净值走势获取超时（ak.fund_open_fund_info_em，超过 {budget_label} 秒总预算）"
+                    if timeout
+                    else f"净值走势获取失败（ak.fund_open_fund_info_em）：{exc}"
+                )
+            if leg == "rank":
+                group = run_state["rank_group"]
+                return (
+                    f"同类收益表获取超时（ak.fund_open_fund_rank_em，{group}，超过 {budget_label} 秒总预算）"
+                    if timeout
+                    else f"同类收益表获取失败（ak.fund_open_fund_rank_em，{group}）：{exc}"
+                )
+            if leg == "holdings":
+                return (
+                    f"重仓持股获取超时（get_fund_holdings，超过 {budget_label} 秒总预算）"
+                    if timeout
+                    else f"重仓持股获取失败（get_fund_holdings）：{exc}"
+                )
+            if leg == "report":
+                return (
+                    f"定期报告与行业配置获取超时（get_fund_report，超过 {budget_label} 秒总预算）"
+                    if timeout
+                    else f"定期报告与行业配置获取失败（get_fund_report）：{exc}"
+                )
+            return (
+                f"人事公告获取超时（ak.fund_announcement_personnel_em，超过 {budget_label} 秒总预算）"
+                if timeout
+                else f"人事公告获取失败（ak.fund_announcement_personnel_em）：{exc}"
+            )
+
+        def cache_map(leg: str):
+            return {
+                "overview": (self._fund_overview_cache, code),
+                "nav": (self._fund_nav_history_cache, code),
+                "rank": (self._fund_rank_cache, run_state["rank_group"]),
+                "holdings": (self._fund_holdings_success_cache, code),
+                "report": (self._fund_report_cache, code),
+                "announcements": (self._fund_announcements_cache, code),
+            }[leg]
+
+        def fallback_outcome(leg: str, reason: str) -> dict:
+            cache, key = cache_map(leg)
+            snapshot = self._fund_cache_grace(cache, key) if key is not None else None
+            if snapshot is None:
+                return {"state": "failed", "reason": reason}
+            value, cache_ts = snapshot
+            return {
+                "state": "fallback",
+                "value": value,
+                "reason": reason,
+                "cache_ts": cache_ts,
+            }
+
+        def cache_note(outcome: dict) -> str:
+            cache_ts = outcome["cache_ts"]
+            age_s = int(max(0.0, time.time() - cache_ts))
+            cache_time = datetime.fromtimestamp(cache_ts, TZ).strftime("%Y-%m-%d %H:%M:%S")
+            return (
+                f"{outcome['reason']}；该腿使用最近一次成功缓存"
+                f"（缓存年龄 {age_s} 秒，缓存时间 {cache_time} 北京时间）"
+            )
+
+        executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="fund-dossier")
+        pending: dict = {}
+
+        def submit(leg: str, fn) -> None:
+            def run_leg():
+                try:
+                    return self._run_fund_dossier_leg(run, fn)
+                finally:
+                    run.mark_finished(leg)
+
+            fut = executor.submit(run_leg)
+            pending[fut] = leg
+
+        def collect(fut) -> None:
+            leg = pending.pop(fut)
+            finished_at = run.finished_at(leg)
+            if finished_at is None or finished_at >= deadline:
+                outcomes[leg] = fallback_outcome(
+                    leg, failure_text(leg, None, timeout=True)
+                )
+                return
+            exc = None
+            value = None
+            try:
+                value = fut.result()
+            except Exception as ex:
+                exc = ex
+            if leg == "holdings" and exc is None and not isinstance(value, dict):
+                exc = ProviderError(f"fund holdings invalid: {value!r}")
+            if leg == "report" and exc is None and not isinstance(value, dict):
+                exc = ProviderError(f"fund report invalid: {value!r}")
+            if leg == "overview":
+                if exc is None:
+                    outcomes["overview"] = {"state": "ok", "value": value}
+                else:
+                    outcomes["overview"] = fallback_outcome(
+                        "overview", failure_text("overview", exc, timeout=False)
+                    )
+                identity_value = outcomes["overview"].get("value")
+                if (
+                    identity_value is not None
+                    and not run_state["rank_submitted"]
+                    and time.monotonic() < deadline
+                ):
+                    supported = identity_value.get("supported")
+                    group = peer_group_for_type(identity_value.get("type"))
+                    if supported is True and group is not None:
+                        run_state["rank_group"] = group
+                        run_state["rank_submitted"] = True
+                        submit("rank", lambda g=group: self._cached_fund_rank(g))
+                return
+            if leg == "report":
+                if exc is None:
+                    note = value.get("industryNote")
+                    if note:
+                        reason = f"行业配置获取失败（get_fund_report）：{note}"
+                        fallback = fallback_outcome("report", reason)
+                        outcomes["report"] = (
+                            fallback
+                            if fallback["state"] == "fallback"
+                            else {"state": "ok", "value": value}
+                        )
+                    else:
+                        outcomes["report"] = {"state": "ok", "value": value}
+                else:
+                    outcomes["report"] = fallback_outcome(
+                        "report", failure_text("report", exc, timeout=False)
+                    )
+                return
+            if exc is None:
+                outcomes[leg] = {"state": "ok", "value": value}
+            else:
+                outcomes[leg] = fallback_outcome(
+                    leg, failure_text(leg, exc, timeout=False)
+                )
+
         try:
-            identity = self._cached_fund_overview(code)
-            sources.append("ak.fund_overview_em")
-        except Exception as e:  # noqa: BLE001 —— 单腿失败不阻塞其余事实
-            fail(f"基本资料获取失败（ak.fund_overview_em）：{e}")
+            submit("overview", lambda: self._cached_fund_overview(code))
+            submit("nav", lambda: self._cached_fund_nav_history(code))
+            submit("holdings", lambda: self.get_fund_holdings(code))
+            submit("report", lambda: self.get_fund_report(code))
+            submit("announcements", lambda: self._fetch_fund_announcements(code))
+
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                done, _ = wait(list(pending), timeout=remaining, return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for fut in done:
+                    if fut in pending:
+                        collect(fut)
+
+            # wait 超时与腿完成可能竞争；预算前已完成的事实仍须收集，预算后的不算。
+            for fut in list(pending):
+                leg = pending[fut]
+                finished_at = run.finished_at(leg)
+                if finished_at is not None and finished_at < deadline:
+                    collect(fut)
+            run.close()
+            for fut in list(pending):
+                leg = pending.pop(fut)
+                outcomes[leg] = fallback_outcome(
+                    leg, failure_text(leg, None, timeout=True)
+                )
+        finally:
+            run.close()
+            executor.shutdown(wait=False, cancel_futures=True)
+
+        identity = None
+        ov = outcomes["overview"]
+        if ov["state"] in ("ok", "fallback"):
+            identity = ov["value"]
+            if ov["state"] == "fallback":
+                fail(cache_note(ov))
+                sources.append("cache:ak.fund_overview_em")
+            else:
+                sources.append("ak.fund_overview_em")
+        else:
+            fail(ov["reason"])
 
         performance = None
-        nav_rows = None
-        try:
-            nav_rows = self._cached_fund_nav_history(code)
-            sources.append("ak.fund_open_fund_info_em")
-        except Exception as e:  # noqa: BLE001
-            fail(f"净值走势获取失败（ak.fund_open_fund_info_em）：{e}")
-        if nav_rows is not None:
-            performance = compute_performance(nav_rows)
+        nav = outcomes["nav"]
+        if nav["state"] in ("ok", "fallback"):
+            if nav["state"] == "fallback":
+                fail(cache_note(nav))
+                sources.append("cache:ak.fund_open_fund_info_em")
+            else:
+                sources.append("ak.fund_open_fund_info_em")
+            performance = compute_performance(nav["value"])
             if performance is None:
                 fail("净值走势无任何有效日期观测，业绩不可计算")
             else:
                 gaps.extend(describe_window_gaps(performance))
+        else:
+            fail(nav["reason"])
 
         supported = None
         group = None
@@ -1242,64 +1537,85 @@ class AkshareProvider(BaseProvider):
             else:
                 gaps.append("基本资料不可用，无法确定同类收益组，不计算同类收益百分位")
         else:
-            try:
-                rank_rows = self._cached_fund_rank(target_group)
-                sources.append("ak.fund_open_fund_rank_em")
-                peer, peer_gaps = compute_peer(rank_rows, code, target_group)
-                gaps.extend(peer_gaps)
-            except Exception as e:  # noqa: BLE001
-                fail(f"同类收益表获取失败（ak.fund_open_fund_rank_em，{target_group}）：{e}")
+            rank = outcomes.get("rank")
+            if rank is None:
+                run_state["rank_group"] = target_group
+                rank = fallback_outcome(
+                    "rank",
+                    f"同类收益表获取超时（ak.fund_open_fund_rank_em，{target_group}，超过 {budget_label} 秒总预算，未能启动）",
+                )
+            if rank["state"] in ("ok", "fallback"):
+                try:
+                    peer, peer_gaps = compute_peer(rank["value"], code, target_group)
+                    gaps.extend(peer_gaps)
+                    if rank["state"] == "fallback":
+                        fail(cache_note(rank))
+                        sources.append("cache:ak.fund_open_fund_rank_em")
+                    else:
+                        sources.append("ak.fund_open_fund_rank_em")
+                except Exception as err:
+                    fail(f"同类收益表获取失败（ak.fund_open_fund_rank_em，{target_group}）：{err}")
+            else:
+                fail(rank["reason"])
         if performance is not None:
             performance["peer"] = peer
 
         holdings_part = None
         holdings_ok = False
-        try:
-            h = self.get_fund_holdings(code)
+        h_out = outcomes["holdings"]
+        if h_out["state"] in ("ok", "fallback"):
+            h = h_out["value"]
             holdings_part = {"quarter": h.get("quarter"), "holdings": h.get("holdings", [])}
             holdings_ok = True
-            sources.append("ak.fund_portfolio_hold_em")
-        except Exception as e:  # noqa: BLE001
-            fail(f"重仓持股获取失败（get_fund_holdings）：{e}")
+            if h_out["state"] == "fallback":
+                fail(cache_note(h_out))
+                sources.append("cache:ak.fund_portfolio_hold_em")
+            else:
+                sources.append("ak.fund_portfolio_hold_em")
+        else:
+            fail(h_out["reason"])
 
         reports_part: list[dict] = []
         industry_part = None
         reports_ok = False
-        try:
-            rep = self.get_fund_report(code)
+        rep_out = outcomes["report"]
+        if rep_out["state"] in ("ok", "fallback"):
+            rep = rep_out["value"]
             reports_ok = True
             reports_part = rep.get("reports", [])
-            if rep.get("industryNote"):
-                fail(f"行业配置获取失败（get_fund_report）：{rep['industryNote']}")
-            else:
+            if rep_out["state"] == "fallback":
+                fail(cache_note(rep_out))
                 industry_part = rep.get("industry")
-            if reports_part:
-                sources.append("ak.fund_announcement_report_em")
-            if industry_part is not None:
-                sources.append("ak.fund_portfolio_industry_allocation_em")
-        except Exception as e:  # noqa: BLE001
-            fail(f"定期报告与行业配置获取失败（get_fund_report）：{e}")
+                if reports_part:
+                    sources.append("cache:ak.fund_announcement_report_em")
+                if industry_part is not None:
+                    sources.append("cache:ak.fund_portfolio_industry_allocation_em")
+            else:
+                note = rep.get("industryNote")
+                if note:
+                    fail(f"行业配置获取失败（get_fund_report）：{note}")
+                else:
+                    industry_part = rep.get("industry")
+                if reports_part:
+                    sources.append("ak.fund_announcement_report_em")
+                if industry_part is not None:
+                    sources.append("ak.fund_portfolio_industry_allocation_em")
+        else:
+            fail(rep_out["reason"])
 
         announcements_part: list[dict] = []
         announcements_ok = False
-        try:
-            import akshare as ak
-
-            df = _em_ak_request(
-                lambda: ak.fund_announcement_personnel_em(symbol=code),
-                40.0,
-                "ak.fund_announcement_personnel_em",
-            )
-            try:
-                announcements_part = parse_personnel_announcements(
-                    df, code, self.FUND_DOSSIER_ANNOUNCEMENT_LIMIT
-                )
-            except ValueError as e:
-                raise ProviderError(f"fund personnel announcements invalid: {e}") from e
+        ann_out = outcomes["announcements"]
+        if ann_out["state"] in ("ok", "fallback"):
+            announcements_part = ann_out["value"]
             announcements_ok = True
-            sources.append("ak.fund_announcement_personnel_em")
-        except Exception as e:  # noqa: BLE001
-            fail(f"人事公告获取失败（ak.fund_announcement_personnel_em）：{e}")
+            if ann_out["state"] == "fallback":
+                fail(cache_note(ann_out))
+                sources.append("cache:ak.fund_announcement_personnel_em")
+            else:
+                sources.append("ak.fund_announcement_personnel_em")
+        else:
+            fail(ann_out["reason"])
 
         disclosure = None
         if holdings_ok or reports_ok or announcements_ok:

@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { parseFundPositionInput, type FundPositionView } from "./fund-portfolio";
+import { FundPositionValidationError, parseFundPositionInput, type FundPositionView } from "./fund-portfolio";
 
 export async function listFundPositions(): Promise<FundPositionView[]> {
   const rows = await prisma.fundPosition.findMany({ orderBy: [{ confirmedAt: "desc" }, { code: "asc" }] });
@@ -16,7 +16,7 @@ export async function listFundPositions(): Promise<FundPositionView[]> {
 
 export async function saveFundPosition(raw: unknown, now = new Date()): Promise<FundPositionView> {
   const parsed = parseFundPositionInput(raw, now);
-  if (!parsed.ok) throw new Error(parsed.error);
+  if (!parsed.ok) throw new FundPositionValidationError(parsed.error);
   const v = parsed.value;
   const data = { shares: v.shares, avgCost: v.avgCost, confirmedAt: new Date(v.confirmedAt), note: v.note };
   const r = await prisma.fundPosition.upsert({

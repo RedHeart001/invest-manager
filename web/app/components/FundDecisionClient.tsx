@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import type { FundEvaluationView } from "@/lib/fund-evaluation";
 import {
+  FUND_METHODOLOGY_VERSION,
   freshnessOf,
   peerNote,
   suitabilityHeadline,
@@ -18,6 +19,8 @@ type Props = {
   code: string;
   initialView: FundEvaluationView | null;
   positions: FundPositionView[];
+  snapshotError?: string | null;
+  positionsError?: string | null;
 };
 
 const STATUS_LABEL: Record<FundAssessmentStatus, string> = {
@@ -44,6 +47,7 @@ const MISSING_LABEL: Record<string, string> = {
   riskTolerance: "风险承受能力",
   maxDrawdownPct: "可接受最大回撤",
   holdings: "已确认的基金持仓",
+  profile: "个人档案（本次读取失败）",
 };
 
 const HORIZON_LABEL: Record<string, string> = { short_term: "短期", medium_term: "中期", long_term: "长期" };
@@ -73,17 +77,17 @@ function safeHttpUrl(url: string): string | null {
   }
 }
 
-export default function FundDecisionClient({ code, initialView, positions }: Props) {
+export default function FundDecisionClient({ code, initialView, positions, snapshotError = null, positionsError = null }: Props) {
   const router = useRouter();
   const [view, setView] = useState<FundEvaluationView | null>(initialView);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"evaluate" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => setView(initialView), [initialView]);
 
   async function runEvaluate(refresh: boolean) {
-    setBusy(true); setError(null); setNotice(null);
+    setPending(refresh ? "refresh" : "evaluate"); setError(null); setNotice(null);
     try {
       const res = await fetch("/api/funds/evaluate", {
         method: "POST",
@@ -93,14 +97,17 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok || !data.view) throw new Error(data.error || "基金评估失败");
       setView(data.view as FundEvaluationView);
-      setNotice(data.reused
-        ? "本次复用了 6 小时内且资料可用的最近快照；如需最新净值，请点“重新取数”。"
-        : "已从数据源重新获取并保存快照。");
+      const outcome = data.outcome ?? (data.reused ? "reused" : "created");
+      setNotice(outcome === "reused"
+        ? "本次复用了当前方法版本、资料可用、核验未满 6 小时且净值未过期的快照；如需最新净值，请点“重新取数”。"
+        : outcome === "verified"
+          ? "数据源事实与已有快照一致：未新建快照，仅更新最近核验时间。"
+          : "已从数据源获取并保存新快照；首次生成时间与最近核验时间均已记录。");
       router.replace(`/funds/${code}?snapshot=${encodeURIComponent(data.snapshotId)}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "基金评估失败");
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -122,11 +129,11 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => runEvaluate(false)} disabled={busy} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-              {view ? "评估（可复用近期快照）" : "生成评估"}
+            <button type="button" onClick={() => runEvaluate(false)} disabled={pending !== null} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+              {pending === "evaluate" ? "取数中…" : view ? "评估（可复用近期快照）" : "生成评估"}
             </button>
-            <button type="button" onClick={() => runEvaluate(true)} disabled={busy} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 disabled:opacity-50">
-              {busy ? "取数中…" : "重新取数"}
+            <button type="button" onClick={() => runEvaluate(true)} disabled={pending !== null} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 disabled:opacity-50">
+              {pending === "refresh" ? "取数中…" : "重新取数"}
             </button>
             <a href={`/product/fund/${code}`} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">净值与历史披露</a>
           </div>
@@ -140,9 +147,17 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
         {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-2 text-sm text-red-700">{error}</p>}
       </header>
 
+      {snapshotError && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {snapshotError}
+        </p>
+      )}
+
       {!view ? (
         <section className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">
-          尚无评估快照。点击“生成评估”后才会从数据服务获取公开事实并保存；没有数据时不会补造指标，也不会给出适配结论。
+          {snapshotError
+            ? "本次未加载到可用的评估证据，仍可从数据源重新生成评估；没有数据时不会补造指标，也不会给出适配结论。"
+            : "尚无评估快照。点击“生成评估”后才会从数据服务获取公开事实并保存；没有数据时不会补造指标，也不会给出适配结论。"}
         </section>
       ) : (
         <>
@@ -151,9 +166,15 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
               <span className="font-semibold text-slate-900">快照</span>
               <code className="rounded bg-slate-100 px-2 py-1 text-xs text-slate-700 break-all">{view.id}</code>
               <span className="text-slate-500">生成于 {dateTime(view.createdAt)}</span>
+              <span className="text-slate-500">最近核验 {dateTime(view.verifiedAt)}</span>
               <span className="text-slate-500">事实截至 {view.assessment.dataAsOf ?? "未提供"}</span>
               <span className="text-slate-500">方法版本 {view.methodologyVersion}</span>
             </div>
+            {view.methodologyVersion !== FUND_METHODOLOGY_VERSION && (
+              <p role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                这份快照使用旧评估口径（当前为 {FUND_METHODOLOGY_VERSION}），仅可参考历史记录，不会被复用为当前结论。请点击“重新取数”按当前方法核验后再讨论建议。
+              </p>
+            )}
             {fresh?.stale && (
               <p className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-800">
                 {fresh.reason}
@@ -204,8 +225,12 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
               </span>
               {view.suitability.missing.length > 0 && (
                 <p className="mt-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">
-                  还需补充：{[...new Set(view.suitability.missing)].map((m) => MISSING_LABEL[m] ?? m).join("、")}。
-                  可到 <a className="underline" href="/settings/profile">个人档案</a> 补全期限、风险承受与可接受回撤，并在下方登记已确认的基金持仓（空表视为未录入，不等于零持仓）。
+                  还需处理：{[...new Set(view.suitability.missing)].map((m) => MISSING_LABEL[m] ?? m).join("、")}。
+                  {view.conditions.profileDegraded && "个人档案本次读取失败，暂不能确认你的条件，请刷新页面重试；读取失败时的默认值不作为已确认信息。"}
+                  {view.suitability.missing.includes("holdings") && "尚未录入手动持仓（空表不等于确认零持仓），可在下方登记。"}
+                  {!view.conditions.profileDegraded && view.suitability.missing.some((m) => ["investmentHorizon", "riskTolerance", "maxDrawdownPct"].includes(m)) && (
+                    <>可到 <a className="underline" href="/settings/profile">个人档案</a> 补全期限、风险承受与可接受回撤。</>
+                  )}
                 </p>
               )}
               {view.suitability.reasons.length > 0 && (
@@ -221,14 +246,13 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
                 </ul>
               )}
               <dl className="mt-3 grid grid-cols-2 gap-2 text-sm text-slate-700">
-                <div><dt className="text-slate-500">投资期限</dt><dd>{view.conditions.investmentHorizon ? HORIZON_LABEL[view.conditions.investmentHorizon] ?? view.conditions.investmentHorizon : "未填写"}</dd></div>
-                <div><dt className="text-slate-500">风险承受</dt><dd>{view.conditions.riskTolerance ? RISK_LABEL[view.conditions.riskTolerance] ?? view.conditions.riskTolerance : "未填写"}</dd></div>
-                <div><dt className="text-slate-500">可接受最大回撤</dt><dd>{view.conditions.maxDrawdownPct == null ? "未填写" : `${view.conditions.maxDrawdownPct}%`}</dd></div>
+                <div><dt className="text-slate-500">投资期限</dt><dd>{view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.investmentHorizon ? HORIZON_LABEL[view.conditions.investmentHorizon] ?? view.conditions.investmentHorizon : "未填写"}</dd></div>
+                <div><dt className="text-slate-500">风险承受</dt><dd>{view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.riskTolerance ? RISK_LABEL[view.conditions.riskTolerance] ?? view.conditions.riskTolerance : "未填写"}</dd></div>
+                <div><dt className="text-slate-500">可接受最大回撤</dt><dd>{view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.maxDrawdownPct == null ? "未填写" : `${view.conditions.maxDrawdownPct}%`}</dd></div>
                 <div><dt className="text-slate-500">已录持仓数</dt><dd>{view.conditions.positionsRecorded}</dd></div>
-                {view.conditions.productRestrictions.length > 0 && (
+                {!view.conditions.profileDegraded && view.conditions.productRestrictions.length > 0 && (
                   <div className="col-span-2"><dt className="text-slate-500">你写明的产品限制（需逐条人工核对）</dt><dd>{view.conditions.productRestrictions.join("；")}</dd></div>
                 )}
-                {view.conditions.profileDegraded && <div className="col-span-2 text-amber-800">个人档案读取降级，不能视为已确认信息。</div>}
               </dl>
             </section>
           </div>
@@ -411,6 +435,11 @@ export default function FundDecisionClient({ code, initialView, positions }: Pro
       )}
 
       <div id="positions" className="scroll-mt-20">
+        {positionsError && (
+          <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {positionsError}
+          </p>
+        )}
         <FundPositionPanel initialItems={positions} />
       </div>
     </div>

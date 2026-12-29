@@ -15,8 +15,8 @@
 
 > 本页只留稳定摘要；逐项状态、验收欠账、自然轮读数、镜像与迁移现值只在 [FIX-LEDGER.md](FIX-LEDGER.md)。**不要从本页读实时运行状态**。
 
-- **阶段**：P0–P7 建设完成；R22／R23、12-12 五批计划、12-17 优化项、12-19 简讯卡片／热点进度与跨日热点列表、12-26 启动补跑新鲜度、**2026-12-29 个人基金收口**主链路均已实施并装载（已知缺陷未修，见 FIX-LEDGER）。基金首期范围与当前边界见下；R23 阶段 C 仍是历史被动设计，不是当前待办。
-- **运行与验收**：正式容器已重建为基金收口版本并健康运行，迁移 16，镜像标签沿用 `catchup-1226-cand`／`hotspot-1219-cand`；具体读数、回退目标与最近验收以 [FIX-LEDGER.md](FIX-LEDGER.md) 为准。里程碑见 [PROGRESS.md](PROGRESS.md)。
+- **阶段**：P0–P7 建设完成；R22／R23、12-12 五批计划、12-17 优化项、12-19 简讯卡片／热点进度与跨日热点列表、12-26 启动补跑新鲜度、**2026-12-29 个人基金收口**主链路均已实施并装载；同日晚间基金体验修复已装载。基金首期范围与当前边界见下；R23 阶段 C 仍是历史被动设计，不是当前待办。
+- **运行与验收**：正式容器已重建为基金体验修复版本并健康运行，迁移 17（快照增加核验时间），镜像标签沿用 `catchup-1226-cand`／`hotspot-1219-cand`；具体镜像 ID、回退目标、真实验收与剩余边界以 [FIX-LEDGER.md](FIX-LEDGER.md) 为准。里程碑见 [PROGRESS.md](PROGRESS.md)。
 - **首期基金边界**：场外开放式股票型／混合型／指数型（含 ETF 联接）／债券型可评价，货币基金仅展示；QDII、FOF、REITs、场内 ETF、LOF 暂不评价。评估事实与个人适配分开，缺数据或受限产品不补造分数，空持仓表不等于确认零持仓；不自动投顾、不自动交易。
 - **其他边界**：个人本机使用，仅回环与 Tailscale 访问；完整用户鉴权与高成本接口限流仍是对外开放前置；四包生产自然分支、A4 摘要卡等历史被动项保持真实未验状态。
 
@@ -27,7 +27,7 @@
 | 你要做什么 | 读哪个文件 | 说明 |
 |---|---|---|
 | 改需求/设计 | [PLAN.md](PLAN.md) | 需求与设计唯一来源（含 12-29 已批准的个人基金收口章节；更早章节为历史基线） |
-| 改代码 | [CONSTRAINTS.md](CONSTRAINTS.md) | 不得回退的 C1–C44 约束、跨服务契约、数据源事实和部署约束 |
+| 改代码 | [CONSTRAINTS.md](CONSTRAINTS.md) | 不得回退的 C1–C45 约束、跨服务契约、数据源事实和部署约束 |
 | 查功能状态与验收欠账 | [FIX-LEDGER.md](FIX-LEDGER.md) | 逐项状态、有效判据、验证门槛的唯一来源 |
 | 查里程碑与真实阻塞 | [PROGRESS.md](PROGRESS.md) | P0–P7、基金收口与当前剩余边界，不复制逐项状态 |
 | 查审查发现 | [CODE-REVIEW.md](CODE-REVIEW.md) | 各轮发现原文与误报排除表；只增历史，现值状态只认 FIX-LEDGER |
@@ -44,7 +44,7 @@
 - **起 Web**：`cd web && npm run dev`。
 - **离线门禁**：`node scripts/gate.mjs --offline`。
 - **Web 测试**：`cd web && npx tsc --noEmit && npx vitest run`。
-- **基金定向测试**：`cd web && npx vitest run lib/fund-evaluation.test.ts lib/fund-portfolio.test.ts lib/gateway.test.ts lib/gateway-context.test.ts app/api/chat/route.test.ts`；`cd data-service && .venv/Scripts/python tests/test_fund_dossier.py`（离线，原生脚本 52 项；pytest 收集口径不同）。Web 侧只覆盖纯评估／适配与网关，不含评估服务复用、基金 API 路由或界面组件测试，缺口见 FIX-LEDGER。
+- **基金定向测试**：`cd web && npx vitest run lib/fund-facts.test.ts lib/fund-evaluation.test.ts lib/fund-evaluation-service.test.ts lib/fund-portfolio.test.ts app/api/funds app/components/FundDecisionClient.test.tsx app/components/FundPositionPanel.test.tsx app/funds app/page.test.tsx lib/gateway.test.ts lib/gateway-context.test.ts app/api/chat/route.test.ts`；`cd data-service && .venv/Scripts/python tests/test_fund_dossier.py`（离线，原生脚本 60 项；pytest 收集口径不同）。覆盖事实校验、快照复用／核验、API、页面与组件、网关；真实上游与 LLM 未覆盖边界见 FIX-LEDGER。
 - **完整集成**：`node web/scripts/verify-all.mjs`。会写库并可能触发真实行情、热点、研报或 LLM，只能按授权在隔离实例运行，不得直接对开发实例执行。
 - **健康检查**：`curl :8000/health`、`curl :3000/api/health`。
 - **docs 检查**：`data-service\.venv\Scripts\python.exe scripts\docs-scan.py`、`... --selftest`（本机 `python` 当前是 Windows Store 占位符，直接跑会报 not found）。
