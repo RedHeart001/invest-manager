@@ -4,7 +4,9 @@
 > 任务执行进度记入 [PROGRESS.md](PROGRESS.md)；"不得回退"的约束与数据源事实见 [CONSTRAINTS.md](CONSTRAINTS.md)；
 > 代码审查发现见 [CODE-REVIEW.md](CODE-REVIEW.md)，修复状态见 [FIX-LEDGER.md](FIX-LEDGER.md)。
 
-> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R23；设计按模块 M1–M10 组织；P0–P7 建设阶段已全部完成（进度状态与验收分数见 [PROGRESS.md](PROGRESS.md)，不在本文件重复）；已定稿的决策集中在文末「决策记录」。
+> **2026-12-29 现行口径**：个人基金研究／决策辅助。文末「个人基金投资收口（2026-12-29，已批准）」是当前范围与实现的现行依据；此前的 Context、R5–R24、M1–M11、P0–P7、旧 Schema／工具／界面蓝图是历史建设基线，除明确标注的现值或本收口章节覆盖外不再代表当前产品范围。当前状态、已知缺陷与验证读数只认 [FIX-LEDGER.md](FIX-LEDGER.md)。
+
+> **速览**：本文件回答"要做什么、怎么做"。原始需求 4 条（热点推送 / 智能搜索 / 产品详情页 / 金融分析 Agent），补充需求 R5–R24；设计按模块 M1–M11 组织，另有 12-29 基金收口章节；P0–P7 建设阶段已完成，F1 基金收口主链路已实施并装载（状态见 [PROGRESS.md](PROGRESS.md) 与 [FIX-LEDGER.md](FIX-LEDGER.md)）；已定稿的决策集中在文末「决策记录」。
 > **编号口径**：R=需求条目，M=设计模块，P=实施阶段，C=不得回退的约束（正文在 [CONSTRAINTS.md](CONSTRAINTS.md)），CRn=第 n 轮代码审查（发现在 [CODE-REVIEW.md](CODE-REVIEW.md)），G=需求交付缺口，OPT=优化候选（在 [FIX-LEDGER.md](FIX-LEDGER.md)）。
 
 ## Context
@@ -121,6 +123,8 @@
 - `Watchlist`：自选产品（搜索排序加权）
 - `SearchClickLog`：搜索点击日志（query, code, ts）——点击率进入搜索排序分
 - `KlineDaily`：日 K 增量缓存（code, date, ohlcv, source）——由 Next.js BFF 维护（miss 时回源 data-service 再 upsert），历史日 K 不变只拉增量，详情页秒开；分钟级实时数据仍走内存缓存，不落库。data-service 不写业务库（**不是完全不落盘**：限速计数、热点状态、同步 marker、美股采集检查点与刷新摘要都在它自己的 `runtime/`／`/data/runtime/` 下，随 `.gitignore` 或卷隔离；见「总体架构」与 CONSTRAINTS §D）
+- **F1 基金收口（迁移 `20261229193000_fund_decision`，当前主线）**：`FundEvaluation`（id、code、methodologyVersion、inputHash、status、asOf、factsJson、createdAt；`(code,methodologyVersion,inputHash)` 唯一，按 code+createdAt 建索引）只存可追溯的归一化事实快照；评估与适配在读取时重算，不写回事实。
+- **F1 手动持仓**：`FundPosition`（id、code 唯一、shares、avgCost 可空、confirmedAt、note 可空、createdAt、updatedAt）；无成本记为 null，不伪造 0；Web 是唯一写库方。除这两张表外基金收口未新增持久化表。
 
 ## 运行态持久化清单（data-service 侧，2026-11-28 代码布局；CR10-52 已于 11-30 装载、12-01 两层验证通过）
 
@@ -282,6 +286,8 @@ yfinance 的 `BTC-USD` 是**潜在第二源但未实测**，实测通过再决�
   - **L2 深度工具**（分钟级）：`deep_research(code)` → 提交深度研报异步任务（现行 `custom-multichar`）；`get_research_report(code)` → 读取落库研报
 - 对话行为：常规问题走 L1 即时回答；识别"深度分析/研报/全面评估 XX"意图时，先回复"已启动深度研究（约 2~5 分钟）"，任务完成后在同一会话推送研报摘要与完整报告链接
 - System prompt：金融分析助手定位，附免责声明，不做确定性买卖指令
+
+> **2026-12-29 工具现值**：基金聊天只注入四个基金工具（`search_funds`／`evaluate_fund`／`get_fund_evaluation`／`get_fund_positions`）＋个人档案工具 `update_investor_profile`，技能加载 `load_skill` 另行按基金技能过滤；上文 L1／L2 九枚与五角色 `deep_research` 仅作历史兼容，不发给基金聊天 LLM，MCP 也不注入。`/api/tools/status` 的 `builtin` 数按当前传入工具集计算（基金聊天为 4），不再是旧“9 枚”口径。
 
 - **P4 补强（2026-09-12 评估定稿）**：
   - **L1 工具 = 已有 API 薄封装**（search/quote/kline/hotspots 在 P1–P3 已存在，工具层只写 schema 描述与调用，不写新数据逻辑）；L1 清单增加 `get_phase_analysis`（复用 P2 阶段划分与事件归因，回答"最近为什么涨"类问题）
@@ -655,6 +661,12 @@ US_LIST_PAGES=950                # 美股页预算上限；按稳定声明建立
 - **条件式建议**：缺少投资期限／风险偏好／可接受回撤或未录入持仓时先询问，空持仓表不等于确认零持仓；风险与权益类冲突、短期限与权益类冲突、历史最大回撤超过用户上限为阻断；同类组不足 20 只只提示不比较；人工录入的成本集中度按成本口径标注，不是市值占比。结论只写条件、反面证据与限制，不写确定性买卖指令或收益保证，历史回撤不保证未来。
 - **手动持仓与建议留痕**：`FundPosition` 按基金代码唯一记录份额、可选平均成本和确认时间；Web 是唯一写库方。聊天回答引用 `snapshotId`、`asOf` 与 `/funds/<code>?snapshot=<id>`，工具结果经结构化压缩；“仅供研究参考，不构成投资建议”。
 - **对话与界面**：内置聊天工具收口为 `search_funds`／`evaluate_fund`／`get_fund_evaluation`／`get_fund_positions`（另含个人档案工具），不再提供股票行情、五角色研报或 `deep_research`；基金技能改为解读评估快照。首页为基金工作台，一级入口为基金工作台／基金库／智能助手／个人档案。复用既有调度、新闻、对话与档案，不新增调度器，不新增除 `FundEvaluation`／`FundPosition` 之外的表。
+
+### 基金收口实现复核与偏差（2026-12-29）
+
+- **收口完成度**：主链路已实现并随正式容器装载（迁移 16）；收口范围是首页、一级导航、聊天注入工具与基金技能。“旧资产能力仍保留在代码中”不等于旧页面已下线：`/search` 标题仍为“智能搜索”、未带类型时默认全资产标签，旧 `/product/**`、`/watchlist`、`/news` 仍可达且部分可操作；这些只是历史兼容路径，不是当前基金主路径。
+- **已知缺陷（未修，详见 [FIX-LEDGER.md](FIX-LEDGER.md)「已知缺陷」）**：持仓面板编辑日期按 UTC 截取回填、却按北京时间零点提交，可能每次编辑回退一天；评估快照 6 小时复用不校验方法版本与新鲜度，同事实重提不刷新快照时间；事实结构校验偏浅；档案降级未直接阻断适配；持仓写接口把存储异常回成 400；事实取数六腿串行且无备用源链，最坏时延未实测。
+- **测试与验证边界**：Web 侧现有测试覆盖纯评估／适配、输入解析和网关／聊天上下文，未覆盖评估服务复用／upsert、基金 API 路由、持仓面板与真实 LLM 对话；DS 基金脚本原生 52 项，真实联网仅抽样 110022、110020、510300，特殊类型与缺口由合成测试覆盖。以上是未验边界，不写作已完成。
 
 
 ### 其他已定稿决策

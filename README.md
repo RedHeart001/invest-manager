@@ -6,15 +6,15 @@
 
 | 文件 | 内容 |
 |---|---|
-| [docs/PLAN.md](docs/PLAN.md) | 需求与设计（单一来源）：R 需求、M1–M8 模块、实施阶段、配置项、验证方式、决策记录 |
+| [docs/PLAN.md](docs/PLAN.md) | 需求与设计（单一来源）：R 需求、M1–M11 模块、实施阶段、配置项、验证方式、决策记录（含 12-29 基金收口章节） |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 执行进度账本：P0–P7 里程碑、当前里程碑与真实阻塞 |
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | 改代码前必自查：C1–C41 约束、跨服务契约坑、数据源事实、部署约束 |
-| [docs/CODE-REVIEW.md](docs/CODE-REVIEW.md) | 各轮代码审查发现了什么（只增不改）+ 轮次↔编号↔commit 对照表 |
+| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | 改代码前必自查：C1–C44 约束、跨服务契约坑、数据源事实、部署约束 |
+| [docs/CODE-REVIEW.md](docs/CODE-REVIEW.md) | 各轮代码审查历史发现原文不改写，已闭发现可归档；当前状态只认 [FIX-LEDGER](docs/FIX-LEDGER.md) |
 | [docs/FIX-LEDGER.md](docs/FIX-LEDGER.md) | 每项修了没、怎么验的；未闭环看板置顶 |
 | [docs/history/](docs/history/) | 长期价值事件报告与前向任务书；当前状态不在此复制 |
 | [docs/backup-runbook.md](docs/backup-runbook.md) | 异机／异地 B2 备份的每日流程、确认方式、恢复命令与故障处置 |
 
-> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35～C36 是 CR10 的两条跨层发现（传输层上限必须高于业务预算、外部名单业务键唯一性是假设）；C37～C41 是 11-27／11-28 的同步与出网系列（按源族出网、名单唯一可发布源 fail-closed、补试有界、`collecting` 非终态与失败上屏、运行态持久化与恢复优先级）⇒ 现读 **C1–C41**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
+> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35–C36 是 CR10 的跨层发现；C37–C41 是同步与出网系列；C42–C43 是 12-08 的锁文件与离线测试临时目录卫生；C44 是 12-29 的基金产品边界（事实与适配分离、缺口不补造、空持仓表不等于确认零持仓、不自动投顾或交易）⇒ 现读 **C1–C44**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
 
 ## 结构
 
@@ -27,18 +27,18 @@ data-service/  Python FastAPI（AkShare/OpenBB 数据适配层，不写业务库
 scripts/       冒烟、离线门禁、docs 扫描、隔离 Compose 验证与 B2 上传脚本
 ```
 
-主要页面：`/`（基金工作台）、`/search?type=fund`（基金库）、`/funds/[code]`（基金评估与手动持仓）、`/chat`（基金助手）、`/settings/profile`（个人档案）；`/product/[type]/[code]`、`/watchlist`、`/news` 等历史页面仅保留可达。资讯与档案的边界见 [docs/AI-ENHANCEMENTS.md](docs/AI-ENHANCEMENTS.md) §6.1：`/news` 只展示已入库事件与简报，`/settings/profile` 只保存你明确提供或确认的信息。
+主要页面：`/`（基金工作台）、`/search?type=fund`（基金库）、`/funds/[code]`（基金评估与手动持仓）、`/chat`（基金助手）、`/settings/profile`（个人档案）；`/product/[type]/[code]`、`/watchlist`、`/news` 等历史页面仍可达且部分可操作。`/search` 未指定类型时仍默认全资产标签，旧能力未删除；当前只收口一级导航与聊天工具，不是站点全面收口。资讯与档案的边界见 [docs/AI-ENHANCEMENTS.md](docs/AI-ENHANCEMENTS.md) §6.1：`/news` 只展示已入库事件与简报，`/settings/profile` 只保存你明确提供或确认的信息。
 
 ## 本地启动
 
-> **顺序是「先 web、后 ds」**：ds 启动约 5s 后热点补跑要 `GET` web 的 `/api/hotspots/ingest`，**web 不在**时当天热点补跑直接跳过，且该进程不再重试（当天热点就丢了）。
-> 权威配方见 [docs/README.md](docs/README.md) 的「常用命令」。ds 侧四条必要条件：`SYNC_CATCHUP=off`（只关启动补跑，不影响每日 cron）、`PYTHONPATH=.`、解释器用 `.venv/Scripts/python.exe`、**不带** `--reload`；**不要手设** `NO_PROXY`。
+> **本地开发先起 web、后起 ds**：ds 启动后热点调度会读磁盘 `lastAttemptAt`，并 `GET` web 的 `/api/hotspots?limit=1` 取最新 digest 的 `createdAt`；任一在 60 分钟内就跳过启动补跑，两者都缺失或陈旧才触发一次 `startup-catchup`。web 不可达或查询失败时跳过且不自动重试（原因写入 `catchUpSkipReason`）；已有当天正常 `08:30`／`16:30` 轮或刚补跑过不会重复抓取。
+> 权威配方见 [docs/README.md](docs/README.md) 的「常用命令」。ds 侧四条必要条件：`SYNC_CATCHUP=off`（只关同步启动补跑，不影响每日 cron，也不关闭热点启动补跑）、`PYTHONPATH=.`、解释器用 `.venv/Scripts/python.exe`、**不带** `--reload`；**不要手设** `NO_PROXY`。
 
 ```bash
 # 1) web（终端 1）—— 必须先起
 cd web
 npm install
-npx prisma migrate dev       # 首次运行建库
+npx prisma migrate deploy    # 应用已有迁移（建库/升级本地库）
 npm run dev                  # http://localhost:3000
 
 # 2) data-service（终端 2）
@@ -68,6 +68,8 @@ curl http://localhost:3000/api/tools/status
 > 第三方 MCP server 走 `web/mcp.json` 白名单：只连接其中声明的 server，**不自动安装**任何东西；
 > 密钥用 `${ENV_VAR}` 占位注入，不写进配置。连接失败只降级为"该源工具不可用"，不影响对话。
 > **依赖约束**：`fastmcp` 必须锁 `<3`（4.x 依赖 starlette>=1.0.1，与 FastAPI 的 starlette<0.51 冲突，会导致 data-service 起不来）。
+>
+> **12-29 基金口径**：基金助手不注入 MCP；以上仅保留为历史兼容／探测能力，当前对话工具集是四个基金工具＋个人档案工具（另由技能加载），连接失败降级文案不适用于当前基金对话配置。
 
 ## 容器化部署（P7）
 
@@ -131,18 +133,13 @@ node scripts/gate.mjs --offline  # 同上，显式标注离线
 
 ```bash
 cd web
-npm test                        # vitest 单测（打分/分词/阶段划分/画像/事件/技能加载/MCP/网关）
+npm test                        # Vitest 全部单测（含基金事实/评估/持仓、网关/聊天、资讯与档案）
 node scripts/test-db.mjs        # 数据库结构断言
-node scripts/test-p1.mjs        # P1 搜索验收
-node scripts/test-p2.mjs        # P2 详情页验收（K线/缓存/R13 交叉验证/六区 SSR）
-node scripts/test-p3.mjs        # P3 热点 dashboard 验收
-node scripts/test-p4.mjs        # P4 统一 Agent 验收
-node scripts/test-p5.mjs        # P5 深度研究验收
-node scripts/test-p6.mjs        # P6 Skills + MCP 验收（需 web + data-service 在跑）
 cd ../data-service
-.venv/Scripts/python tests/test_p6_mcp.py        # MCP 工具暴露/降级；含真实报价请求，须授权后单独运行（非离线）
+.venv/Scripts/python tests/test_fund_dossier.py  # 基金事实契约与计算（52 项，离线）
 .venv/Scripts/python tests/test_p2_m8.py         # 多源降级与限速（离线）
 ```
 
-注意：东财对短时高频请求限流（连接被重置），验收失败若为 502/空 K 线，先冷却几分钟再重试；测试脚本已内置节流与退避。
+仓库还保留 `web/scripts/test-p1.mjs`～`test-p6.mjs`、`data-service/tests/test_p6_mcp.py` 等历史验收脚本；它们不属于离线门禁，部分依赖实网、LLM 或写库，只能在获授权且确认目标的隔离实例运行。2026-12-29 基金收口的离线守护是 `web/lib/fund-evaluation.test.ts`、`web/lib/fund-portfolio.test.ts`、网关／聊天上下文测试与 `data-service/tests/test_fund_dossier.py`（原生脚本 52 项）；**不含** `web/app/api/funds/**` 路由测试、评估服务复用／upsert 测试与持仓界面组件测试，缺口见 [docs/FIX-LEDGER.md](docs/FIX-LEDGER.md)。全量离线门禁也见该文「验证门槛」。
 
+注意：东财对短时高频请求限流（连接被重置），验收失败若为 502/空 K 线，先冷却几分钟再重试；测试脚本已内置节流与退避。

@@ -8,7 +8,7 @@
 
 ## 1. 一句话说明
 
-每天 03:30 由 DS 生成 SQLite 快照 → **04:30 由宿主机计划任务**把它加密增量推到 Backblaze B2。**只增不删**，恢复靠手动抽查。
+主流程是每天 03:30 由 DS 生成 SQLite 快照 → **04:30 由宿主机计划任务**把它加密增量推到 Backblaze B2；DS 启动时还有启动补备（`state.json` 的 `label=startup`／`trigger=startup-catchup`），会更新最新备份与 `lastRun`。上传脚本按最新 `state.json` 定位并对齐文件名时刻，因此最新一份不一定是 03:30 定时产出。**只增不删**，恢复靠手动抽查。
 
 ## 2. 组成
 
@@ -63,6 +63,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\backup-upload.ps1 -D
 ```
 
 `LastTaskResult` 含义：`0` 成功或按规则跳过；`1` 上传或复核失败（含“已上传待复核”）；`2` 前置校验不通过。
+
+> **迁移后确认**：数据库执行新迁移后，下一份成功备份生成前，现有最新备份仍是旧 schema。恢复前先确认该备份是否包含所需迁移及新表数据；迁移以后写入的数据不会出现在旧备份里。遇到历史残留的 `.db-shm`／`.db-wal` 边文件先只读记录，不当作可恢复备份，也不要在未确认连接状态时随手删除。
 
 > **注意**：SKIP 与成功同样是 `0`。要区分是否真的传了，看台账的 `uploadedAt`／`verifiedAt` 有没有变。出现 `pendingVerification` 时先看 `upload.log` 的 `WARN`／`FAIL` 行，下一轮会自动先复核这份快照，不会重复上传。
 
@@ -128,9 +130,11 @@ docker run --rm `
   -v "invest-restore-manual:/data" `
   -v "<取回文件所在目录>:/backup:ro" `
   --entrypoint python `
-  invest-manager-data-service:cr1053-1203-cand `
+  invest-manager-data-service:catchup-1226-cand `
   -m scripts.backup_db --restore "/backup/<文件名>" --source /data/dev.db
 ```
+
+> 以上镜像名是 2026-12-29 正式 DS 标签（内容已重建；旧示例曾写 `cr1053-1203-cand`）。实际恢复时换成本机当前正式标签；**待恢复库与镜像必须版本兼容**，恢复旧备份要选能配套升级／读取该库的镜像，恢复后按 §6.4 核对完整性与迁移状态，不直接启动服务。
 
 ⚠️ **`--source` 的语义是"恢复到哪个路径"，不是"来源"**。省略它会覆盖默认库，把线上数据冲掉。**任何手工恢复命令都必须显式写全 `--source /data/dev.db`。**
 
@@ -138,7 +142,7 @@ docker run --rm `
 
 ```powershell
 docker run --rm -v "invest-restore-manual:/data" --entrypoint python `
-  invest-manager-data-service:cr1053-1203-cand `
+  invest-manager-data-service:catchup-1226-cand `
   -c "import sqlite3;c=sqlite3.connect('file:/data/dev.db?mode=ro',uri=True);print(c.execute('pragma integrity_check').fetchone()[0]);print(c.execute('select count(*) from Product').fetchone()[0])"
 ```
 
