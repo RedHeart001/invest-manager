@@ -8,13 +8,13 @@
 |---|---|
 | [docs/PLAN.md](docs/PLAN.md) | 需求与设计（单一来源）：R 需求、M1–M11 模块、实施阶段、配置项、验证方式、决策记录（含 12-29 基金收口章节） |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 执行进度账本：P0–P7 里程碑、当前里程碑与真实阻塞 |
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | 改代码前必自查：C1–C44 约束、跨服务契约坑、数据源事实、部署约束 |
+| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | 改代码前必自查：C1–C46 约束、跨服务契约坑、数据源事实、部署约束 |
 | [docs/CODE-REVIEW.md](docs/CODE-REVIEW.md) | 各轮代码审查历史发现原文不改写，已闭发现可归档；当前状态只认 [FIX-LEDGER](docs/FIX-LEDGER.md) |
 | [docs/FIX-LEDGER.md](docs/FIX-LEDGER.md) | 每项修了没、怎么验的；未闭环看板置顶 |
 | [docs/history/](docs/history/) | 长期价值事件报告与前向任务书；当前状态不在此复制 |
 | [docs/backup-runbook.md](docs/backup-runbook.md) | 异机／异地 B2 备份的每日流程、确认方式、恢复命令与故障处置 |
 
-> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35–C36 是 CR10 的跨层发现；C37–C41 是同步与出网系列；C42–C43 是 12-08 的锁文件与离线测试临时目录卫生；C44 是 12-29 的基金产品边界（事实与适配分离、缺口不补造、空持仓表不等于确认零持仓、不自动投顾或交易）⇒ 现读 **C1–C44**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
+> **约束计数口径**：C1–C34 按来源审查轮次分五批；C35–C36 是 CR10 的跨层发现；C37–C41 是同步与出网系列；C42–C43 是 12-08 的锁文件与离线测试临时目录卫生；C44 是 12-29 的基金产品边界（事实与适配分离、缺口不补造、空持仓表不等于确认零持仓、不自动投顾或交易）；C45 是基金快照核验与缺口显式；C46 是 12-30 的智能搜索基金专用与首页热点保留 ⇒ 现读 **C1–C46**（见 [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md)）。另：`web/instrumentation.ts` 是 Next 启动钩子（只装 undici 传输层上限），`npm run dev`／`next build` 自动加载，**不需要**改启动命令。
 
 ## 结构
 

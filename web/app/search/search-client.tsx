@@ -11,17 +11,15 @@ import { beijingStamp } from "@/lib/time";
 import { TYPE_LABEL } from "@/lib/type-label";
 import type { SearchResult } from "@/lib/search";
 
-const TABS = [
-  { key: "all", label: "全部" },
-  { key: "stock", label: "股票" },
-  { key: "fund", label: "基金" },
-  { key: "bond", label: "债券" },
-  { key: "crypto", label: "虚拟币" },
-  { key: "hk", label: "港股" },
-  { key: "us", label: "美股" },
-] as const;
-
 type Result = SearchResult;
+
+// 智能搜索只面向基金：取数、缓存与点击都固定基金类型。
+const FUND_TYPE = "fund";
+const FUND_SEARCH_API = "/api/funds/search";
+
+function onlyFunds(items: Result[]): Result[] {
+  return items.filter((item) => item.type === FUND_TYPE);
+}
 
 // R18（2026-11-01）：类名表抽到 `lib/type-label.ts` 单一来源。
 // 此前本文件与产品详情页各硬写一份逐字相同的表，两处无任何交叉约束。
@@ -85,7 +83,6 @@ export default function SearchClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [q, setQ] = useState(searchParams.get("q") ?? "");
-  const [type, setType] = useState<string>(searchParams.get("type") ?? "all");
   // 代码审查修复：从 URL 还原排序与页码（browse 模式会 router.replace 出这些参数，
   // 分享链接 / 刷新进入时此前硬编码回 changePct:desc / 第 1 页）
   const [sortParam, setSortParam] = useState<string | null>(searchParams.get("sort"));
@@ -125,17 +122,16 @@ export default function SearchClient() {
       const last = getLastSearch();
       if (last) {
         setQ(last.q);
-        setType(last.type);
         // URL 显式排序优先；只有 URL 没带 sort 时才恢复上次选择。
         if (!searchParams.get("sort") && last.sort) setSortParam(last.sort);
       }
     }
   }, [searchParams]);
 
-  // 深链页码保留：这里不再挂载即 setPage(1)；分类／排序在各自事件里主动回第 1 页。
+  // 深链页码保留：这里不再挂载即 setPage(1)；排序在事件里主动回第 1 页。
 
   useEffect(() => {
-    // ---------- 浏览模式（R14）：无关键词 + 分类 → 全量产品列表 ----------
+    // ---------- 浏览模式（R14）：无关键词 → 全部基金列表 ----------
     if (browseMode) {
       const [sort, order] = sortSel.split(":");
       const controller = new AbortController();
@@ -145,20 +141,20 @@ export default function SearchClient() {
       setError(null);
       setSearched(true);
       fetch(
-        `/api/search?type=${type}&browse-sort=${sort}&order=${order}&page=${page}&pageSize=${PAGE_SIZE}`,
+        `${FUND_SEARCH_API}?browse-sort=${sort}&order=${order}&page=${page}&pageSize=${PAGE_SIZE}`,
         { signal: controller.signal },
       )
         .then(async (res) => {
           const body = await res.json();
           if (!res.ok) throw new Error(body.error ?? res.statusText);
-          setResults((body.items ?? []) as Result[]);
+          setResults(onlyFunds((body.items ?? []) as Result[]));
           setBrowseTotal(body.total ?? 0);
           setBrowsePages(body.pages ?? 1);
           setStale(Array.isArray(body.stale) ? (body.stale as StaleNote[]) : []);
           setStaleMore(Number(body.staleMore) || 0);
           setSnapshot(body.snapshot ?? null);
           router.replace(
-            `/search?type=${type}&sort=${sortSel}&page=${page}`,
+            `/search?sort=${sortSel}&page=${page}`,
           );
         })
         .catch((e: Error) => {
@@ -181,9 +177,12 @@ export default function SearchClient() {
     }
 
     // 命中缓存：立即还原上次结果（返回上一级时不再空屏）
-    const cached = getCachedSearch(query, type, sortSel);
+    const cachedRaw = getCachedSearch(query, FUND_TYPE, sortSel);
+    const cachedFunds = cachedRaw ? onlyFunds(cachedRaw.results) : [];
+    // 旧版本缓存可能带其他资产条目；只要混有非基金就按未命中重新取数。
+    const cached = cachedRaw && cachedFunds.length === cachedRaw.results.length ? cachedRaw : null;
     if (cached) {
-      setResults(cached.results);
+      setResults(cachedFunds);
       setSearched(true);
       setError(null);
       if (cached.fresh) {
@@ -209,19 +208,19 @@ export default function SearchClient() {
                 ? "&sort=name"
                 : "";
         fetch(
-          `/api/search?q=${encodeURIComponent(query)}&type=${type}&limit=30${sortParam}`,
+          `${FUND_SEARCH_API}?q=${encodeURIComponent(query)}&limit=30${sortParam}`,
           { signal: controller.signal },
         )
           .then(async (res) => {
             const body = await res.json();
             if (!res.ok) throw new Error(body.error ?? res.statusText);
-            const next = (body.results ?? []) as Result[];
+            const next = onlyFunds((body.results ?? []) as Result[]);
             setResults(next);
             setSearched(true);
-            setCachedSearch(query, type, sortSel, next);
+            setCachedSearch(query, FUND_TYPE, sortSel, next);
             // 同步 URL，便于分享/刷新/返回时保留查询与排序
             router.replace(
-              `/search?q=${encodeURIComponent(query)}&type=${type}&sort=${encodeURIComponent(sortSel)}`,
+              `/search?q=${encodeURIComponent(query)}&sort=${encodeURIComponent(sortSel)}`,
             );
           })
           .catch((e: Error) => {
@@ -241,23 +240,21 @@ export default function SearchClient() {
       // fetch 要等下一个 timer 触发才被 abort，窗口内旧响应会瞬态 setResults。
       abortRef.current?.abort();
     };
-  }, [q, type, sortSel, page, browseMode, query, router]);
+  }, [q, sortSel, page, browseMode, query, router]);
 
-  function openProduct(r: Result) {
-    const key = `${r.type}:${r.code}`;
+  function openFund(r: Result) {
+    if (r.type !== FUND_TYPE) return;
+    const key = r.code;
     if (pendingKey) return; // 防重复点击
     setPendingKey(key);
     fetch("/api/search/click", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: query || `browse:${type}`, type: r.type, code: r.code }),
+      body: JSON.stringify({ query: query || `browse:${FUND_TYPE}`, type: FUND_TYPE, code: r.code }),
       keepalive: true,
     }).catch(() => {});
-    // 来路驱动（`lib/provenance.ts`）：从搜索进的产品页亮「搜索」、返回回搜索现场。
-    // `q` 一并带上，供"没有可回退历史"时（新标签/直接敲 URL）重建返回目标。
-    router.push(
-      `/product/${r.type}/${r.code}?from=search${q ? `&q=${encodeURIComponent(q)}` : ""}`,
-    );
+    // 智能搜索的结果只进入基金研究页，不再经过通用产品详情页。
+    router.push(`/funds/${encodeURIComponent(r.code)}`);
     // 兜底：导航异常时 2s 后恢复可点击
     setTimeout(() => setPendingKey(null), 2000);
   }
@@ -271,28 +268,9 @@ export default function SearchClient() {
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="搜索名称 / 代码 / 拼音 / 首字母，如：贵州茅台、600519、gzmt、新能源；留空并选择分类可浏览全部产品"
+        placeholder="搜索基金名称 / 代码 / 拼音 / 首字母，如：易方达蓝筹、005827、yfdlc；留空可浏览全部基金"
         className="w-full rounded-lg border border-zinc-300 bg-white px-4 py-3 text-sm outline-none focus:border-zinc-500"
       />
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => {
-              setType(t.key);
-              setPage(1);
-            }}
-            className={`rounded-full px-3 py-1 text-sm transition ${
-              type === t.key
-                ? "bg-zinc-900 text-white"
-                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
 
       <div className="mt-4 flex items-center justify-between">
         <p className="text-xs text-zinc-400" data-testid="result-meta">
@@ -370,10 +348,10 @@ export default function SearchClient() {
         {!loading && !error && searched && results.length === 0 && (
           <p className="text-sm text-zinc-400">
             {browseMode ? (
-              "该分类暂无产品数据（可能未同步或数据源不可达）。"
+              "暂无可浏览的基金数据（可能未同步或数据源不可达）。"
             ) : (
               <>
-                没有匹配结果。数据是否已同步？可先执行
+                没有匹配的基金。数据是否已同步？可先执行
                 <code className="mx-1 rounded bg-zinc-100 px-1.5 py-0.5">
                   curl -X POST http://localhost:3000/api/sync
                 </code>
@@ -385,9 +363,9 @@ export default function SearchClient() {
         {!loading && results.length > 0 && (
         <ul className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
           {results.map((r) => (
-            <li key={`${r.type}:${r.code}`}>
+            <li key={r.code}>
               <button
-                onClick={() => openProduct(r)}
+                onClick={() => openFund(r)}
                 className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-zinc-50"
               >
                 <div className="min-w-0">
@@ -413,7 +391,7 @@ export default function SearchClient() {
                   )}
                 </div>
                 <div className="shrink-0 text-right">
-                  {pendingKey === `${r.type}:${r.code}` ? (
+                  {pendingKey === r.code ? (
                     <span className="text-xs text-blue-500">打开中…</span>
                   ) : r.price != null ? (
                     <>

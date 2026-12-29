@@ -96,9 +96,9 @@ export function planBack(rawFrom: string | null | undefined, q: string | null): 
 // 模块级状态＝每次整页加载自动归零，而这恰好就是"是不是应用内走进来"的判据：
 // 地址栏粘贴／新标签／重复回车都是一次整页加载 ⇒ 轨迹为空 ⇒ 不许 `back()`。
 // 应用内的 `Link`/`router.push` 不换文档 ⇒ 轨迹里留着上一页，`back()` 才真能回到它，
-// CR8-6 那条"回来时还是你来时那一条 URL"（`q`/`type` 在 URL 里、60 秒内结果命中 search-cache）
+// CR8-6 那条"回来时还是你来时那一条 URL"（`q`/`sort` 在 URL 里、60 秒内结果命中 search-cache）
 // 也因此没被这刀牺牲掉。注意别把这句话读成"sort/page/滚动也保证带回"——查询模式只往 URL 写
-// `q` 与 `type`（`search-client.tsx` 提交查询那条 `router.replace`），其余从来不在 back() 的保证范围内。
+// `q` 与 `sort`（`search-client.tsx` 提交查询那条 `router.replace`），其余从来不在 back() 的保证范围内。
 
 let currentPath: string | null = null;
 let previousPath: string | null = null;

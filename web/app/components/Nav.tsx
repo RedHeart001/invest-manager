@@ -24,7 +24,7 @@ import {
 // 来路白名单与旧产品页的返回逻辑保持不变（历史路由仍可达），只收口一级入口。
 const ITEMS: { key: FromKey; href: string; label: string; match: string }[] = [
   { key: "home", href: "/", label: "基金工作台", match: "/" },
-  { key: "search", href: "/search?type=fund", label: "基金库", match: "/search" },
+  { key: "search", href: "/search", label: "基金库", match: "/search" },
   { key: "chat", href: "/chat", label: "智能助手", match: "/chat" },
 ];
 

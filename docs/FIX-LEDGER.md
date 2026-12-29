@@ -1,18 +1,39 @@
 # 修复账本（FIX-LEDGER）
 
-> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为基金体验修复后的残余边界复核、实测缺陷修复、正式容器重建与文档同步。
+> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为智能搜索基金专用收口、正式 Web 重建验收与文档同步；上一轮基金残余边界修复保留为历史证据。
 
 ## 当前状态
 
-- **日期与基线**：2026-12-29 夜间 +08；分支 `dev`，代码基线 `aef90b6`（基金体验修复交付），更早历史提交保留；本轮残余边界修复、验证、重建及提交结果见 `git log`。
-- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。夜间复核实网与真实 LLM 边界，修复看门狗慢线程名额、东财空表误计失败、工具大载荷误删核心字段三项缺陷并装载。仍只支持原范围；真实费率／税费、账号鉴权是未实施范围而非待修缺陷，见本轮章节。
+- **日期与基线**：2026-12-30 凌晨 +08；分支 `dev`，代码基线 `f7ab58a`（基金残余边界修复交付），更早历史提交保留；本轮智能搜索收口、验证、重建及提交结果见 `git log`。
+- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。夜间复核实网与真实 LLM 边界，修复看门狗慢线程名额、东财空表误计失败、工具大载荷误删核心字段三项缺陷并装载。12-30 凌晨将智能搜索 `/search` 收口为只展示基金并统一进入 `/funds/<code>`，共享 `/api/search`、Hotspot 实现／接口／调度入口及旧页面保留，详见本章。仍只支持原范围；真实费率／税费、账号鉴权是未实施范围而非待修缺陷。
 - **数据库**：Prisma 迁移 **17** 个；`FundEvaluation` 新增非空 `verifiedAt`（迁移 `20261229220000_fund_snapshot_verified_at`，旧行回填 createdAt、createdAt 不变，保留 `(code,methodologyVersion,inputHash)` 唯一并新增 `(code,verifiedAt)` 索引）；`FundPosition` 不变（`code` 唯一）。本机 `dev.db` 已 deploy，正式库迁移 17 已成功应用且 `integrity_check=ok`。
-- **正式运行（22:49 现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy，已重建为体验修复＋夜间残余边界修复版本（Web 启于 14:49:04Z、DS 启于 14:49:10Z）；镜像标签沿用 Web=`hotspot-1219-cand`（新 ID `c86bb2f4b04cf562db25a98137c2549003d924dd297ff1623ecea7c5c3ac9f38`）、DS=`catchup-1226-cand`（新 ID `84f29da7ad56dabbeb3aa151bb982add2148ff09c00d827a43860c64c37008f3`），**标签不代表代码日期**。
+- **正式运行（02:04 现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy；Web 已重建为智能搜索收口版本（启于 18:02:17Z，新 ID `c721745c14fc50be52576a8593a71200de755ee3497d9a6220cf5aa9e13f4eaa`），DS 未重建（仍启于 16:04:20Z，ID `84f29da7ad56dabbeb3aa151bb982add2148ff09c00d827a43860c64c37008f3`）；镜像标签沿用 Web=`hotspot-1219-cand`、DS=`catchup-1226-cand`，**标签不代表代码日期**。迁移 17、无待应用迁移；02:00 的定时同步被 Web 重建打断，未擅自重试，详见本轮章节。
 - **回滚镜像（`pre-fund-fix-1229`）**：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16）。
 - **暴露面**：Web 仅在 `127.0.0.1:3000` 监听并经 Tailscale serve（tailnet only）暴露；DS 只在 Compose 内 `expose 8000`，未发布到宿主机；可选 MCP profile 未启动。
-- **正式数据现值（22:00 前现查）**：仅在 110022 上做真实评估验收，保留真实历史共 **6 行**（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`、无缺口，5 条 partial 只为历史快照，不作为当前复用对象。`FundPosition` 仍 **0 行**；`UserProfile` 仍只有 1 条既有默认档案，不代表用户已确认期限／风险／回撤。未改写或清理正式历史。
+- **正式数据现值（02:04 现查）**：真实库仅保留 110022 的 **6 行**评估（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`、无缺口，5 条 partial 只为历史快照，不作为当前复用对象。`FundPosition` 仍 **0 行**；`UserProfile` 仍只有 1 条既有默认档案，不代表用户已确认期限／风险／回撤。本轮真实点击向 `SearchClickLog` 写入 1 行（query=110022、type=fund、code=110022）；未改写评估／持仓／档案。
 - **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：升级前 `docker compose exec -T data-service python -m scripts.backup_db` 成功，生成 `dev-20261229-215312.db`（85,135,360 bytes，容器 `/backup/` 对应宿主机 `backups/`，gitignored），`integrity_check=ok`，内容为迁移 16 的升级前快照。早先 09:11 备份与 12-30 03:30 定时不变；恢复旧镜像时不能把已迁移 17 的库直接配旧 schema，需按运维手册同时恢复匹配备份。
-- **本轮验证**：最终离线门禁 `gate1-247` 全绿，精确读数见「2026-12-29 夜间 基金残余边界复核与修复」；此前 `gate1-245` 是晚间体验修复门禁，`gate1-246` 是夜间文档同步前中间读数，均不冒充最终状态。
+- **本轮验证**：最终离线门禁 `gate1-249` 全绿，精确读数见「2026-12-30 凌晨 智能搜索基金专用收口」；此前 `gate1-247` 是上一轮夜间修复门禁，`gate1-248` 是本轮账本／进度同步前中间读数，均不冒充最终状态。
+
+## 2026-12-30 凌晨 智能搜索基金专用收口（已装载）
+
+用户明确要求不因搜索收口屏蔽首页热点，且智能搜索只保留基金（原界面列有 7 个分类，见历史会话 m02984／m02986）；批准的计划（m03047）只收窄 `/search` 与对应调用，保留首页热点与 `HotspotFeed`、热点接口／调度／入口及 `/news` 等历史兼容页，不删除、不移动、不屏蔽，也不新增或迁入基金工作台。共享 `/api/search` 与 browse/search 库继续全类型，供 MCP、历史脚本和旧页面兼容；本任务不改 data-service、数据库 schema、鉴权、LLM 或旧的资产页。
+
+### 实现与范围
+
+1. **服务端固定基金类型**：新增 `web/lib/search-api.ts` 的 `handleProductSearch(req, lockedType?)`，集中原 `/api/search` 的参数解析、browse/search 查询、排序与错误处理；`lockedType="fund"` 时直接固定类型，忽略请求 `type`。旧 `GET /api/search` 复用该函数且保留全类型默认与显式 type；新增 `GET /api/funds/search` 调用 `handleProductSearch(req, "fund")`。浏览、查询与排序只返回基金。新增路由测试覆盖专用入口忽略 `type`、排序与 500，以及共享入口全类型／旧 `stock` 兼容。
+2. **搜索页与缓存收口**：`web/app/search/search-client.tsx` 移除分类切换和 type 状态，固定请求 `/api/funds/search`、显示与缓存 `type=fund` 结果；旧 `type` 深链与 URL 只保留 `q/sort/page`，旧 `all` 搜索历史、混入非基金的历史缓存按未命中处理，刷新及写缓存只存基金。点击结果固定提交 `{type:"fund"}` 到 `/api/search/click` 并进入 `/funds/<code>`。搜索页、loading、`Nav` 与首页浏览链接文案改为基金；`web/lib/provenance.ts` 仅同步注释。
+3. **热点与文档**：未改动任何 Hotspot 实现、接口、调度或入口；当前首页仍是基金工作台，未渲染 `HotspotFeed`，也未新增热点区。`docs/CONSTRAINTS.md` 新增 C46 守护上述边界，`docs/PLAN.md` 记录已批准方案，README／AGENTS 与项目规则同步约束计数到 C1–C46。
+
+### 验证与装载
+
+- **测试与门禁**：`tsc --noEmit` 通过；定向 12 文件 99/99（含搜索页 8、专用路由 3、共享路由 2），其余相关基金页面／接口套件通过。最终离线门禁 `gate1-249` 全绿：Vitest **1300/1300（122 文件）**、DS 离线 49 套 **1952/1952**、docs NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0。
+- **正式重建**：仅重建并启动 Web 容器（`docker compose up -d --no-build --no-deps --force-recreate web`），新镜像 ID `c721745c14fc50be52576a8593a71200de755ee3497d9a6220cf5aa9e13f4eaa`，启动于 18:02:17Z；DS 未重建，镜像 `84f29da7ad56dabbeb3aa151bb982add2148ff09c00d827a43860c64c37008f3`，仍启于 16:04:20Z。两容器 running／healthy，迁移 17 且无待应用迁移，真实 `/api/health` 200／status ok／db ok。
+- **正式 HTTP 验收**：`/api/funds/search?type=stock&browse-sort=name&order=asc&pageSize=5` 返回 200、browse=true／type=fund／total=31232、5 条均为 fund；带 `type=stock&q=110022` 只返回 110022 基金，`q=贵州茅台` 为 0 条；旧 `/api/search?type=stock&q=贵州茅台` 仍 3 条 stock（含 600519），默认 `/api/search?q=贵州茅台` 仍含股票；旧 browse 仍返回 stock。说明服务端锁定、深链过滤与共享库兼容同时生效。
+- **真实浏览器**：Chrome 159 headless 打开 `/search?type=stock&q=110022&sort=relevance`，hydration 后 URL 规范为 `/search?q=110022&sort=relevance`，只展示 1 条基金结果、无分类按钮；点击后真实进入 `/funds/110022`（h1 为基金名与代码），网络请求为 POST `/api/search/click`，body 的 `type` 为 `fund`。另一标签打开浏览深链 `type=stock&sort=changePct:desc&page=2`，URL 去掉 `type`，显示 `共 31232 条`、20 条均为基金且分页正常，无网络失败。
+- **热点保留**：`/api/hotspots?limit=3` 返回 200（date/rows，3 行）；`/api/hotspots/status` 200、running=false、runs=1、lastResult 为当日 startup-catchup 已完成（5 主题、engine=llm、degraded=false），盘前／盘后任务仍在。仅证明热点接口与调度状态可用；当次首页没有热点区块，不宣称视觉恢复。
+- **真实写入**：真实点击经既有 `/api/search/click` 向正式库 `SearchClickLog` 写入 1 行（query=110022、type=fund、code=110022），该表会参与搜索点击排序权重；未改写评估、持仓或档案。
+- **装载副作用**：02:00 的定时 `daily-2026-12-30` 同步由旧 Web 进程（ownerPid 118，18:01Z）启动，02:02 重建 Web 时被中断；`/api/health` 显示 `refresh.outcome=interrupted`、`refresh.persistedOutcome=running`，并提示按中断展示。未擅自重试或手动触发同步。
+- **未改边界**：未改 data-service、数据库结构、鉴权、LLM、旧资产页或热点代码；首期基金范围、真实费率／税费与账号鉴权边界不变。本轮没有宣称首页热点区恢复显示，也没有宣称真实库无写入。
 
 ## 2026-12-29 夜间 基金残余边界复核与修复（已装载）
 

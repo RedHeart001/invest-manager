@@ -76,7 +76,7 @@ export default async function Home() {
       )}
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight">基金工作台</h1>
-        <Link href="/search?type=fund" className="text-sm text-blue-600 hover:underline">
+        <Link href="/search" className="text-sm text-blue-600 hover:underline">
           浏览基金列表 →
         </Link>
       </div>

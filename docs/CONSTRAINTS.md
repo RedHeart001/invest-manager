@@ -15,11 +15,13 @@
 
 > ⚠️ **12-29 晚间计数追加（只增这一行；上面「现值读 C1–C44」保留为当轮记录）**＝同日晚间基金体验修复新增 **C45**（独立成批，不改前 44 条正文与编号），**现值读 C1–C45**。
 
-> **速览**：改代码前必查本文件。§A 是不得回退的工程约束（C1–C34 按来源审查轮次分五批，另加跨层的 C35–C45）；§B 是跨服务/跨语言契约坑（两侧各自解析的参数最易静默出错）；§C 是数据源与外部依赖的实测事实（转债 C-1 / 依赖定版 C-2 / 港股 C-3 / 主备源矩阵 C-4 / 请求扇出 C-5）；§D 是部署与容器化约束。
+> ⚠️ **12-30 计数追加（只增这一行；上面「现值读 C1–C45」保留为当轮记录）**＝智能搜索基金专用收口新增 **C46**（独立成批，不改前 45 条正文与编号），**现值读 C1–C46**。
+
+> **速览**：改代码前必查本文件。§A 是不得回退的工程约束（C1–C34 按来源审查轮次分五批，另加跨层的 C35–C46）；§B 是跨服务/跨语言契约坑（两侧各自解析的参数最易静默出错）；§C 是数据源与外部依赖的实测事实（转债 C-1 / 依赖定版 C-2 / 港股 C-3 / 主备源矩阵 C-4 / 请求扇出 C-5）；§D 是部署与容器化约束。
 
 > **2026-12-29 当前主线**：基金决策只评价 C44 所列场外基金范围；其余历史全资产、股票、五角色研报与旧资讯条目继续约束仍保留的兼容代码，**不代表当前一级入口或基金聊天工具**。通用工程、跨服务契约与部署约束同样适用于基金主线。
 
-## A. 工程约束（C1–C45，不得回退）
+## A. 工程约束（C1–C46，不得回退）
 
 ### 第一批（C1–C17，来自 CR1 / CR2 / 缺陷修复）
 
@@ -213,6 +215,16 @@
 > **为什么**：这些是事实可信度与失败可见性的边界：旧方法、部分事实、超龄缓存、降级档案若被当作完整新事实，条件式建议会建立在错误前提上；把 DB 故障说成输入错误、把 UTC 前一天写回，都会让用户看到错误数据却以为已保存。
 >
 > **守护位置 / 测试**：`web/lib/fund-evaluation.ts`、`web/lib/fund-facts.ts`、`web/lib/fund-portfolio.ts`、`web/app/components/FundDecisionClient.tsx`、`web/app/components/FundPositionPanel.tsx`、`web/app/funds/[code]/page.tsx`、`web/app/api/funds/{evaluate,positions}/route.ts`、`data-service/app/providers/akshare_provider.py`；`web/lib/fund-evaluation.test.ts`、`web/lib/fund-evaluation-service.test.ts`、`web/app/api/funds/evaluate/route.test.ts`、`web/app/api/funds/positions/route.test.ts`、`web/app/components/FundDecisionClient.test.tsx`、`web/app/components/FundPositionPanel.test.tsx`、`web/app/funds/[code]/page.test.tsx`、`web/app/page.test.tsx`、`data-service/tests/test_fund_dossier.py`（60 项）。
+
+### 第十批（C46，智能搜索基金专用与首页热点保留，2026-12-30）
+
+> **C46 智能搜索只展示并进入基金；首页热点能力保留，不以收窄搜索替代热点管理（2026-12-30 立）**
+>
+> **约束**：`/search` 不提供分类切换，页面与缓存只保留 `type=fund`，基金结果只进入 `/funds/<code>`；专用 `GET /api/funds/search` 由服务端固定 `lockedType="fund"`，忽略请求的 `type`，浏览、查询与排序只返回基金。共享 `GET /api/search` 与 browse/search 库保持全类型默认与显式 type，供 MCP、历史脚本和旧页面兼容，不得收窄为基金。旧搜索深链、旧 `all` 搜索历史与非基金缓存不得绕过过滤展示基金以外结果，刷新及写缓存只存基金；打开结果提交的 type 固定 `fund`。首页热点区、`HotspotFeed`、热点接口／调度／入口与 `/news` 等历史兼容页保持原状，不因搜索收口删除、移动或屏蔽，也不把热点新增或迁入基金工作台。本约束不改变 C44 评估范围或 C45 事实门禁。
+>
+> **为什么**：用户只要求智能搜索聚焦基金，并明确不要屏蔽首页热点；两者是不同入口和职责。服务端固定类型避免前端缓存、深链或手工参数重新带回非基金结果，同时保留共享接口以避免破坏 MCP 与历史兼容调用。
+>
+> **守护位置 / 测试**：`web/lib/search-api.ts`、`web/app/api/search/route.ts`、`web/app/api/funds/search/route.ts`、`web/app/search/search-client.tsx`、`web/app/search/page.tsx`、`web/app/search/loading.tsx`；`web/app/api/search/route.test.ts`、`web/app/api/funds/search/route.test.ts`、`web/app/search/search-client.test.tsx`。
 
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成

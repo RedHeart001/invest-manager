@@ -13,7 +13,7 @@ export default function SearchPage() {
           与 search/loading.tsx 成对改，否则导航期间面包屑会闪一下。 */}
       <h1 className="text-2xl font-bold tracking-tight">智能搜索</h1>
       <p className="mt-1 text-sm text-zinc-500">
-        支持名称、代码、拼音、首字母、标签；选中分类可浏览全部产品，支持按涨幅 / 名称排序
+        搜索基金名称、代码、拼音、首字母或标签；留空浏览全部基金，支持按涨幅 / 名称 / 代码排序
       </p>
       <div className="mt-6">
         <Suspense fallback={<p className="text-sm text-zinc-400">加载中…</p>}>
