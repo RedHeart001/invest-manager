@@ -1,8 +1,14 @@
 // 热点 digest 数据层（P3 / M1）：
-// - 落库（ingest 回调）：去重（date+title）→ 相关产品解析（板块成分股过滤到库内 + 板块名匹配基金）
+// - 落库（ingest 回调）：去重（date+title）→ 按受控主题规则匹配基金（名称关键词，仅作研究线索）
 // - 查询：默认取最近有数据的日期；按日期取当日卡片流
+// - 存量回填：只补齐缺失基金关联的最近行，只写 relatedCodes，幂等
 
 import { prisma } from "./prisma";
+import {
+  cleanHotspotRelated,
+  relatedFundsFor,
+  type FundCandidate,
+} from "./hotspot-funds";
 
 export type RelatedProduct = {
   type: string;
@@ -119,13 +125,9 @@ export function toDigestRow(r: DigestDbRow): DigestRow {
     summary: r.summary,
     boardTags: safeJson<string[]>(r.boardTags, []),
     sourceUrls: toSourceRefs(safeJson<unknown[]>(r.sourceUrls, [])),
-    // CR8-8：读侧也要剔退市——只加在 ingest 会留下**存量缺口**：历史行的
-    // `relatedCodes` 里已经存着摘牌股，不重写库就永远显示出来。
-    // 存量行的 name 同样是当年从 Product 取来的权威名（旧 `resolveRelated` 就这么写），
-    // 所以这里不需要再查库。只判 `type === "stock"` ⇒ 口径不扩大到基金。
-    related: safeJson<RelatedProduct[]>(r.relatedCodes, []).filter(
-      (p) => !(p.type === "stock" && isDelistedName(p.name)),
-    ),
+    // 读侧只保留结构完整的基金关联：历史行里可能仍存着股票（已不写入，但未迁移存量），
+    // 不能因为只改写入侧就让老数据继续穿透到界面。
+    related: cleanHotspotRelated(safeJson<unknown>(r.relatedCodes, [])),
     newsSources: toSourceList(r.newsSource),
     engine: r.engine,
     degraded: Boolean(r.degraded),
@@ -168,6 +170,7 @@ export type IngestItem = {
   summary?: string;
   boardTags?: string[];
   sourceUrls?: unknown;
+  /** DS 旧契约仍会携带；落库一律忽略，只按受控主题规则重算基金。 */
   relatedCodes?: RelatedProduct[];
 };
 
@@ -181,93 +184,22 @@ export type IngestPayload = {
   items: IngestItem[];
 };
 
-/**
- * CR8-8：退市股判据。板块成分表（新浪/同花顺）含陈旧成员，`600200 退市苏吴`、
- * `600086 退市金钰` 这类已摘牌标的会被当"相关产品"推荐，点进详情页是死路。
- * Product 表没有上市状态字段 ⇒ **库内权威名的「退市」前缀是这里唯一可用的信号**。
- * 主人 09-30 定口径：只滤退市；ST/*ST 与北交所**保留**（可正常交易，滤掉＝替用户
- * 判断可投资性）。
- */
-export function isDelistedName(name: string): boolean {
-  return name.includes("退市");
-}
-
-type ProductPick = { code: string; name: string };
-type RelatedPreload = {
-  nameByCode: Map<string, string>;
-  fundsByTag: Map<string, ProductPick[]>;
-};
-
-/**
- * P3-1（2026-12-17）：循环前一次性预取全部 item 需要的股票权威名与唯一 boardTag 的基金列表，
- * 替代逐 item 串行重复查询；查询口径（股票 code in / 基金每板块 take 3, code asc）不变。
- */
-async function preloadRelated(items: IngestItem[]): Promise<RelatedPreload> {
-  const stockCodes = new Set<string>();
-  const tags = new Set<string>();
-  for (const item of items) {
-    for (const r of item.relatedCodes ?? []) {
-      if (r.type === "stock") stockCodes.add(r.code);
+/** 同一批摄入/回填共用一份按关键词索引的查询缓存，避免逐卡重复查询（N+1）。 */
+function createFundLoader(): (keyword: string) => Promise<FundCandidate[]> {
+  const cache = new Map<string, Promise<FundCandidate[]>>();
+  return (keyword: string) => {
+    const key = keyword.trim();
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = prisma.product.findMany({
+        where: { type: "fund", name: { contains: key } },
+        select: { code: true, name: true, tags: true },
+        orderBy: { code: "asc" },
+      });
+      cache.set(key, pending);
     }
-    const boardTags = (item.boardTags ?? []).map((t) => String(t).trim()).filter(Boolean);
-    for (const tag of boardTags.slice(0, 2)) {
-      if (tag.length >= 2) tags.add(tag);
-    }
-  }
-
-  const nameByCode = new Map<string, string>();
-  if (stockCodes.size > 0) {
-    const known = await prisma.product.findMany({
-      where: { type: "stock", code: { in: [...stockCodes] } },
-      select: { code: true, name: true },
-    });
-    for (const k of known) nameByCode.set(k.code, k.name);
-  }
-
-  const fundsByTag = new Map<string, ProductPick[]>();
-  for (const tag of tags) {
-    const funds = await prisma.product.findMany({
-      where: { type: "fund", name: { contains: tag } },
-      select: { code: true, name: true },
-      take: 3,
-      orderBy: { code: "asc" },
-    });
-    fundsByTag.set(tag, funds);
-  }
-  return { nameByCode, fundsByTag };
-}
-
-/** 板块成分股过滤（只保留库内存在、且非退市的股票）+ 板块名匹配基金（基金无成分接口，采用名称关键词） */
-function resolveRelated(
-  related: RelatedProduct[],
-  boardTags: string[],
-  preload: RelatedPreload,
-): RelatedProduct[] {
-  const out: RelatedProduct[] = [];
-  const seen = new Set<string>();
-  const push = (p: RelatedProduct) => {
-    const k = `${p.type}:${p.code}`;
-    if (seen.has(k)) return;
-    seen.add(k);
-    out.push(p);
+    return pending;
   };
-
-  // 1) 成分股：只保留 Product 表存在的（保证链接可用）
-  for (const r of related) {
-    if (r.type !== "stock") continue;
-    const name = preload.nameByCode.get(r.code);
-    if (name && !isDelistedName(name)) push({ type: "stock", code: r.code, name, board: r.board });
-  }
-
-  // 2) 主题基金：板块名在基金名称中的关键词匹配（每板块最多 3 只）
-  for (const tag of boardTags.slice(0, 2)) {
-    if (!tag || tag.length < 2) continue;
-    for (const f of preload.fundsByTag.get(tag) ?? []) {
-      push({ type: "fund", code: f.code, name: f.name, board: tag });
-    }
-  }
-
-  return out.slice(0, 16);
 }
 
 /** 落库：按 (date, title) 去重，返回新插入的行（供 SSE 广播） */
@@ -287,7 +219,7 @@ export async function ingestDigests(
   // 去重口径与落库一致：库内标题已截断到 200 字（代码审查修复，此前前 200 字
   // 相同但更长的标题被判为不同 → 重复行）
   const existTitles = new Set(existing.map((e) => e.title.slice(0, 200)));
-  const preload = await preloadRelated(items);
+  const loadCandidates = createFundLoader();
 
   let inserted = 0;
   let skipped = 0;
@@ -305,7 +237,8 @@ export async function ingestDigests(
       continue;
     }
     const boardTags = (item.boardTags ?? []).map((t) => String(t).trim()).filter(Boolean);
-    const related = resolveRelated(item.relatedCodes ?? [], boardTags, preload);
+    // 忽略 payload.relatedCodes：关联基金只由受控主题规则按基金名称关键词生成。
+    const related = await relatedFundsFor({ boardTags, title }, loadCandidates);
     let row;
     try {
       row = await prisma.hotspotDigest.create({
@@ -341,4 +274,47 @@ export async function ingestDigests(
   }
 
   return { inserted, skipped, rows: createdRows };
+}
+
+export type BackfillHotspotFundsResult = { scanned: number; updated: number };
+
+const BACKFILL_LIMIT = 200;
+const RELATED_HAS_FUND = '"type":"fund"';
+
+/**
+ * 存量回填：只扫描最近缺少基金关联的 digest 行（relatedCodes 为空或不含 fund），
+ * 按当前规则重算基金并只更新 relatedCodes；不清空/不改其它字段，值未变不写库（幂等）。
+ * 页面读取保持纯读；由 ingest 落库后与 run 抓取前调用。
+ */
+export async function backfillHotspotFundRelations(): Promise<BackfillHotspotFundsResult> {
+  const rows = await prisma.hotspotDigest.findMany({
+    where: {
+      OR: [
+        { relatedCodes: null },
+        { NOT: { relatedCodes: { contains: RELATED_HAS_FUND } } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: BACKFILL_LIMIT,
+    select: { id: true, title: true, boardTags: true, relatedCodes: true },
+  });
+  if (rows.length === 0) return { scanned: 0, updated: 0 };
+
+  const loadCandidates = createFundLoader();
+  let updated = 0;
+  for (const row of rows) {
+    const rawTags = safeJson<unknown>(row.boardTags, []);
+    const boardTags = Array.isArray(rawTags)
+      ? rawTags.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+    const related = await relatedFundsFor({ boardTags, title: row.title }, loadCandidates);
+    const next = JSON.stringify(related);
+    if (next === row.relatedCodes) continue;
+    await prisma.hotspotDigest.update({
+      where: { id: row.id },
+      data: { relatedCodes: next },
+    });
+    updated += 1;
+  }
+  return { scanned: rows.length, updated };
 }

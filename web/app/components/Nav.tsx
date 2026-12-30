@@ -20,13 +20,21 @@ import {
 //
 // 2026-11-01（R18）：新增「自选」一级＋第五个产品页入口。`key` 必须能在
 // `FROM_KEYS`／`FROM_LABEL` 里找到，否则 `lib/provenance.test.ts` 会红。
-// 产品收口为个人基金研究后，一级导航只保留基金工作台、基金库、智能助手与个人档案。
+// 产品收口为个人基金研究后，一级导航保留基金工作台、近期热点、基金库、智能助手与个人档案。
 // 来路白名单与旧产品页的返回逻辑保持不变（历史路由仍可达），只收口一级入口。
-const ITEMS: { key: FromKey; href: string; label: string; match: string }[] = [
+// 近期热点不属于产品页来路（不参与 provenance），key=null ⇒ 产品页按 ?from= 点亮时不会误亮。
+const ITEMS: { key: FromKey | null; href: string; label: string; match: string }[] = [
   { key: "home", href: "/", label: "基金工作台", match: "/" },
+  { key: null, href: "/hotspots", label: "近期热点", match: "/hotspots" },
   { key: "search", href: "/search", label: "基金库", match: "/search" },
   { key: "chat", href: "/chat", label: "智能助手", match: "/chat" },
 ];
+
+/** 一级路由匹配：首页只认 `/` 与基金详情 `/funds/*`；其余按路径段前缀匹配，避免误亮子串路由。 */
+function isRouteActive(pathname: string, match: string): boolean {
+  if (match === "/") return pathname === "/" || pathname.startsWith("/funds/");
+  return pathname === match || pathname.startsWith(`${match}/`);
+}
 
 export default function Nav() {
   const pathname = usePathname();
@@ -55,17 +63,16 @@ export default function Nav() {
   const activeKey = onProduct ? urlFrom ?? storedFrom : null;
 
   const isActive = (item: (typeof ITEMS)[number]) => {
-    if (onProduct) return item.key === activeKey;
-    if (item.match === "/") return pathname === "/" || pathname.startsWith("/funds/");
-    return pathname.startsWith(item.match);
+    if (onProduct) return item.key !== null && item.key === activeKey;
+    return isRouteActive(pathname, item.match);
   };
 
   return (
-    <nav className="mx-auto flex max-w-5xl items-center gap-6 px-6 py-3">
-      <Link href="/" className="font-semibold tracking-tight">
+    <nav className="mx-auto flex max-w-5xl items-center gap-5 overflow-x-auto whitespace-nowrap px-6 py-3 sm:gap-6">
+      <Link href="/" className="shrink-0 font-semibold tracking-tight">
         Invest Manager
       </Link>
-      <div className="flex items-center gap-5">
+      <div className="flex shrink-0 items-center gap-4 sm:gap-5">
         {ITEMS.map((item) => {
           const active = isActive(item);
           return (
@@ -73,7 +80,7 @@ export default function Nav() {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`-mb-px border-b-2 pb-1 text-sm transition ${
+              className={`-mb-px shrink-0 border-b-2 pb-1 text-sm transition ${
                 active
                   ? "border-zinc-900 font-medium text-zinc-900"
                   : "border-transparent text-zinc-500 hover:text-zinc-900"
@@ -86,7 +93,7 @@ export default function Nav() {
         <Link
           href="/settings/profile"
           aria-current={pathname.startsWith("/settings/profile") ? "page" : undefined}
-          className={`-mb-px border-b-2 pb-1 text-sm transition ${
+          className={`-mb-px shrink-0 border-b-2 pb-1 text-sm transition ${
             pathname.startsWith("/settings/profile")
               ? "border-zinc-900 font-medium text-zinc-900"
               : "border-transparent text-zinc-500 hover:text-zinc-900"

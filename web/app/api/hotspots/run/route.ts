@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { dsPost, DataServiceError } from "@/lib/data-service";
+import { backfillHotspotFundRelations } from "@/lib/hotspots";
 import { checkRequestOrigin } from "@/lib/request-origin";
 
 // 手动触发热点抓取（代码审查修复）：
@@ -18,6 +19,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: blocked }, { status: 403 });
   }
   try {
+    // 抓取前先补齐存量 digest 的基金关联，避免新抓取期间读侧仍展示旧股票关联。
+    await backfillHotspotFundRelations();
     const data = await dsPost<Record<string, unknown>>(
       "/hotspots/run?trigger=manual-ui",
       {},

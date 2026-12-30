@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import FundPositionPanel from "./components/FundPositionPanel";
+import HotspotFeed from "./HotspotFeed";
 import { listFundEvaluations, type FundEvaluationSummary } from "@/lib/fund-evaluation";
 import { listFundPositions } from "@/lib/fund-positions";
+import { listDigests, type DigestRow } from "@/lib/hotspots";
 import { DEFAULT_PROFILE, getInvestorProfile, type InvestorProfile } from "@/lib/investor-profile";
 import type { FundPositionView } from "@/lib/fund-portfolio";
 
@@ -34,11 +36,44 @@ function fmtTime(value: string | null): string {
   return d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
 }
 
+type EvaluationGroup = {
+  code: string;
+  latest: FundEvaluationSummary;
+  history: FundEvaluationSummary[];
+};
+
+function timeOf(value: string | null): number {
+  if (!value) return 0;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** 按基金归并最近评估记录：每只基金展示最新一条，同基金的其余记录放进可展开的历史。 */
+function groupEvaluations(items: FundEvaluationSummary[]): EvaluationGroup[] {
+  const byCode = new Map<string, FundEvaluationSummary[]>();
+  for (const item of items) {
+    const list = byCode.get(item.code);
+    if (list) list.push(item);
+    else byCode.set(item.code, [item]);
+  }
+  return [...byCode.entries()]
+    .map(([code, rows]) => {
+      const sorted = [...rows].sort(
+        (a, b) => timeOf(b.verifiedAt) - timeOf(a.verifiedAt) || timeOf(b.createdAt) - timeOf(a.createdAt),
+      );
+      return { code, latest: sorted[0], history: sorted.slice(1) };
+    })
+    .sort((a, b) => timeOf(b.latest.verifiedAt) - timeOf(a.latest.verifiedAt));
+}
+
 export default async function Home() {
   let profile: InvestorProfile = DEFAULT_PROFILE;
   let profileDegraded = false;
   let positions: FundPositionView[] = [];
   let evaluations: FundEvaluationSummary[] = [];
+  let hotspotDate: string | null = null;
+  let hotspotRows: DigestRow[] = [];
+  let hotspotError: string | null = null;
   const errors: string[] = [];
 
   try {
@@ -58,6 +93,13 @@ export default async function Home() {
   } catch (e) {
     errors.push(e instanceof Error ? e.message : "评估快照加载失败");
   }
+  try {
+    const digest = await listDigests({ limit: 30 });
+    hotspotDate = digest.date;
+    hotspotRows = digest.rows;
+  } catch (e) {
+    hotspotError = e instanceof Error ? e.message : "热点加载失败";
+  }
 
   const missingProfile = profileDegraded
     ? []
@@ -66,6 +108,7 @@ export default async function Home() {
         profile.riskTolerance ? null : "风险承受",
         profile.maxDrawdownPct === null ? "可承受最大回撤" : null,
       ].filter((x): x is string => Boolean(x));
+  const evaluationGroups = groupEvaluations(evaluations);
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-8">
@@ -86,9 +129,32 @@ export default async function Home() {
       </p>
 
       <section className="mt-6 rounded-lg border border-zinc-200 p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">近期热点</h2>
+            <p className="mt-1 text-xs text-zinc-500">
+              从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作线索，不代表成分、持仓或推荐。
+            </p>
+          </div>
+          <Link href="/hotspots" className="text-sm text-blue-600 hover:underline">
+            查看全部热点 →
+          </Link>
+        </div>
+        {hotspotError ? (
+          <p role="alert" className="mt-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            近期热点读取失败：{hotspotError}（不影响下方基金工作台）
+          </p>
+        ) : (
+          <div className="mt-4">
+            <HotspotFeed initialDate={hotspotDate} initialRows={hotspotRows} maxVisible={6} />
+          </div>
+        )}
+      </section>
+
+      <section className="mt-6 rounded-lg border border-zinc-200 p-4">
         <h2 className="text-base font-semibold">1. 查一只基金</h2>
         <p className="mt-1 text-xs text-zinc-500">
-          输入六位基金代码或名称，在基金列表中进入详情；进入后点击“生成评估快照”才会取数并留存证据。
+          输入六位基金代码或名称，在基金列表中进入详情；进入后点击“开始评估”或“重新取数”才会取数并留存证据。
         </p>
         <form action="/search" method="get" className="mt-3 flex flex-wrap gap-2">
           <input type="hidden" name="type" value="fund" />
@@ -149,27 +215,61 @@ export default async function Home() {
 
       <section className="mt-4 rounded-lg border border-zinc-200 p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">最近评估快照</h2>
-          <span className="text-xs text-zinc-500">最多显示 12 条，按最近核验时间倒序</span>
+          <h2 className="text-base font-semibold">最近评估记录</h2>
+          <span className="text-xs text-zinc-500">取最近 12 条，按基金归并，按最近核验时间倒序</span>
         </div>
-        {evaluations.length === 0 ? (
-          <p className="mt-3 text-sm text-zinc-500">还没有保存的评估。从上方搜索一只基金，在详情页生成第一份快照。</p>
+        <p className="mt-1 text-xs text-zinc-500">
+          这是可复核的评估证据，同一基金可有多条；个人条件变化不会改写事实记录。
+        </p>
+        {evaluationGroups.length === 0 ? (
+          <p className="mt-3 text-sm text-zinc-500">还没有保存的评估。从上方搜索一只基金，在详情页开始第一次评估。</p>
         ) : (
           <ul className="mt-3 divide-y divide-zinc-100 text-sm">
-            {evaluations.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <Link href={`/funds/${item.code}?snapshot=${item.id}`} className="font-medium text-blue-700 hover:underline">
-                  {item.code}
-                </Link>
-                <span className="text-xs text-zinc-600">
-                  {ASSESSMENT_LABEL[item.status] ?? item.status}
-                  {" · 数据截至 "}
-                  {item.asOf ?? "未知"}
-                  {" · 生成于 "}
-                  {fmtTime(item.createdAt)}
-                  {" · 最近核验 "}
-                  {fmtTime(item.verifiedAt)}
-                </span>
+            {evaluationGroups.map(({ code, latest, history }) => (
+              <li key={code} className="py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Link
+                    href={`/funds/${latest.code}?snapshot=${latest.id}`}
+                    className="font-medium text-blue-700 hover:underline"
+                  >
+                    {latest.code}
+                  </Link>
+                  <span className="text-xs text-zinc-600">
+                    {ASSESSMENT_LABEL[latest.status] ?? latest.status}
+                    {" · 数据截至 "}
+                    {latest.asOf ?? "未知"}
+                    {" · 生成于 "}
+                    {fmtTime(latest.createdAt)}
+                    {" · 最近核验 "}
+                    {fmtTime(latest.verifiedAt)}
+                  </span>
+                </div>
+                {history.length > 0 && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs text-zinc-500 hover:text-zinc-800">
+                      历史核验 {history.length} 条
+                    </summary>
+                    <ul className="mt-2 space-y-1.5 border-l border-zinc-200 pl-3">
+                      {history.map((item) => (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <Link
+                            href={`/funds/${item.code}?snapshot=${item.id}`}
+                            className="text-blue-700 hover:underline"
+                          >
+                            查看 {fmtTime(item.verifiedAt)}
+                          </Link>
+                          <span className="text-zinc-500">
+                            {ASSESSMENT_LABEL[item.status] ?? item.status}
+                            {" · 数据截至 "}
+                            {item.asOf ?? "未知"}
+                            {" · 生成于 "}
+                            {fmtTime(item.createdAt)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </li>
             ))}
           </ul>

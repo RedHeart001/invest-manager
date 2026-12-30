@@ -262,3 +262,162 @@ describe("HotspotFeed 请求生命周期（CR10-29）", () => {
     expect(screen.getByText(/抓取完成：5 条热点/)).toBeTruthy();
   });
 });
+
+describe("HotspotFeed 热点基金化展示口径", () => {
+  const fund = (code: string, name: string, board = "创新药") => ({ type: "fund", code, name, board });
+  const rowWith = (related: DigestRow["related"], tags: string[] = []) => ({
+    ...digest("r1", "创新药BD出海持续兑现", "2026-11-13"),
+    boardTags: tags,
+    related,
+  });
+  const fundsLinks = () => Array.from(document.querySelectorAll('a[href^="/funds/"]'));
+
+  it("相关区只展示基金：口径标题、基金名+代码链接到 /funds/<code>，股票不混排", () => {
+    render(
+      <HotspotFeed
+        initialDate="2026-11-13"
+        initialRows={[
+          rowWith(
+            [
+              { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
+              fund("012737", "广发创新药ETF联接A", "创新药"),
+              { type: "stock", code: "600200", name: "退市苏吴", board: "创新药" },
+              fund("012738", "创新药主题基金B", "创新药"),
+            ],
+            ["创新药"],
+          ),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("相关基金（按基金名称关键词匹配，仅作研究线索）")).toBeTruthy();
+    // 精确按 href 定位基金 chip（主按钮也含首只基金名，不能只按名称模糊查）。
+    expect(fundsLinks()).toHaveLength(2);
+    const fundA = fundsLinks().filter((a) => a.getAttribute("href") === "/funds/012737");
+    expect(fundA).toHaveLength(1);
+    expect(fundA[0].textContent).toContain("广发创新药ETF联接A");
+    expect(fundA[0].textContent).toContain("012737");
+    const fundB = fundsLinks().filter((a) => a.getAttribute("href") === "/funds/012738");
+    expect(fundB).toHaveLength(1);
+    expect(fundB[0].textContent).toContain("创新药主题基金B");
+    expect(fundB[0].textContent).toContain("012738");
+
+    // 股票（含退市股）即使被错误混入旧数据，也不得在相关区渲染成链接。
+    expect(screen.queryByText("中国医药")).toBeNull();
+    expect(screen.queryByText("退市苏吴")).toBeNull();
+    const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href") ?? "");
+    expect(hrefs.some((h) => h.startsWith("/product/"))).toBe(false);
+    expect(hrefs).not.toContain("/funds/600056");
+
+    // 主题标签仍跳基金库搜索。
+    expect(screen.getByRole("link", { name: "创新药" }).getAttribute("href")).toBe(
+      `/search?q=${encodeURIComponent("创新药")}`,
+    );
+  });
+
+  it("主按钮去分析首只基金（跳过前面的股票），而不是 /product/ 或股票名", () => {
+    render(
+      <HotspotFeed
+        initialDate="2026-11-13"
+        initialRows={[
+          rowWith([
+            { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
+            fund("012737", "广发创新药ETF联接A"),
+            fund("012738", "创新药主题基金B"),
+          ]),
+        ]}
+      />,
+    );
+
+    const analyze = screen.getByRole("link", { name: /^去分析 广发创新药ETF联接A$/ });
+    expect(analyze.getAttribute("href")).toMatch(/^\/chat\?prompt=/);
+    expect(screen.queryByRole("link", { name: /去分析 中国医药/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /去分析 创新药主题基金B/ })).toBeNull();
+  });
+
+  it("无基金关联时仍显示口径标题与相关区，主按钮禁用并提示“暂未匹配到相关基金”", () => {
+    render(
+      <HotspotFeed
+        initialDate="2026-11-13"
+        initialRows={[
+          rowWith([], ["创新药"]),
+          { ...digest("r2", "仅历史股票关联的热点"), related: [{ type: "stock", code: "600056", name: "中国医药", board: "创新药" }] },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getAllByText("相关基金（按基金名称关键词匹配，仅作研究线索）"),
+    ).toHaveLength(2);
+    const disabled = screen.getAllByRole("button", { name: "暂未匹配到相关基金" });
+    expect(disabled).toHaveLength(2);
+    for (const b of disabled) {
+      expect((b as HTMLButtonElement).disabled).toBe(true);
+      expect(b.getAttribute("title")).toBe("暂未匹配到相关基金");
+    }
+    expect(fundsLinks()).toHaveLength(0);
+    expect(screen.queryByRole("link", { name: /^去分析/ })).toBeNull();
+    expect(screen.queryByText("中国医药")).toBeNull();
+  });
+
+  it("单卡最多 8 只基金：默认展示前 6 只，可展开 +N 更多并收起", () => {
+    const eight = Array.from({ length: 8 }, (_, i) =>
+      fund(`F00${i}`, `主题基金${i}`, "AI算力"),
+    );
+    render(<HotspotFeed initialDate="2026-11-13" initialRows={[rowWith(eight)]} />);
+
+    expect(fundsLinks()).toHaveLength(6);
+    expect(screen.queryByRole("link", { name: /主题基金7/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "+2 更多" }));
+    expect(fundsLinks()).toHaveLength(8);
+    expect(screen.getByRole("link", { name: /主题基金7/ }).getAttribute("href")).toBe("/funds/F007");
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(fundsLinks()).toHaveLength(6);
+  });
+
+  it("maxVisible 只限制渲染条数：刷新仍拉 30 条，SSE 新数据也受同一渲染上限约束", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requests.push({ url });
+        return response({
+          date: "2026-11-13",
+          rows: [digest("n1", "刷新热点A"), digest("n2", "刷新热点B"), digest("n3", "刷新热点C")],
+        });
+      }),
+    );
+    const initial = [
+      digest("i1", "初始热点1"),
+      digest("i2", "初始热点2"),
+      digest("i3", "初始热点3"),
+      digest("i4", "初始热点4"),
+    ];
+    render(<HotspotFeed initialDate="2026-11-13" initialRows={initial} maxVisible={2} />);
+
+    expect(screen.getByText("初始热点1")).toBeTruthy();
+    expect(screen.getByText("初始热点2")).toBeTruthy();
+    expect(screen.queryByText("初始热点3")).toBeNull();
+    expect(screen.queryByText("初始热点4")).toBeNull();
+
+    await act(async () => { EventSourceMock.instances[0].onopen?.(); });
+    expect(requests[0].url).toBe("/api/hotspots?limit=30");
+    expect(screen.getByText("刷新热点A")).toBeTruthy();
+    expect(screen.getByText("刷新热点B")).toBeTruthy();
+    expect(screen.queryByText("刷新热点C")).toBeNull(); // 返回 3 条，只渲染前 2 条
+
+    await act(async () => {
+      EventSourceMock.instances[0].emitDigest({
+        date: "2026-11-14",
+        rows: [
+          digest("s1", "推送热点1", "2026-11-14"),
+          digest("s2", "推送热点2", "2026-11-14"),
+          digest("s3", "推送热点3", "2026-11-14"),
+        ],
+      });
+    });
+    expect(screen.getByText("推送热点1")).toBeTruthy();
+    expect(screen.getByText("推送热点2")).toBeTruthy();
+    expect(screen.queryByText("推送热点3")).toBeNull();
+    expect(screen.getByText("最新 2026-11-14 09:00")).toBeTruthy();
+  });
+});

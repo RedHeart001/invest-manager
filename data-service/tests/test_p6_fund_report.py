@@ -245,6 +245,30 @@ try:
 except ProviderError as e:
     check("全部失败 → ProviderError（页面显式缺口）", "fund report failed" in str(e), str(e)[:80])
 
+# 真实上游按年度返回多个报告期；行业配置只能取最新一期，不能把 Q3/Q2/Q1 混在一起。
+INDUSTRY_MULTI_QUARTER = pd.DataFrame(
+    [
+        {"序号": 1, "行业类别": "制造业", "占净值比例": 80.0, "市值": 1.0, "截止时间": "2026-09-30"},
+        {"序号": 2, "行业类别": "农林牧渔业", "占净值比例": 10.0, "市值": 2.0, "截止时间": "2026-09-30"},
+        {"序号": 3, "行业类别": "制造业", "占净值比例": 75.0, "市值": 3.0, "截止时间": "2026-06-30"},
+        {"序号": 4, "行业类别": "农林牧渔业", "占净值比例": 15.0, "市值": 4.0, "截止时间": "2026-06-30"},
+        {"序号": 5, "行业类别": "金融业", "占净值比例": 5.0, "市值": 5.0, "截止时间": "2026-06-30"},
+    ]
+)
+install(FakeAk(ANNOUNCEMENTS, INDUSTRY_MULTI_QUARTER))
+prov_multi = fresh_provider()
+data_multi = prov_multi.get_fund_report("110022")
+ind_multi = data_multi.get("industry") or {}
+check(
+    "行业配置只保留最新报告期（不混入往季行业）",
+    ind_multi.get("asOf") == "2026-09-30"
+    and ind_multi.get("items") == [
+        {"name": "制造业", "weight": 80.0},
+        {"name": "农林牧渔业", "weight": 10.0},
+    ],
+    str(ind_multi),
+)
+
 failed = [r for r in results if not r[1]]
 print(f"\n== 基金定期报告解析单测：{len(results) - len(failed)}/{len(results)} 通过 ==")
 if failed:

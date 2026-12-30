@@ -3,20 +3,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // D1（CR7-11）：ingestDigests 两条此前只靠集成测试覆盖的语义——
 // ① (date,title) 200 字截断去重（库内与入库双侧一致）
 // ② P2002 唯一约束竞态分支（并发 ingest 的"先读后写"兜底，CR-11）
-// prisma 全 mock，不触真实库。
+// 热点基金化后：关联基金只按受控主题规则生成（忽略负载 relatedCodes）；
+// 读侧与存量回填同样只认基金。prisma 全 mock，不触真实库。
 
 const findMany = vi.fn();
 const create = vi.fn();
+const update = vi.fn();
 const productFindMany = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    hotspotDigest: { findMany: (...a: unknown[]) => findMany(...a), create: (...a: unknown[]) => create(...a) },
+    hotspotDigest: {
+      findMany: (...a: unknown[]) => findMany(...a),
+      create: (...a: unknown[]) => create(...a),
+      update: (...a: unknown[]) => update(...a),
+    },
     product: { findMany: (...a: unknown[]) => productFindMany(...a) },
   },
 }));
 
-import { ingestDigests, isDelistedName, toDigestRow } from "./hotspots";
+import { backfillHotspotFundRelations, ingestDigests, toDigestRow } from "./hotspots";
+
+type FundRow = { code: string; name: string; tags?: unknown };
 
 const dbRow = (over: Record<string, unknown> = {}) => ({
   id: "r1",
@@ -35,11 +43,31 @@ const dbRow = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const storedRelated = (callIndex = 0) =>
+  JSON.parse(create.mock.calls[callIndex][0].data.relatedCodes) as Array<{
+    type: string;
+    code: string;
+    name: string;
+    board: string;
+  }>;
+
+const productCalls = () =>
+  productFindMany.mock.calls.map(([args]) => args as Record<string, any>);
+
+/** 按「基金名称关键词」返回候选（真实查询是 name contains；这里按关键词分派便于断言）。 */
+function mockFundsByName(table: Record<string, FundRow[]>) {
+  productFindMany.mockImplementation(async (args: any) => {
+    if (args?.where?.type !== "fund") return [];
+    return table[args.where.name?.contains] ?? [];
+  });
+}
+
 beforeEach(() => {
   findMany.mockReset();
   create.mockReset();
+  update.mockReset();
   productFindMany.mockReset();
-  productFindMany.mockResolvedValue([]); // resolveRelated：无成分股/基金
+  productFindMany.mockResolvedValue([]);
 });
 
 describe("ingestDigests（D1：去重与竞态）", () => {
@@ -95,85 +123,146 @@ describe("ingestDigests（D1：去重与竞态）", () => {
   });
 });
 
-// CR8-8（2026-09-30）：板块成分表含陈旧成员（`600200 退市苏吴`、`600086 退市金钰`），
-// resolveRelated 原样当"相关产品"推荐 ⇒ 点进详情页是死路。主人定口径：**只滤退市**，
-// ST/*ST 与北交所保留。判据取 Product 的库内权威名（Product 无上市状态字段）。
-describe("resolveRelated（CR8-8：退市股不得作为相关产品）", () => {
-  const onlyStocks = (rows: Array<{ code: string; name: string }>) =>
-    productFindMany.mockImplementation((args: { where?: { type?: string } }) =>
-      Promise.resolve(args?.where?.type === "stock" ? rows : []),
-    );
-
-  const stored = () =>
-    JSON.parse(create.mock.calls[0][0].data.relatedCodes) as Array<{ code: string; name: string }>;
-
-  const ingestWith = async (relatedCodes: Array<{ code: string; name: string }>) => {
+// 热点基金化（2026-12-30）：关联基金不再信任 DS 负载里的 relatedCodes，
+// 只按 `lib/hotspot-funds.ts` 受控主题规则匹配基金名称关键词（仅研究线索）。
+describe("ingestDigests 基金关联（规则重算，忽略负载 relatedCodes）", () => {
+  it("按规则写入基金，忽略负载里的股票与伪造基金，排除不合格类型", async () => {
     findMany.mockResolvedValue([]);
     create.mockResolvedValue(dbRow());
+    mockFundsByName({
+      半导体: [
+        { code: "008889", name: "半导体主题B", tags: ["股票型"] },
+        { code: "008888", name: "半导体ETF联接A", tags: ["指数型", "ETF联接"] },
+        { code: "008887", name: "半导体QDII", tags: ["QDII-普通股票"] },
+        { code: "008886", name: "半导体货币", tags: ["货币市场型"] },
+        { code: "008885", name: "其它主题", tags: ["股票型"] },
+      ],
+    });
+
     await ingestDigests({
       date: "2026-09-30",
       items: [
         {
-          title: "创新药BD出海持续兑现",
-          boardTags: [],
-          relatedCodes: relatedCodes.map((r) => ({ type: "stock", board: "创新药", ...r })),
+          title: "芯片设备走强",
+          boardTags: ["半导体"],
+          relatedCodes: [
+            { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
+            { type: "fund", code: "PAYLOAD", name: "负载伪造基金", board: "半导体" },
+          ],
         },
       ],
     });
-  };
 
-  it("① 库内权威名含「退市」的成分股被剔除，其余保留", async () => {
-    onlyStocks([
-      { code: "600200", name: "退市苏吴" },
-      { code: "600056", name: "中国医药" },
+    expect(storedRelated()).toEqual([
+      { type: "fund", code: "008888", name: "半导体ETF联接A", board: "半导体" },
+      { type: "fund", code: "008889", name: "半导体主题B", board: "半导体" },
     ]);
-    await ingestWith([
-      { code: "600200", name: "退市苏吴" },
-      { code: "600056", name: "中国医药" },
-    ]);
-    expect(stored().map((r) => r.code)).toEqual(["600056"]);
+    const raw = create.mock.calls[0][0].data.relatedCodes as string;
+    expect(raw).not.toContain("600056");
+    expect(raw).not.toContain("PAYLOAD");
+    expect(productCalls().every((a) => a.where?.type === "fund")).toBe(true);
   });
 
-  it("①b 🔁 反向：ST / *ST / 北交所一律保留（口径只有退市）", async () => {
-    onlyStocks([
-      { code: "600080", name: "ST金花" },
-      { code: "600311", name: "*ST荣华" },
-      { code: "920047", name: "诺思兰德" },
-      { code: "600056", name: "中国医药" },
+  it("boardTags 全未命中才用标题兜底；标签已命中时不混入标题里的其它主题", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    mockFundsByName({
+      消费: [{ code: "K001", name: "消费主题基金", tags: ["股票型"] }],
+      人工智能: [{ code: "A001", name: "人工智能主题基金", tags: ["股票型"] }],
+      创新药: [{ code: "Y001", name: "创新药主题基金", tags: ["股票型"] }],
+    });
+
+    const res = await ingestDigests({
+      date: "2026-09-30",
+      items: [
+        { title: "AI大模型算力突破", boardTags: ["消费"] },
+        { title: "创新药出海再传捷报", boardTags: ["未收录板块"] },
+      ],
+    });
+
+    expect(res.inserted).toBe(2);
+    expect(storedRelated(0)).toEqual([
+      { type: "fund", code: "K001", name: "消费主题基金", board: "消费" },
     ]);
-    await ingestWith([
-      { code: "600080", name: "ST金花" },
-      { code: "600311", name: "*ST荣华" },
-      { code: "920047", name: "诺思兰德" },
-      { code: "600056", name: "中国医药" },
+    expect(storedRelated(1)).toEqual([
+      { type: "fund", code: "Y001", name: "创新药主题基金", board: "创新药" },
     ]);
-    expect(stored().map((r) => r.code)).toEqual(["600080", "600311", "920047", "600056"]);
+    const queried = productCalls().map((a) => a.where.name.contains as string);
+    expect(queried).toContain("消费");
+    expect(queried).toContain("创新药");
+    expect(queried).not.toContain("人工智能"); // 第一张卡标签已命中消费，不得再打标题里的 AI 主题
   });
 
-  it("①c 判据取库内权威名，不取成分表回传名（成分表那侧的名字不可信）", async () => {
-    onlyStocks([{ code: "600200", name: "退市苏吴" }]);
-    // 成分表侧传来的名字里没有「退市」，只有库内名字有 ⇒ 仍须被滤
-    await ingestWith([{ code: "600200", name: "江苏吴中" }]);
-    expect(stored()).toEqual([]);
-  });
+  it("同批共享查询缓存避免 N+1：同关键词只查一次，跳过项不触发查询，查询参数不截断", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    mockFundsByName({ 港股: [{ code: "H001", name: "港股主题基金", tags: ["股票型"] }] });
 
-  it("①d 库内查不到的成分股仍按原语义丢弃（本修复不放宽既有过滤）", async () => {
-    onlyStocks([{ code: "600056", name: "中国医药" }]);
-    await ingestWith([
-      { code: "600056", name: "中国医药" },
-      { code: "999999", name: "库内无此标的" },
+    const res = await ingestDigests({
+      date: "2026-09-25",
+      items: [
+        { title: "港股科技走强", boardTags: ["港股"] },
+        { title: "港股科技走强", boardTags: ["港股"] }, // 同批重复，跳过且不查
+        { title: "港股通资金流入", boardTags: ["港股"] },
+      ],
+    });
+
+    expect(res.inserted).toBe(2);
+    expect(res.skipped).toBe(1);
+    const calls = productCalls();
+    const names = calls.map((a) => a.where.name.contains as string);
+    expect(names).toEqual(["港股", "恒生", "香港", "H股", "沪港深", "中概", "恒指"]);
+    expect(new Set(names).size).toBe(names.length); // 跨卡共享缓存，无重复查询
+    expect(calls[0]).toEqual({
+      where: { type: "fund", name: { contains: "港股" } },
+      select: { code: true, name: true, tags: true },
+      orderBy: { code: "asc" },
+    });
+    expect(calls.every((a) => a.take === undefined)).toBe(true); // 不在 SQL 层截断，先取全候选再按白名单过滤/取前3
+    expect(storedRelated(0)).toEqual([
+      { type: "fund", code: "H001", name: "港股主题基金", board: "港股" },
     ]);
-    expect(stored().map((r) => r.code)).toEqual(["600056"]);
+    expect(storedRelated(1).map((r) => r.code)).toEqual(["H001"]);
   });
 
-  it("①e isDelistedName 真值表：只认「退市」，不认 ST/北交所", () => {
-    expect([isDelistedName("退市金钰"), isDelistedName("退市苏吴")]).toEqual([true, true]);
-    expect([
-      isDelistedName("ST金花"),
-      isDelistedName("*ST荣华"),
-      isDelistedName("诺思兰德"),
-      isDelistedName("中国医药"),
-    ]).toEqual([false, false, false, false]);
+  it("主题顺序 + 每主题最多 3 只 + 整卡最多 8 只，主题内代码升序", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    const mk = (keyword: string, codes: string[]): FundRow[] =>
+      codes.map((c) => ({ code: c, name: `${keyword}主题${c}`, tags: ["股票型"] }));
+    mockFundsByName({
+      消费: mk("消费", ["K004", "K001", "K003", "K002"]),
+      传媒: mk("传媒", ["M003", "M001", "M004", "M002"]),
+      港股: mk("港股", ["H004", "H001", "H003", "H002"]),
+    });
+
+    await ingestDigests({
+      date: "2026-09-25",
+      // 标签输入顺序故意打乱，输出按规则命中顺序：消费 → 传媒 → 港股
+      items: [{ title: "多主题共振", boardTags: ["港股", "传媒", "消费"] }],
+    });
+
+    expect(storedRelated().map((r) => `${r.board}:${r.code}`)).toEqual([
+      "消费:K001",
+      "消费:K002",
+      "消费:K003",
+      "传媒:M001",
+      "传媒:M002",
+      "传媒:M003",
+      "港股:H001",
+      "港股:H002",
+    ]);
+  });
+
+  it("0 命中落空数组且不查询基金候选", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    await ingestDigests({
+      date: "2026-09-25",
+      items: [{ title: "市场窄幅震荡", boardTags: ["未收录板块"] }],
+    });
+    expect(storedRelated()).toEqual([]);
+    expect(productFindMany).not.toHaveBeenCalled();
   });
 });
 
@@ -305,212 +394,200 @@ describe("newsSources（OPT-2：单值 → 数组，存量行不迁移）", () =
   });
 });
 
-// CR8-8 的另一半：ingest 侧过滤只治**新批次**，历史行的 relatedCodes 里已经存着
-// 摘牌股 ⇒ 读侧（toDigestRow）必须同样剔除，否则"修了但首页还看得到"。
-describe("toDigestRow（CR8-8 读侧：存量行的退市成分不再出现）", () => {
+// 热点基金化读侧：历史行的 relatedCodes 里可能仍存着股票（不迁移存量），
+// 读侧必须清洗掉非基金与结构不完整的条目，只让基金穿透到界面。
+describe("toDigestRow（读侧：只保留结构完整的基金，历史股票不穿透）", () => {
   const rowWith = (related: unknown) =>
     toDigestRow(
       dbRow({ relatedCodes: JSON.stringify(related) }) as Parameters<typeof toDigestRow>[0],
     );
 
-  it("② 存量 relatedCodes 里的退市股在读取时被剔除，其余原样保留（顺序不变）", () => {
+  it("混合存量：股票/非基金/脏条目被剔除，基金去重保序且不查库", () => {
     const row = rowWith([
+      null,
       { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
-      { type: "stock", code: "600200", name: "退市苏吴", board: "创新药" },
       { type: "fund", code: "012737", name: "广发创新药ETF联接A", board: "创新药" },
+      { type: "fund", code: "012737", name: "重复代码基金", board: "半导体" },
+      { type: "fund", code: "019999", name: " 无板块基金 ", board: 123 },
+      { type: "fund", code: 123, name: "代码非字符串", board: "创新药" },
+      { type: "fund", code: "020000", name: "", board: "创新药" },
+      { type: "fund", code: "020001", name: "无板块字段基金" },
+      { type: "bond", code: "X1", name: "债券", board: "创新药" },
     ]);
-    expect(row.related.map((p) => p.code)).toEqual(["600056", "012737"]);
+    expect(row.related).toEqual([
+      { type: "fund", code: "012737", name: "广发创新药ETF联接A", board: "创新药" },
+      { type: "fund", code: "019999", name: "无板块基金", board: "" },
+      { type: "fund", code: "020001", name: "无板块字段基金", board: "" },
+    ]);
+    expect(productFindMany).not.toHaveBeenCalled(); // 读侧纯读
+    expect(findMany).not.toHaveBeenCalled();
   });
 
-  it("②b 🔁 反向：只判 stock——名称含「退市」的**基金**不得被剔（口径不扩大）", () => {
-    const row = rowWith([
-      { type: "fund", code: "019999", name: "退市股票主题基金", board: "创新药" },
-      { type: "stock", code: "600080", name: "ST金花", board: "创新药" },
-    ]);
-    expect(row.related.map((p) => p.code)).toEqual(["019999", "600080"]);
-  });
-
-  it("②c 脏 JSON 仍按原语义回退空数组（本修复不放宽既有兜底）", () => {
-    const row = toDigestRow(
-      dbRow({ relatedCodes: "{not json" }) as Parameters<typeof toDigestRow>[0],
-    );
-    expect(row.related).toEqual([]);
+  it("脏 JSON / 非数组 JSON 仍回退空数组", () => {
+    for (const raw of ["{not json", "{}", '"fund"', "null"]) {
+      const row = toDigestRow(
+        dbRow({ relatedCodes: raw }) as Parameters<typeof toDigestRow>[0],
+      );
+      expect(row.related).toEqual([]);
+    }
   });
 });
 
-describe("P3-1：ingestDigests 预取相关产品", () => {
-  const relatedOf = (callIndex = 0) =>
-    JSON.parse(create.mock.calls[callIndex][0].data.relatedCodes) as Array<{
-      type: string;
-      code: string;
-      name: string;
-      board?: string;
-    }>;
-
-  it("跨 item 复用预取：股票一次查询、相同 boardTag 只查一次，顺序与计数不变", async () => {
-    findMany.mockResolvedValue([]);
-    create.mockResolvedValue(dbRow());
-    productFindMany.mockImplementation((args: any) => {
-      if (args?.where?.type === "stock") {
-        return Promise.resolve([
-          { code: "600056", name: "中国医药" },
-          { code: "600200", name: "退市苏吴" },
-          { code: "600080", name: "ST金花" },
-        ]);
-      }
-      if (args?.where?.type === "fund") {
-        const tag = args.where.name.contains;
-        const rows =
-          tag === "创新药"
-            ? [
-                { code: "012737", name: "广发创新药ETF联接A" },
-                { code: "012738", name: "创新药基金B" },
-              ]
-            : tag === "半导体"
-              ? [
-                  { code: "008888", name: "半导体ETF" },
-                  { code: "008889", name: "半导体基金B" },
-                  { code: "008890", name: "半导体基金C" },
-                  { code: "008891", name: "半导体基金D" },
-                ]
-              : [];
-        return Promise.resolve(rows.slice(0, args.take ?? rows.length));
-      }
-      return Promise.resolve([]);
-    });
-
-    const res = await ingestDigests({
-      date: "2026-09-25",
-      items: [
-        {
-          title: "甲",
-          boardTags: ["创新药", "半导体"],
-          relatedCodes: [
-            { type: "stock", code: "600056", name: "旧名", board: "创新药" },
-            { type: "stock", code: "600200", name: "江苏吴中", board: "创新药" },
-          ],
-        },
-        {
-          title: "乙",
-          boardTags: ["创新药"],
-          relatedCodes: [
-            { type: "stock", code: "600056", name: "", board: "创新药" },
-            { type: "stock", code: "600080", name: "", board: "创新药" },
-          ],
-        },
-      ],
-    });
-
-    expect(res.inserted).toBe(2);
-    expect(res.skipped).toBe(0);
-    expect(res.rows).toHaveLength(2);
-
-    const stockCalls = productFindMany.mock.calls.filter((c) => c[0]?.where?.type === "stock");
-    const fundCalls = productFindMany.mock.calls.filter((c) => c[0]?.where?.type === "fund");
-    expect(stockCalls).toHaveLength(1);
-    expect([...stockCalls[0][0].where.code.in].sort()).toEqual(["600056", "600080", "600200"]);
-    expect(fundCalls.map((c) => c[0].where.name.contains)).toEqual(["创新药", "半导体"]);
-    expect(fundCalls.every((c) => c[0].take === 3 && c[0].orderBy.code === "asc")).toBe(true);
-
-    expect(relatedOf(0).map((r) => `${r.type}:${r.code}:${r.board}`)).toEqual([
-      "stock:600056:创新药",
-      "fund:012737:创新药",
-      "fund:012738:创新药",
-      "fund:008888:半导体",
-      "fund:008889:半导体",
-      "fund:008890:半导体",
-    ]);
-    expect(relatedOf(1).map((r) => `${r.type}:${r.code}:${r.board}`)).toEqual([
-      "stock:600056:创新药",
-      "stock:600080:创新药",
-      "fund:012737:创新药",
-      "fund:012738:创新药",
-    ]);
+describe("backfillHotspotFundRelations（存量缺失基金关联行回填）", () => {
+  const backfillRow = (over: Record<string, unknown> = {}) => ({
+    id: "h1",
+    title: "半导体走强",
+    boardTags: JSON.stringify(["半导体"]),
+    relatedCodes: null as string | null,
+    ...over,
   });
 
-  it("标题重复与 P2002 竞态仍跳过，inserted/skipped/rows 不变", async () => {
-    findMany.mockResolvedValue([{ title: "旧标题" }]);
-    create.mockRejectedValueOnce({ code: "P2002" });
-    create.mockResolvedValue(dbRow());
-    productFindMany.mockImplementation((args: any) =>
-      Promise.resolve(
-        args?.where?.type === "stock" ? [{ code: "600056", name: "中国医药" }] : [],
-      ),
-    );
-
-    const res = await ingestDigests({
-      date: "2026-09-25",
-      items: [
-        { title: "旧标题", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
-        { title: "甲", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
-        { title: "甲", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
-        { title: "乙", relatedCodes: [{ type: "stock", code: "600056", name: "", board: "创新药" }] },
+  it("只扫描最近缺基金关联的行（≤200），只写 relatedCodes，不清空/不改其它字段", async () => {
+    findMany.mockResolvedValue([backfillRow()]);
+    update.mockResolvedValue({});
+    mockFundsByName({
+      半导体: [
+        { code: "008888", name: "半导体ETF联接A", tags: ["指数型", "ETF联接"] },
+        { code: "008887", name: "半导体QDII", tags: ["QDII-普通股票"] },
       ],
     });
 
-    expect(res.inserted).toBe(1);
-    expect(res.skipped).toBe(3);
-    expect(res.rows).toHaveLength(1);
-    expect(create).toHaveBeenCalledTimes(2); // 甲（P2002）与乙（成功）；旧标题与同批重复不进 create
-    expect(productFindMany).toHaveBeenCalledTimes(1); // 跨全部 item 只预取一次股票
-    expect(relatedOf(1).map((r) => r.code)).toEqual(["600056"]);
+    const res = await backfillHotspotFundRelations();
+
+    expect(res).toEqual({ scanned: 1, updated: 1 });
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { relatedCodes: null },
+          { NOT: { relatedCodes: { contains: '"type":"fund"' } } },
+        ],
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 200,
+      select: { id: true, title: true, boardTags: true, relatedCodes: true },
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "h1" },
+      data: {
+        relatedCodes: JSON.stringify([
+          { type: "fund", code: "008888", name: "半导体ETF联接A", board: "半导体" },
+        ]),
+      },
+    });
+    expect(create).not.toHaveBeenCalled();
   });
 
-  it("relatedCodes 按股票→基金顺序 push、去重并截断到 16，第三板块不查", async () => {
-    findMany.mockResolvedValue([]);
-    create.mockResolvedValue(dbRow());
-    const stocks = Array.from({ length: 12 }, (_, i) => ({
-      code: `S${String(i).padStart(2, "0")}`,
-      name: `股票${i}`,
-    }));
-    productFindMany.mockImplementation((args: any) => {
-      if (args?.where?.type === "stock") return Promise.resolve(stocks);
-      if (args?.where?.type === "fund") {
-        const tag = args.where.name.contains;
-        return Promise.resolve(
-          tag === "甲板块"
-            ? [
-                { code: "F1a", name: "甲基金A" },
-                { code: "F1b", name: "甲基金B" },
-                { code: "F1c", name: "甲基金C" },
-              ]
-            : tag === "乙板块"
-              ? [
-                  { code: "F2a", name: "乙基金A" },
-                  { code: "F2b", name: "乙基金B" },
-                  { code: "F2c", name: "乙基金C" },
-                ]
-              : [],
-        );
-      }
-      return Promise.resolve([]);
-    });
-
-    await ingestDigests({
-      date: "2026-09-25",
-      items: [
-        {
-          title: "截断用例",
-          boardTags: ["甲板块", "乙板块", "丙板块"],
-          relatedCodes: [
-            ...stocks.map((s) => ({ type: "stock", code: s.code, name: s.name, board: "甲板块" })),
-            { type: "stock", code: "S00", name: "重复", board: "重复代码" },
-          ],
-        },
-      ],
-    });
-
-    const fundTags = productFindMany.mock.calls
-      .filter((c) => c[0]?.where?.type === "fund")
-      .map((c) => c[0].where.name.contains);
-    expect(fundTags).toEqual(["甲板块", "乙板块"]); // slice(0,2)；丙板块不查
-    expect(relatedOf().map((r) => r.code)).toEqual([
-      ...stocks.map((s) => s.code),
-      "F1a",
-      "F1b",
-      "F1c",
-      "F2a",
+  it("存量股票关联被重算基金替换；boardTags 损坏时按空标签用标题兜底", async () => {
+    findMany.mockResolvedValue([
+      backfillRow({
+        id: "h2",
+        title: "人形机器人减速器受关注",
+        boardTags: "{broken",
+        relatedCodes: JSON.stringify([
+          { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
+        ]),
+      }),
     ]);
-    expect(relatedOf()).toHaveLength(16);
+    update.mockResolvedValue({});
+    mockFundsByName({ 机器人: [{ code: "R001", name: "机器人主题基金", tags: ["混合型"] }] });
+
+    const res = await backfillHotspotFundRelations();
+    expect(res).toEqual({ scanned: 1, updated: 1 });
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "h2" },
+      data: {
+        relatedCodes: JSON.stringify([
+          { type: "fund", code: "R001", name: "机器人主题基金", board: "机器人" },
+        ]),
+      },
+    });
+  });
+
+  it("幂等：无命中 null 先补 \"[]\"，重算值相同不写库；二次运行 updated=0", async () => {
+    type BRow = { id: string; title: string; boardTags: string; relatedCodes: string | null };
+    let rows: BRow[] = [
+      backfillRow({ id: "none1", title: "市场窄幅震荡", boardTags: "[]", relatedCodes: null }),
+    ];
+    findMany.mockImplementation(async (args: any) => {
+      const pattern = args.where.OR[1].NOT.relatedCodes.contains as string;
+      return rows
+        .filter((r) => r.relatedCodes === null || !r.relatedCodes.includes(pattern))
+        .slice(0, args.take)
+        .map((r) => ({ ...r }));
+    });
+    update.mockImplementation(async (args: any) => {
+      rows = rows.map((r) =>
+        r.id === args.where.id ? { ...r, relatedCodes: args.data.relatedCodes } : r,
+      );
+      return {};
+    });
+
+    const first = await backfillHotspotFundRelations();
+    expect(first).toEqual({ scanned: 1, updated: 1 });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(rows[0].relatedCodes).toBe("[]");
+
+    const second = await backfillHotspotFundRelations();
+    expect(second).toEqual({ scanned: 1, updated: 0 }); // "[]" 仍缺 fund → 会被扫到，但值未变不写
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("已有基金关联的行不被选中/覆盖；无基金的股票旧行只改 relatedCodes", async () => {
+    const existingFund = JSON.stringify([
+      { type: "fund", code: "OLD001", name: "旧基金", board: "半导体" },
+    ]);
+    const rows = [
+      backfillRow({ id: "has", title: "半导体走强", relatedCodes: existingFund }),
+      backfillRow({
+        id: "missing",
+        title: "市场窄幅震荡",
+        boardTags: "[]",
+        relatedCodes: JSON.stringify([
+          { type: "stock", code: "600056", name: "中国医药", board: "创新药" },
+        ]),
+      }),
+    ];
+    findMany.mockImplementation(async (args: any) => {
+      const pattern = args.where.OR[1].NOT.relatedCodes.contains as string;
+      return rows
+        .filter((r) => r.relatedCodes === null || !r.relatedCodes.includes(pattern))
+        .map((r) => ({ ...r }));
+    });
+    update.mockResolvedValue({});
+
+    const res = await backfillHotspotFundRelations();
+    expect(res).toEqual({ scanned: 1, updated: 1 });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toEqual({
+      where: { id: "missing" },
+      data: { relatedCodes: "[]" },
+    });
+    expect(update.mock.calls.some(([a]) => a.where.id === "has")).toBe(false);
+  });
+
+  it("多行共享查询缓存：同主题关键词跨行只查一次", async () => {
+    findMany.mockResolvedValue([
+      backfillRow({ id: "a", title: "港股科技走强", boardTags: JSON.stringify(["港股"]) }),
+      backfillRow({ id: "b", title: "港股市场调整", boardTags: JSON.stringify(["港股"]) }),
+    ]);
+    update.mockResolvedValue({});
+    mockFundsByName({ 港股: [{ code: "H001", name: "港股主题基金", tags: ["股票型"] }] });
+
+    const res = await backfillHotspotFundRelations();
+    expect(res).toEqual({ scanned: 2, updated: 2 });
+    const names = productCalls().map((a) => a.where.name.contains as string);
+    expect(names).toEqual(["港股", "恒生", "香港", "H股", "沪港深", "中概", "恒指"]);
+    expect(new Set(names).size).toBe(names.length);
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("没有待回填行时直接返回 {0,0}，不查询基金候选也不写库", async () => {
+    findMany.mockResolvedValue([]);
+    const res = await backfillHotspotFundRelations();
+    expect(res).toEqual({ scanned: 0, updated: 0 });
+    expect(productFindMany).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
   });
 });

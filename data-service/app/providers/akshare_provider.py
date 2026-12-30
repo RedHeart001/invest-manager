@@ -1169,8 +1169,23 @@ class AkshareProvider(BaseProvider):
                 continue
             if df2 is None or len(df2) == 0:
                 continue
+            # 上游按年度返回该年全部报告期（2026 Q3/Q2/Q1 同表）；不能用混合期别
+            # 的行业直接排序（会把制造业重复列出且占比合计超过 100%）。
+            # 只保留最新截止时间那一期，asOf 也以同一期为准。
+            as_of = ""
+            if "截止时间" in df2.columns:
+                dates = [
+                    str(v).strip()[:10]
+                    for v in df2["截止时间"].dropna().tolist()
+                    if str(v).strip()
+                ]
+                if dates:
+                    as_of = max(dates)
             items = []
             for _, r in df2.iterrows():
+                row_as_of = str(r.get("截止时间", "") or "").strip()[:10]
+                if as_of and row_as_of != as_of:
+                    continue
                 name = str(r.get("行业类别", "") or "").strip()
                 weight = _num(r.get("占净值比例"))
                 if not name or weight is None:
@@ -1179,7 +1194,7 @@ class AkshareProvider(BaseProvider):
             items.sort(key=lambda x: x["weight"], reverse=True)
             if items:
                 industry = {
-                    "asOf": str(df2.iloc[0].get("截止时间", "") or "")[:10],
+                    "asOf": as_of,
                     "items": items[:10],
                 }
                 break

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getInvestorProfile: vi.fn(),
   listFundPositions: vi.fn(),
   listFundEvaluations: vi.fn(),
+  listDigests: vi.fn(),
 }));
 
 vi.mock("next/link", () => ({
@@ -15,6 +16,24 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("./components/FundPositionPanel", () => ({ default: () => null }));
+vi.mock("./HotspotFeed", () => ({
+  default: ({
+    initialDate,
+    initialRows,
+    maxVisible,
+  }: {
+    initialDate: string | null;
+    initialRows: unknown[];
+    maxVisible?: number;
+  }) => (
+    <div
+      data-hotspot-feed="true"
+      data-date={initialDate ?? ""}
+      data-rows={String(initialRows.length)}
+      data-max={String(maxVisible ?? "")}
+    />
+  ),
+}));
 vi.mock("@/lib/investor-profile", () => ({
   DEFAULT_PROFILE: {
     investmentHorizon: null, riskTolerance: null, maxDrawdownPct: null, productRestrictions: [], degraded: false,
@@ -23,6 +42,7 @@ vi.mock("@/lib/investor-profile", () => ({
 }));
 vi.mock("@/lib/fund-positions", () => ({ listFundPositions: mocks.listFundPositions }));
 vi.mock("@/lib/fund-evaluation", () => ({ listFundEvaluations: mocks.listFundEvaluations }));
+vi.mock("@/lib/hotspots", () => ({ listDigests: mocks.listDigests }));
 
 import Home from "./page";
 
@@ -48,6 +68,14 @@ beforeEach(() => {
     id: "snap-1", code: "110022", methodologyVersion: "fund-facts-v1", inputHash: "h",
     status: "ok", asOf: "2026-12-29", createdAt, verifiedAt,
   }]);
+  mocks.listDigests.mockResolvedValue({
+    date: "2026-12-29",
+    rows: [{
+      id: "h1", date: "2026-12-29", title: "示例热点", summary: "", boardTags: [],
+      sourceUrls: [], related: [], newsSources: [], engine: "llm", degraded: false,
+      note: null, createdAt: "2026-12-29T01:00:00.000Z",
+    }],
+  });
 });
 
 describe("基金工作台首页异常与时间展示", () => {
@@ -99,5 +127,67 @@ describe("基金工作台首页异常与时间展示", () => {
     expect(out).toContain("基金工作台");
     expect(out).toContain("你的决策条件");
     expect(out).not.toContain("个人档案本次读取异常");
+  });
+
+  it("近期热点在工作台卡片之前展示，取 30 条并只渲染 6 条，附完整热点入口", async () => {
+    const out = await html();
+    expect(mocks.listDigests).toHaveBeenCalledWith({ limit: 30 });
+    expect(out).toContain('data-hotspot-feed="true"');
+    expect(out).toContain('data-date="2026-12-29"');
+    expect(out).toContain('data-rows="1"');
+    expect(out).toContain('data-max="6"');
+    expect(out).toContain('href="/hotspots"');
+    expect(out).toContain("查看全部热点");
+    expect(out.indexOf("近期热点")).toBeLessThan(out.indexOf("1. 查一只基金"));
+  });
+
+  it("热点读取失败只提示热点区，不影响基金工作台", async () => {
+    mocks.listDigests.mockRejectedValue(new Error("热点表不可读"));
+    const out = await html();
+    expect(out).toContain("近期热点读取失败：热点表不可读");
+    expect(out).toContain("查一只基金");
+    expect(out).toContain("你的决策条件");
+    expect(out).not.toContain("data-hotspot-feed");
+    expect(out).not.toContain("部分数据加载失败");
+  });
+
+  it("最近评估记录按基金归并：只露最新一条，同基金旧记录折叠且保留深链", async () => {
+    mocks.listFundEvaluations.mockResolvedValue([
+      {
+        id: "snap-old", code: "110022", methodologyVersion: "fund-facts-v1", inputHash: "h",
+        status: "partial", asOf: "2026-12-20", createdAt: "2026-12-20T01:00:00.000Z",
+        verifiedAt: "2026-12-20T02:00:00.000Z",
+      },
+      {
+        id: "snap-b", code: "110011", methodologyVersion: "fund-facts-v1", inputHash: "h",
+        status: "ok", asOf: "2026-12-28", createdAt: "2026-12-28T01:00:00.000Z",
+        verifiedAt: "2026-12-28T02:00:00.000Z",
+      },
+      {
+        id: "snap-new", code: "110022", methodologyVersion: "fund-facts-v1", inputHash: "h",
+        status: "ok", asOf: "2026-12-29", createdAt: "2026-12-29T01:00:00.000Z",
+        verifiedAt: "2026-12-29T02:00:00.000Z",
+      },
+      {
+        id: "snap-mid", code: "110022", methodologyVersion: "fund-facts-v1", inputHash: "h",
+        status: "partial", asOf: "2026-12-25", createdAt: "2026-12-25T01:00:00.000Z",
+        verifiedAt: "2026-12-25T02:00:00.000Z",
+      },
+    ]);
+    const out = await html();
+    expect(out).toContain("最近评估记录");
+    expect(out).toContain("这是可复核的评估证据，同一基金可有多条；个人条件变化不会改写事实记录。");
+    expect(out).toContain("历史核验 2 条");
+    expect(out).toContain('href="/funds/110022?snapshot=snap-new"');
+    expect(out).toContain('href="/funds/110011?snapshot=snap-b"');
+    expect(out).toContain('href="/funds/110022?snapshot=snap-old"');
+    expect(out).toContain('href="/funds/110022?snapshot=snap-mid"');
+    expect(out.match(/snapshot=snap-new/g)).toHaveLength(1);
+    expect(out.match(/snapshot=snap-old/g)).toHaveLength(1);
+    expect(out.indexOf("snapshot=snap-new")).toBeLessThan(out.indexOf("snapshot=snap-b"));
+    expect(out.indexOf("snapshot=snap-new")).toBeLessThan(out.indexOf("历史核验 2 条"));
+    expect(out.indexOf("历史核验 2 条")).toBeLessThan(out.indexOf("snapshot=snap-mid"));
+    expect(out.indexOf("snapshot=snap-mid")).toBeLessThan(out.indexOf("snapshot=snap-old"));
+    expect(out.indexOf("snapshot=snap-old")).toBeLessThan(out.indexOf("snapshot=snap-b"));
   });
 });

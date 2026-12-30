@@ -43,58 +43,77 @@ const TOOL_LABEL: Record<string, string> = {
   load_skill: "加载技能指引",
 };
 
-// Markdown 渲染样式（表格/列表/代码的工整呈现）
+// Markdown 渲染样式：与通栏内容配合，标题/列表/引用/代码/表格层级清晰
 const mdComponents = {
+  h1: (props: React.ComponentProps<"h1">) => (
+    <h1
+      className="mt-4 mb-2 text-base font-semibold tracking-tight text-zinc-900 first:mt-0"
+      {...props}
+    />
+  ),
+  h2: (props: React.ComponentProps<"h2">) => (
+    <h2
+      className="mt-4 mb-2 text-[15px] font-semibold tracking-tight text-zinc-900 first:mt-0"
+      {...props}
+    />
+  ),
+  h3: (props: React.ComponentProps<"h3">) => (
+    <h3 className="mt-3 mb-1.5 text-sm font-semibold text-zinc-800 first:mt-0" {...props} />
+  ),
+  p: (props: React.ComponentProps<"p">) => (
+    <p className="my-2 leading-relaxed first:mt-0 last:mb-0" {...props} />
+  ),
+  ul: (props: React.ComponentProps<"ul">) => (
+    <ul className="my-2 list-disc space-y-1 pl-5 marker:text-zinc-400" {...props} />
+  ),
+  ol: (props: React.ComponentProps<"ol">) => (
+    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-zinc-400" {...props} />
+  ),
+  li: (props: React.ComponentProps<"li">) => (
+    <li className="pl-0.5 leading-relaxed [&>p]:my-0" {...props} />
+  ),
+  blockquote: (props: React.ComponentProps<"blockquote">) => (
+    <blockquote
+      className="my-3 rounded-r-lg border-l-2 border-blue-300 bg-zinc-50 py-2 pl-3 pr-2 text-zinc-600 [&>p]:my-0"
+      {...props}
+    />
+  ),
+  code: (props: React.ComponentProps<"code">) => (
+    <code
+      className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[12px] text-zinc-800"
+      {...props}
+    />
+  ),
+  pre: (props: React.ComponentProps<"pre">) => (
+    <pre
+      className="my-3 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 font-mono text-[12px] leading-relaxed text-zinc-800 [&>code]:bg-transparent [&>code]:p-0"
+      {...props}
+    />
+  ),
+  a: (props: React.ComponentProps<"a">) => (
+    <a
+      className="font-medium text-blue-600 underline decoration-blue-200 underline-offset-2 hover:decoration-blue-500"
+      target="_blank"
+      rel="noreferrer"
+      {...props}
+    />
+  ),
   table: (props: React.ComponentProps<"table">) => (
-    <div className="my-3 overflow-x-auto">
-      <table
-        className="w-full border-collapse overflow-hidden rounded-lg text-[13px]"
-        {...props}
-      />
+    <div className="my-3 overflow-x-auto rounded-lg border border-zinc-200">
+      <table className="w-full border-collapse text-left text-[13px]" {...props} />
     </div>
   ),
   th: (props: React.ComponentProps<"th">) => (
     <th
-      className="border border-zinc-200 bg-zinc-100 px-3 py-1.5 text-left font-medium text-zinc-700"
+      className="whitespace-nowrap border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-600"
       {...props}
     />
   ),
   td: (props: React.ComponentProps<"td">) => (
-    <td className="border border-zinc-200 px-3 py-1.5 text-zinc-700" {...props} />
+    <td className="border-b border-zinc-100 px-3 py-2 align-top text-zinc-700" {...props} />
   ),
-  p: (props: React.ComponentProps<"p">) => (
-    <p className="my-1.5 first:mt-0 last:mb-0" {...props} />
-  ),
-  ul: (props: React.ComponentProps<"ul">) => (
-    <ul className="my-1.5 list-disc space-y-1 pl-5" {...props} />
-  ),
-  ol: (props: React.ComponentProps<"ol">) => (
-    <ol className="my-1.5 list-decimal space-y-1 pl-5" {...props} />
-  ),
-  li: (props: React.ComponentProps<"li">) => <li className="leading-relaxed" {...props} />,
   strong: (props: React.ComponentProps<"strong">) => (
     <strong className="font-semibold text-zinc-900" {...props} />
-  ),
-  code: (props: React.ComponentProps<"code">) => (
-    <code className="rounded bg-zinc-200/70 px-1 py-0.5 font-mono text-[12px]" {...props} />
-  ),
-  a: (props: React.ComponentProps<"a">) => (
-    <a className="text-blue-600 hover:underline" target="_blank" rel="noreferrer" {...props} />
-  ),
-  h1: (props: React.ComponentProps<"h1">) => (
-    <h1 className="my-2 text-base font-semibold" {...props} />
-  ),
-  h2: (props: React.ComponentProps<"h2">) => (
-    <h2 className="my-2 text-[15px] font-semibold" {...props} />
-  ),
-  h3: (props: React.ComponentProps<"h3">) => (
-    <h3 className="my-1.5 text-sm font-semibold" {...props} />
-  ),
-  blockquote: (props: React.ComponentProps<"blockquote">) => (
-    <blockquote
-      className="my-2 border-l-2 border-zinc-300 pl-3 text-zinc-500"
-      {...props}
-    />
   ),
 };
 
@@ -110,6 +129,32 @@ const CARD_LABELS: Record<(typeof DECISION_CARD_KEYS)[number], string> = {
   invalidatedBy: "失效条件",
   nextSteps: "下一步",
 };
+
+// 品牌小图标（内联 SVG，无外部资源）：上升趋势线
+function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M4 17.5 9.5 12l3.5 3 7-8" />
+      <path d="M14.5 7H20v5.5" />
+    </svg>
+  );
+}
+
+// 空态三个基金向建议问题：点击只填入输入框，不自动发送
+const SUGGESTED_QUESTIONS = [
+  "分析一下 110022 的近期走势",
+  "110022 重仓了哪些股票？",
+  "最近有哪些基金相关的热点？",
+];
 
 /**
  * 结构化摘要卡（批3）。纯 div，**不复用 react-markdown**——
@@ -128,22 +173,37 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
   return (
     <section
       aria-label="结构化摘要"
-      className="max-w-[92%] rounded-xl border border-blue-100 bg-blue-50/40 px-4 py-3 text-[13px] text-zinc-700"
+      className="w-full rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-[13px] text-zinc-700 shadow-sm"
     >
-      <div className="mb-2 flex items-center gap-2">
-        <span className="text-[11px] font-medium tracking-wide text-blue-700">结构化摘要</span>
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-100 pb-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+          <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-blue-600" />
+          结构化摘要
+        </span>
         {asOf && (
-          <span className="text-[11px] text-zinc-400">{asOf.slice(0, 16).replace("T", " ")}</span>
+          <span className="text-[11px] tabular-nums text-zinc-400">
+            {asOf.slice(0, 16).replace("T", " ")}
+          </span>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 sm:grid-cols-2">
         {sections.map((s) => (
-          <div key={s.key} className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}>
-            <p className="text-[11px] font-medium text-zinc-500">{s.label}</p>
+          <div
+            key={s.key}
+            className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}
+          >
+            <p className="text-[11px] font-medium tracking-wide text-zinc-500">{s.label}</p>
             {s.items.length === 1 ? (
-              <p className="mt-0.5 leading-relaxed">{s.items[0]}</p>
+              <p
+                className={
+                  "mt-1 leading-relaxed " +
+                  (s.key === "conclusion" ? "text-sm font-medium text-zinc-900" : "text-zinc-700")
+                }
+              >
+                {s.items[0]}
+              </p>
             ) : (
-              <ul className="mt-0.5 list-disc space-y-0.5 pl-4 leading-relaxed">
+              <ul className="mt-1 list-disc space-y-1 pl-4 leading-relaxed marker:text-zinc-400">
                 {s.items.map((it, i) => (
                   <li key={i}>{it}</li>
                 ))}
@@ -152,7 +212,7 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
           </div>
         ))}
       </div>
-      <p className="mt-2 border-t border-blue-100 pt-1.5 text-[11px] text-zinc-400">
+      <p className="mt-3 border-t border-zinc-100 pt-2 text-[11px] text-zinc-400">
         按上方正文提炼，不新增事实
       </p>
     </section>
@@ -619,38 +679,71 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
   );
 
   return (
-    <div className="flex gap-6">
-      {/* 会话列表 */}
-      <aside className="w-52 shrink-0">
+    <div className="flex h-[min(720px,calc(100vh_-_230px))] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm md:flex-row">
+      {/* 会话侧栏：桌面约 248px；移动端收为顶部横向滚动条（同一 DOM，无抽屉状态） */}
+      <aside className="flex shrink-0 flex-col border-b border-zinc-200 bg-zinc-50/80 px-3 py-3 md:w-[248px] md:border-b-0 md:border-r md:py-3.5">
         <button
+          type="button"
           onClick={newSession}
-          className="w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50"
+          className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
         >
           + 新会话
         </button>
-        <ul className="mt-3 space-y-1">
+        <ul className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5 md:mt-3 md:flex-col md:gap-1 md:overflow-visible md:pb-0">
           {sessions.map((s) => {
             const deleting = deletingSessionId === s.id;
+            const active = sessionId === s.id;
             return (
-              <li key={s.id} className="group flex items-center gap-1">
+              <li
+                key={s.id}
+                className={
+                  "group flex max-w-[220px] shrink-0 items-center gap-0.5 rounded-lg border transition md:w-full md:max-w-none " +
+                  (active
+                    ? "border-zinc-200 bg-white shadow-sm"
+                    : "border-transparent hover:bg-zinc-200/60")
+                }
+              >
                 <button
+                  type="button"
                   onClick={() => void openSession(s.id)}
                   disabled={deleting}
-                  className={`flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-xs disabled:opacity-50 ${
-                    sessionId === s.id
-                      ? "bg-zinc-900 text-white"
-                      : "text-zinc-600 hover:bg-zinc-100"
-                  }`}
+                  aria-current={active ? "true" : undefined}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"
                   title={s.title}
                 >
-                  {s.title}
-                  <span className="ml-1 opacity-60">{s.messageCount}</span>
+                  <span
+                    aria-hidden="true"
+                    className={
+                      "h-3.5 w-1 shrink-0 rounded-full transition " +
+                      (active ? "bg-blue-600" : "bg-transparent")
+                    }
+                  />
+                  <span
+                    className={
+                      "min-w-0 flex-1 truncate " +
+                      (active
+                        ? "font-medium text-zinc-900"
+                        : "text-zinc-600 group-hover:text-zinc-900")
+                    }
+                  >
+                    {s.title}
+                  </span>
+                  <span
+                    className={
+                      "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums " +
+                      (active ? "bg-blue-50 text-blue-700" : "bg-zinc-200/80 text-zinc-500")
+                    }
+                  >
+                    {s.messageCount}
+                  </span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => void removeSession(s.id)}
                   disabled={deletingSessionId !== null}
-                  className="px-1 text-xs text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:text-red-500 disabled:opacity-50"
+                  aria-label={"删除会话：" + s.title}
                   title="删除会话"
+                  className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm text-zinc-400 transition hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
                 >
                   {deleting ? "…" : "×"}
                 </button>
@@ -659,117 +752,191 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           })}
         </ul>
         {sessionsLoading && sessions.length === 0 && (
-          <p className="mt-3 px-1 text-xs text-zinc-400">会话加载中…</p>
+          <p className="mt-2.5 px-1 text-xs text-zinc-400">会话加载中…</p>
         )}
         {!sessionsLoading && !sessionsError && sessions.length === 0 && (
-          <p className="mt-3 px-1 text-xs text-zinc-400">暂无历史会话</p>
+          <p className="mt-2.5 px-1 text-xs text-zinc-400">暂无历史会话</p>
         )}
         {sessionsError && (
-          <div className="mt-3 rounded-lg bg-amber-50 px-2 py-2 text-[11px] leading-relaxed text-amber-700">
+          <div
+            role="alert"
+            className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800"
+          >
             <p>{sessionsError}</p>
-            <button onClick={() => void loadSessions()} className="mt-1 underline">
+            <button
+              type="button"
+              onClick={() => void loadSessions()}
+              className="mt-1 font-medium underline underline-offset-2 hover:text-amber-900"
+            >
               重试
             </button>
           </div>
         )}
         {deleteError && (
-          <p className="mt-2 rounded-lg bg-red-50 px-2 py-1.5 text-[11px] leading-relaxed text-red-600">
+          <p
+            role="alert"
+            className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-red-600"
+          >
             {deleteError}
           </p>
         )}
       </aside>
 
-      {/* 对话区 */}
-      <div className="flex min-h-[480px] flex-1 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white">
-        <div className="max-h-[520px] flex-1 space-y-4 overflow-y-auto p-5">
+      {/* 对话区：消息独立滚动，输入区固定在卡片底部 */}
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
           {historyLoading && (
             <div className="py-14 text-center text-sm text-zinc-400">加载会话…</div>
           )}
           {!historyLoading && historyError && (
-            <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
+            >
               <p>{historyError}</p>
               {sessionId && (
-                <button onClick={() => void openSession(sessionId)} className="mt-1 underline">
+                <button
+                  type="button"
+                  onClick={() => void openSession(sessionId)}
+                  className="mt-1 font-medium underline underline-offset-2 hover:text-amber-900"
+                >
                   重试
                 </button>
               )}
             </div>
           )}
           {!historyLoading && !historyError && items.length === 0 && (
-            <div className="py-14 text-center">
-              <p className="text-sm text-zinc-400">试试问我：</p>
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
-                {["贵州茅台现在多少钱？", "最近有什么热点？", "110022 重仓了哪些股票？"].map(
-                  (q) => (
-                    <button
-                      key={q}
-                      onClick={() => void send(q)}
-                      className="rounded-full border border-zinc-200 px-3 py-1.5 text-xs text-zinc-600 hover:border-zinc-400 hover:bg-zinc-50"
-                    >
-                      {q}
-                    </button>
-                  ),
-                )}
+            <div className="flex h-full flex-col items-center justify-center px-1 py-4 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm">
+                <BrandMark className="h-6 w-6" />
+              </div>
+              <h2 className="mt-3.5 text-base font-semibold tracking-tight text-zinc-900">
+                从一个基金问题开始
+              </h2>
+              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-500">
+                查基金走势、重仓与热点线索，回答基于真实数据，不构成投资建议。
+              </p>
+              <p className="mt-6 text-xs font-medium text-zinc-400">试试问我：</p>
+              <div className="mt-2.5 grid w-full max-w-xl gap-2 sm:grid-cols-3">
+                {SUGGESTED_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setInput(q)}
+                    className="rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-left text-xs leading-relaxed text-zinc-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    {q}
+                  </button>
+                ))}
               </div>
             </div>
           )}
-          {items.map((m, i) =>
-            m.role === "tool" ? (
-              <div key={m.id} className="flex flex-wrap gap-1.5">
-                {m.chips?.map((c, j) => (
-                  <span
-                    key={j}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] ${
-                      c.includes("失败")
-                        ? "border-red-200 bg-red-50 text-red-600"
-                        : c.startsWith("调用 ")
-                          ? "border-zinc-200 bg-zinc-50 text-zinc-500"
-                          : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                    }`}
-                  >
-                    🔧 {c}
-                  </span>
-                ))}
-              </div>
-            ) : m.role === "user" ? (
-              <div key={m.id} className="flex justify-end">
-                <div className="max-w-[75%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-4 py-2.5 text-sm leading-relaxed text-white">
-                  {m.content}
+          {items.map((m) => {
+            if (m.role === "tool") {
+              return (
+                <div key={m.id} className="flex flex-wrap gap-1.5">
+                  {m.chips?.map((c, j) => {
+                    const failed = c.includes("失败");
+                    const calling = c.startsWith("调用 ");
+                    return (
+                      <span
+                        key={j}
+                        className={
+                          "inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] " +
+                          (failed ? "text-red-600" : calling ? "text-zinc-500" : "text-zinc-600")
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={
+                            "h-1.5 w-1.5 shrink-0 rounded-full " +
+                            (failed
+                              ? "bg-red-500"
+                              : calling
+                                ? "animate-pulse bg-amber-400"
+                                : "bg-emerald-500")
+                          }
+                        />
+                        {c}
+                      </span>
+                    );
+                  })}
                 </div>
-              </div>
-            ) : m.role === "card" ? (
-              <div key={m.id} className="flex">
-                {m.pending ? (
-                  <p className="pl-1 text-xs text-zinc-400">正在生成结构化摘要…</p>
-                ) : m.summaryError ? (
-                  <div
-                    role="alert"
-                    className="max-w-[92%] rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700"
-                  >
-                    ⚠️ {m.summaryError}
+              );
+            }
+            if (m.role === "user") {
+              return (
+                <div key={m.id} className="flex justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
+                    {m.content}
                   </div>
-                ) : m.summary ? (
-                  <SummaryCard summary={m.summary} />
-                ) : null}
-              </div>
-            ) : (
-              <div key={m.id} className="flex">
-                <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-zinc-100 bg-zinc-50 px-4 py-3 text-sm leading-relaxed text-zinc-700">
+                </div>
+              );
+            }
+            if (m.role === "card") {
+              return (
+                <div key={m.id} className="flex">
+                  {m.pending ? (
+                    <div className="flex items-center gap-2 pl-10 text-xs text-zinc-400">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500"
+                      />
+                      <span>正在生成结构化摘要…</span>
+                    </div>
+                  ) : m.summaryError ? (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
+                    >
+                      ⚠️ {m.summaryError}
+                    </div>
+                  ) : m.summary ? (
+                    <SummaryCard summary={m.summary} />
+                  ) : null}
+                </div>
+              );
+            }
+            if (m.content.startsWith("⚠️ ")) {
+              return (
+                <div
+                  key={m.id}
+                  role="alert"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
+                >
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+                    {m.content}
+                  </ReactMarkdown>
+                </div>
+              );
+            }
+            return (
+              <div key={m.id} className="flex gap-3">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-blue-600"
+                >
+                  <BrandMark className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1 text-sm leading-relaxed text-zinc-800">
                   <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
                     {m.content || "…"}
                   </ReactMarkdown>
                 </div>
               </div>
-            ),
-          )}
+            );
+          })}
           {statusText && (
-            <div className="flex items-center gap-2 pl-1 text-xs text-zinc-400">
+            <div className="flex items-center gap-2 pl-10 text-xs text-zinc-400">
               <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
               {statusText}
             </div>
           )}
           {error && (
-            <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
+            >
               {error}
             </div>
           )}
@@ -777,28 +944,30 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         </div>
 
         <form
-          className="flex gap-2 border-t border-zinc-200 p-3"
+          className="shrink-0 border-t border-zinc-100 bg-white px-4 py-3 sm:px-5"
           onSubmit={(e) => {
             e.preventDefault();
             void send(input);
           }}
         >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={historyLoading ? "正在加载会话…" : "输入问题…（Enter 发送）"}
-            className="flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            disabled={streaming || historyLoading}
-          />
-          <button
-            type="submit"
-            disabled={streaming || historyLoading || !input.trim()}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-500 disabled:opacity-50"
-          >
-            {streaming ? "…" : "发送"}
-          </button>
+          <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-blue-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100">
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={historyLoading ? "正在加载会话…" : "输入问题…（Enter 发送）"}
+              className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={streaming || historyLoading}
+            />
+            <button
+              type="submit"
+              disabled={streaming || historyLoading || !input.trim()}
+              className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {streaming ? "…" : "发送"}
+            </button>
+          </div>
         </form>
-      </div>
+      </section>
     </div>
   );
 }

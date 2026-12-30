@@ -704,3 +704,92 @@ describe("批3：结构化摘要卡", () => {
     expect(screen.queryByText(/摘要卡/)).toBeNull();
   });
 });
+
+describe("智能助手展示层：基金向空态、建议卡与可访问语义", () => {
+  const suggestions = [
+    "分析一下 110022 的近期走势",
+    "110022 重仓了哪些股票？",
+    "最近有哪些基金相关的热点？",
+  ];
+
+  it("空态展示品牌图标、基金向标题与三个建议卡，不再出现股票示例", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        void url;
+        return response({ sessions: [] });
+      }),
+    );
+    const { container } = render(<ChatUI />);
+
+    expect(await screen.findByText("从一个基金问题开始")).toBeTruthy();
+    expect(screen.getByText(/查基金走势、重仓与热点线索/)).toBeTruthy();
+    expect(screen.getByText("试试问我：")).toBeTruthy();
+    expect(container.querySelector("svg")).toBeTruthy();
+
+    for (const q of suggestions) {
+      expect(screen.getByRole("button", { name: q })).toBeTruthy();
+    }
+    expect(screen.queryByText("贵州茅台现在多少钱？")).toBeNull();
+    expect(screen.queryByText("最近有什么热点？")).toBeNull();
+  });
+
+  it("点击三个建议卡只填入输入框，不自动发送", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      void url;
+      return response({ sessions });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ChatUI />);
+    await screen.findByTitle("会话一");
+
+    const input = screen.getByPlaceholderText("输入问题…（Enter 发送）") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect((screen.getByRole("button", { name: "发送" }) as HTMLButtonElement).disabled).toBe(true);
+
+    for (const q of suggestions) {
+      fireEvent.click(screen.getByRole("button", { name: q }));
+      expect(input.value).toBe(q);
+      expect((screen.getByRole("button", { name: "发送" }) as HTMLButtonElement).disabled).toBe(false);
+      // 仍是空态，未产生消息气泡或发送请求
+      expect(screen.getByText("从一个基金问题开始")).toBeTruthy();
+    }
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/chat/sessions"]);
+  });
+
+  it("initialInput 契约：只预填输入框，不自动发送", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      void url;
+      return response({ sessions: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ChatUI initialInput="110022 最近走势怎么样？" />);
+
+    await screen.findByText("暂无历史会话");
+    const input = screen.getByPlaceholderText("输入问题…（Enter 发送）") as HTMLInputElement;
+    expect(input.value).toBe("110022 最近走势怎么样？");
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/chat/sessions"]);
+    expect(screen.getByText("从一个基金问题开始")).toBeTruthy();
+  });
+
+  it("删除按钮保留 title=删除会话 并提供可访问名称", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        void url;
+        return response({ sessions });
+      }),
+    );
+    render(<ChatUI />);
+    await screen.findByTitle("会话一");
+
+    expect(screen.getAllByRole("button", { name: /^删除会话/ })).toHaveLength(2);
+    const first = screen.getByRole("button", { name: "删除会话：会话一" });
+    expect(first.getAttribute("title")).toBe("删除会话");
+    expect(first.textContent).toBe("×");
+    const second = screen.getByRole("button", { name: "删除会话：会话二" });
+    expect(second.getAttribute("title")).toBe("删除会话");
+    expect(screen.getAllByTitle("删除会话")).toHaveLength(2);
+  });
+});

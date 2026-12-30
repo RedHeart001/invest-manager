@@ -13,13 +13,13 @@ export default async function ChatPage({
   const raw = params.prompt;
   const prompt = typeof raw === "string" ? raw : (raw?.[0] ?? "");
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <h1 className="text-2xl font-bold tracking-tight">智能助手</h1>
       <p className="mt-1 text-sm text-zinc-500">
-        支持自然语言查行情、搜产品、看热点与阶段分析（L1 工具）；回答基于真实数据，不构成投资建议
+        查基金数据、重仓与热点线索（L1 工具）；回答基于真实数据，不构成投资建议
       </p>
 
-      <div className="mt-6">
+      <div className="mt-5 sm:mt-6">
         <ChatUI initialInput={prompt || undefined} />
       </div>
 

@@ -61,44 +61,42 @@ const ENGINE_LABEL: Record<string, string> = {
   none: "未结构化",
 };
 
-// CR8-8：单卡 related 实测最多 16 个（`lib/hotspots.ts` 的 `out.slice(0, 16)`），
-// 全渲染时一张卡占 4 行、长基金名（"广发创新药ETF联接A 012737"）把版面撑散。
+// 单卡基金关联最多 8 只（`lib/hotspot-funds.ts` 的 MAX_FUNDS_PER_CARD）；
 // 默认只出前 6 个、其余收进「+N 更多」⇒ 信息不丢（可展开）但密度可控。
-// 截断放在前端还有一层意义：**历史批次已落库的 16 个不必重写也会立刻变干净**。
 const RELATED_SHOWN = 6;
 
 function RelatedChips({ related }: { related: DigestRow["related"] }) {
   const [open, setOpen] = useState(false);
-  const extra = related.length - RELATED_SHOWN;
-  const shown = open ? related : related.slice(0, RELATED_SHOWN);
+  const funds = (related ?? []).filter((p) => p.type === "fund");
+  const extra = funds.length - RELATED_SHOWN;
+  const shown = open ? funds : funds.slice(0, RELATED_SHOWN);
 
   return (
     <div className="mt-3">
-      <p className="text-[11px] text-zinc-400">相关产品（板块成分映射 / 板块名基金匹配）</p>
-      <div className="mt-1.5 flex flex-wrap gap-2">
-        {shown.map((p) => (
-          <Link
-            key={`${p.type}:${p.code}`}
-            href={`/product/${p.type}/${p.code}?from=home`}
-            className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
-          >
-            {p.name}
-            <span className="ml-1 text-zinc-400">{p.code}</span>
-            {p.type === "fund" && (
-              <span className="ml-1 text-[10px] text-blue-500">基金</span>
-            )}
-          </Link>
-        ))}
-        {extra > 0 && (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            className="rounded border border-dashed border-zinc-300 px-2 py-1 text-xs text-zinc-500 hover:border-zinc-500 hover:text-zinc-800"
-          >
-            {open ? "收起" : `+${extra} 更多`}
-          </button>
-        )}
-      </div>
+      <p className="text-[11px] text-zinc-400">相关基金（按基金名称关键词匹配，仅作研究线索）</p>
+      {funds.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {shown.map((p) => (
+            <Link
+              key={p.code}
+              href={`/funds/${p.code}`}
+              className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+            >
+              {p.name}
+              <span className="ml-1 text-zinc-400">{p.code}</span>
+            </Link>
+          ))}
+          {extra > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              className="rounded border border-dashed border-zinc-300 px-2 py-1 text-xs text-zinc-500 hover:border-zinc-500 hover:text-zinc-800"
+            >
+              {open ? "收起" : `+${extra} 更多`}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -106,9 +104,12 @@ function RelatedChips({ related }: { related: DigestRow["related"] }) {
 export default function HotspotFeed({
   initialDate,
   initialRows,
+  maxVisible,
 }: {
   initialDate: string | null;
   initialRows: DigestRow[];
+  /** 只限制渲染条数（首页预览）；数据仍按 30 条读取并保留在状态里。 */
+  maxVisible?: number;
 }) {
   const [rows, setRows] = useState<DigestRow[]>(initialRows);
   const [date, setDate] = useState<string | null>(initialDate);
@@ -350,6 +351,10 @@ export default function HotspotFeed({
     null,
   );
   const latestStamp = latestCreatedAt ? beijingStampOf(latestCreatedAt) : null;
+  const visibleRows =
+    maxVisible === undefined
+      ? rows
+      : rows.slice(0, Math.max(0, Math.floor(maxVisible)));
 
   return (
     <div>
@@ -421,7 +426,10 @@ export default function HotspotFeed({
         </div>
       ) : (
         <ul className="mt-4 space-y-4">
-          {rows.map((r) => (
+          {visibleRows.map((r) => {
+            // 读侧已只返回基金；前端再兜底一层，任何非基金条目都不渲染成基金链接。
+            const funds = (r.related ?? []).filter((p) => p.type === "fund");
+            return (
             <li
               key={r.id}
               className="rounded-xl border border-zinc-200 bg-white p-5"
@@ -457,10 +465,10 @@ export default function HotspotFeed({
                 </div>
               )}
 
-              {r.related.length > 0 && <RelatedChips related={r.related} />}
+              <RelatedChips related={funds} />
 
               <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
-                {(r.related ?? []).length > 0 ? (
+                {funds.length > 0 ? (
                   <Link
                     href={buildHotspotChatHref(r)}
                     className="rounded bg-zinc-900 px-3 py-1 font-medium text-white hover:bg-zinc-700"
@@ -468,15 +476,15 @@ export default function HotspotFeed({
                     {/* CR8-2（2026-09-30）曾定档「只改名、接口与跳转一律不动」；2026-11-02
                         主人新字（PLAN R19）推翻其中跳转半句：改跳 /chat?prompt=（热点标题＋摘要），
                         chat 页只预填输入框、不自动发送。按钮字面「去分析 <标的>」维持不变。 */}
-                    去分析 {r.related[0].name}
+                    去分析 {funds[0].name}
                   </Link>
                 ) : (
                   <button
                     disabled
-                    title="无相关产品，无法定位标的"
+                    title="暂未匹配到相关基金"
                     className="rounded bg-zinc-100 px-3 py-1 text-zinc-400"
                   >
-                    去分析
+                    暂未匹配到相关基金
                   </button>
                 )}
                 {/* CR8-1：逐卡「降级产出」横幅已删。旧契约把三类不相干成因 OR 成一条
@@ -510,7 +518,8 @@ export default function HotspotFeed({
                 </div>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

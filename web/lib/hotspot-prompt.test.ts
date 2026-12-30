@@ -42,8 +42,9 @@ describe("R19 接线（源码字面断言）", () => {
     expect(s).toContain('import { buildHotspotChatHref } from "@/lib/hotspot-prompt"');
     expect(s).toContain("href={buildHotspotChatHref(r)}");
     expect(s).not.toContain("#research");
-    // 按钮字面归主人：CR8-2 那次改名后的「去分析 <标的>」维持不变
-    expect(s).toContain("去分析 {r.related[0].name}");
+    // 按钮字面归主人：CR8-2 的「去分析 <标的>」保留；热点只展示基金后改取过滤后的首只基金
+    expect(s).toContain("去分析 {funds[0].name}");
+    expect(s).not.toContain("去分析 {r.related[0].name}");
   });
 
   it("chat/page.tsx 读 searchParams.prompt 并传 initialInput", () => {

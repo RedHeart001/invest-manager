@@ -48,8 +48,24 @@ describe("基金评估页服务端加载", () => {
     mocks.viewSnapshot.mockResolvedValue(view);
     const props = await loadProps();
     expect(mocks.getLatestFundEvaluation).toHaveBeenCalledWith("110022");
-    expect(props).toMatchObject({ code: "110022", initialView: view, positions, snapshotError: null, positionsError: null });
+    expect(props).toMatchObject({ code: "110022", initialView: view, latestSnapshotId: "snap-1", positions, snapshotError: null, positionsError: null });
     expect(mocks.notFound).not.toHaveBeenCalled();
+  });
+
+  it("深链展示历史快照时读取最新快照标识用于提示且不替换已加载证据", async () => {
+    mocks.getFundEvaluationById.mockResolvedValue(view);
+    mocks.getLatestFundEvaluation.mockResolvedValue({ ...row, id: "snap-2" });
+    const props = await loadProps("110022", "snap-1");
+    expect(mocks.getFundEvaluationById).toHaveBeenCalledWith("snap-1");
+    expect(mocks.getLatestFundEvaluation).toHaveBeenCalledWith("110022");
+    expect(props).toMatchObject({ initialView: view, latestSnapshotId: "snap-2", snapshotError: null });
+  });
+
+  it("深链展示快照时读取最新记录失败不遮挡已加载证据", async () => {
+    mocks.getFundEvaluationById.mockResolvedValue(view);
+    mocks.getLatestFundEvaluation.mockRejectedValue(new Error("数据库暂不可用"));
+    const props = await loadProps("110022", "snap-1");
+    expect(props).toMatchObject({ initialView: view, latestSnapshotId: null, snapshotError: null, positions });
   });
 
   it("深链快照不存在或属于其他基金时不展示该证据，仍可重新取数", async () => {
