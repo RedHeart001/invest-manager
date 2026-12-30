@@ -165,19 +165,20 @@ export default function ProfileSettingsPage() {
   };
 
   if (loading) {
-    return <main className="mx-auto max-w-3xl px-4 py-8 text-sm text-zinc-500">加载档案…</main>;
+    return <main className="ui-page max-w-4xl text-sm text-muted">加载档案…</main>;
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main className="ui-page max-w-4xl">
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold">个人档案</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <p className="text-xs font-semibold tracking-[0.16em] text-brand">决策条件</p>
+          <h1 className="ui-title mt-1">个人档案</h1>
+          <p className="ui-subtitle">
             默认是投资新手，只调整表达和用户明确提供的约束；新手不等于保守型。档案只保存在本机。
           </p>
         </div>
-        <span className="shrink-0 rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-600">
+        <span className="shrink-0 rounded-full bg-page px-3 py-1 text-xs text-muted">
           v{profile?.version ?? 1}
         </span>
       </div>
@@ -206,14 +207,14 @@ export default function ProfileSettingsPage() {
                 </span>
                 <span className="flex gap-2">
                   <button
-                    className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                    className="rounded border border-line px-2 py-1 text-xs"
                     disabled={busy !== null}
                     onClick={() => void decidePending(p.id, true)}
                   >
                     {busy === `pending:${p.id}` ? "处理中…" : "记住"}
                   </button>
                   <button
-                    className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                    className="rounded border border-line px-2 py-1 text-xs"
                     disabled={busy !== null}
                     onClick={() => void decidePending(p.id, false)}
                   >
@@ -226,35 +227,35 @@ export default function ProfileSettingsPage() {
         </section>
       )}
 
-      <section className="space-y-4 rounded-xl border border-zinc-200 bg-white p-4">
+      <section className="space-y-4 rounded-xl border border-line bg-white p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">经验水平</span>
-            <select className="w-full rounded-lg border border-zinc-300 px-3 py-2" value={value("experienceLevel", "beginner")} onChange={(e) => setValue("experienceLevel", e.target.value)}>
+            <span className="mb-1 block text-muted">经验水平</span>
+            <select className="w-full rounded-lg border border-line px-3 py-2" value={value("experienceLevel", "beginner")} onChange={(e) => setValue("experienceLevel", e.target.value)}>
               <option value="beginner">投资新手</option>
               <option value="intermediate">有一定基础</option>
               <option value="advanced">有经验投资者</option>
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">解释方式</span>
-            <select className="w-full rounded-lg border border-zinc-300 px-3 py-2" value={value("explanationStyle", "plain_language")} onChange={(e) => setValue("explanationStyle", e.target.value)}>
+            <span className="mb-1 block text-muted">解释方式</span>
+            <select className="w-full rounded-lg border border-line px-3 py-2" value={value("explanationStyle", "plain_language")} onChange={(e) => setValue("explanationStyle", e.target.value)}>
               <option value="plain_language">通俗解释术语</option>
               <option value="balanced">适度专业</option>
               <option value="professional">专业术语</option>
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">回答篇幅</span>
-            <select className="w-full rounded-lg border border-zinc-300 px-3 py-2" value={value("responseVerbosity", "balanced")} onChange={(e) => setValue("responseVerbosity", e.target.value)}>
+            <span className="mb-1 block text-muted">回答篇幅</span>
+            <select className="w-full rounded-lg border border-line px-3 py-2" value={value("responseVerbosity", "balanced")} onChange={(e) => setValue("responseVerbosity", e.target.value)}>
               <option value="concise">简洁</option>
               <option value="balanced">适中</option>
               <option value="detailed">详细</option>
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">投资期限（可留空）</span>
-            <select className="w-full rounded-lg border border-zinc-300 px-3 py-2" value={value("investmentHorizon", "") ?? ""} onChange={(e) => setValue("investmentHorizon", e.target.value || null)}>
+            <span className="mb-1 block text-muted">投资期限（可留空）</span>
+            <select className="w-full rounded-lg border border-line px-3 py-2" value={value("investmentHorizon", "") ?? ""} onChange={(e) => setValue("investmentHorizon", e.target.value || null)}>
               <option value="">未提供</option>
               <option value="short_term">短期</option>
               <option value="medium_term">中期</option>
@@ -262,8 +263,8 @@ export default function ProfileSettingsPage() {
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">风险承受（可留空）</span>
-            <select className="w-full rounded-lg border border-zinc-300 px-3 py-2" value={value("riskTolerance", "") ?? ""} onChange={(e) => setValue("riskTolerance", e.target.value || null)}>
+            <span className="mb-1 block text-muted">风险承受（可留空）</span>
+            <select className="w-full rounded-lg border border-line px-3 py-2" value={value("riskTolerance", "") ?? ""} onChange={(e) => setValue("riskTolerance", e.target.value || null)}>
               <option value="">未提供</option>
               <option value="conservative">稳健／低风险</option>
               <option value="balanced">平衡／中等风险</option>
@@ -271,13 +272,13 @@ export default function ProfileSettingsPage() {
             </select>
           </label>
           <label className="text-sm">
-            <span className="mb-1 block text-zinc-600">最大可接受回撤（%）</span>
+            <span className="mb-1 block text-muted">最大可接受回撤（%）</span>
             <input
               type="number"
               min={0}
               max={100}
               step="0.1"
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2"
+              className="w-full rounded-lg border border-line px-3 py-2"
               value={value<number | null>("maxDrawdownPct", null) ?? ""}
               onChange={(e) => setValue("maxDrawdownPct", e.target.value === "" ? null : Number(e.target.value))}
             />
@@ -299,20 +300,20 @@ export default function ProfileSettingsPage() {
 
         <div className="flex flex-wrap gap-2 pt-2">
           <button
-            className="rounded-lg bg-zinc-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+            className="rounded-lg bg-brand px-4 py-2 text-sm text-white disabled:opacity-50"
             disabled={busy !== null}
             onClick={() => void save()}
           >
             {busy === "save" ? "保存中…" : "保存"}
           </button>
           <button
-            className="rounded-lg border border-zinc-300 px-4 py-2 text-sm disabled:opacity-50"
+            className="rounded-lg border border-line px-4 py-2 text-sm disabled:opacity-50"
             disabled={busy !== null}
             onClick={() => void reset()}
           >
             {busy === "reset" ? "恢复中…" : "恢复新手默认值"}
           </button>
-          <a className="rounded-lg border border-zinc-300 px-4 py-2 text-sm" href="/chat">
+          <a className="rounded-lg border border-line px-4 py-2 text-sm" href="/chat">
             返回对话
           </a>
         </div>
@@ -320,10 +321,10 @@ export default function ProfileSettingsPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold">修改历史</h2>
-        <p className="mt-1 text-xs text-zinc-500">只记录白名单字段；每条都带来源和时间。</p>
-        <div className="mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+        <p className="mt-1 text-xs text-muted">只记录白名单字段；每条都带来源和时间。</p>
+        <div className="mt-3 overflow-hidden rounded-xl border border-line bg-white">
           <table className="w-full text-left text-sm">
-            <thead className="bg-zinc-50 text-xs text-zinc-500">
+            <thead className="bg-page text-xs text-muted">
               <tr>
                 <th className="px-3 py-2">时间</th>
                 <th className="px-3 py-2">字段</th>
@@ -335,14 +336,14 @@ export default function ProfileSettingsPage() {
             <tbody>
               {changes.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-4 text-zinc-500" colSpan={5}>
+                  <td className="px-3 py-4 text-muted" colSpan={5}>
                     暂无修改记录
                   </td>
                 </tr>
               ) : (
                 changes.map((c) => (
-                  <tr key={c.id} className="border-t border-zinc-100">
-                    <td className="px-3 py-2 text-xs text-zinc-500">{fmt(c.appliedAt ?? c.createdAt)}</td>
+                  <tr key={c.id} className="border-t border-line">
+                    <td className="px-3 py-2 text-xs text-muted">{fmt(c.appliedAt ?? c.createdAt)}</td>
                     <td className="px-3 py-2">{FIELD_LABEL[c.field] ?? c.field}</td>
                     <td className="max-w-[260px] truncate px-3 py-2 text-xs" title={`${c.oldValue ?? "—"} → ${c.newValue ?? "—"}`}>
                       {c.oldValue ?? "—"} → {c.newValue ?? "—"}

@@ -22,7 +22,7 @@ describe("parseFrom（白名单）", () => {
 
   it("①b 自选来路（2026-11-01 R18 新增第五个入口）在册", () => {
     expect(parseFrom("watchlist")).toBe("watchlist");
-    expect(FROM_LABEL.watchlist).toBe("自选");
+    expect(FROM_LABEL.watchlist).toBe("自选基金");
   });
 
   it("② 🔁 反向：白名单外一律当作「没有来路」（不得被当成一级去点亮）", () => {
@@ -56,7 +56,7 @@ describe("hrefForFrom（无历史时的确定目标）", () => {
     expect(hrefForFrom("watchlist", null)).toBe("/watchlist");
     // `q` 对自选无意义，不许被拼进去造出 /watchlist?q=…
     expect(hrefForFrom("watchlist", "茅台")).toBe("/watchlist");
-    expect(planBack("watchlist", null)).toEqual({ label: "← 返回自选", href: "/watchlist" });
+    expect(planBack("watchlist", null)).toEqual({ label: "← 返回自选基金", href: "/watchlist" });
   });
 });
 

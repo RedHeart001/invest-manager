@@ -96,7 +96,7 @@ export default function LatestNews({
       <h2 id="news-latest" className="text-lg font-semibold">
         最新资讯
       </h2>
-      <p className="mt-1 text-sm text-zinc-500">
+      <p className="mt-1 text-sm text-muted">
         最近收录的原始资讯，<strong>不随上方日期切换</strong>；保留 {latest?.retentionDays ?? 90}{" "}
         天，只有摘录与原文链接，不含模型摘要。
       </p>
@@ -110,51 +110,51 @@ export default function LatestNews({
         </div>
       )}
 
-      {loading && <p className="mt-3 text-sm text-zinc-500">加载中…</p>}
+      {loading && <p className="mt-3 text-sm text-muted">加载中…</p>}
 
       {stale && (
         <button
           type="button"
           onClick={() => void load(1)}
-          className="mt-3 rounded bg-blue-50 px-3 py-1.5 text-sm text-blue-700"
+          className="mt-3 rounded bg-brand-soft px-3 py-1.5 text-sm text-brand"
         >
           有新资讯，回到最新
         </button>
       )}
 
       {!loading && !error && latest && latest.items.length === 0 ? (
-        <p className="mt-3 text-sm text-zinc-500">留存期内还没有资讯。</p>
+        <p className="mt-3 text-sm text-muted">留存期内还没有资讯。</p>
       ) : null}
 
       <ul className="mt-3 space-y-3">
         {(latest?.items ?? []).map((item) => {
           const url = item.sources[0]?.url ?? null;
           return (
-            <li key={item.id} data-testid="latest-item" className="rounded border border-zinc-200 p-3">
+            <li key={item.id} data-testid="latest-item" className="rounded border border-line p-3">
               {url ? (
                 <a
                   href={url}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-sm font-medium text-blue-700 underline"
+                  className="text-sm font-medium text-brand underline"
                 >
                   {item.title}
                 </a>
               ) : (
                 <p className="text-sm font-medium">{item.title}</p>
               )}
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-xs text-muted">
                 {item.source} · {item.publishedAt ? stamp(item.publishedAt) : "发布时间未知"}
               </p>
               {item.sources.length > 1 && (
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-muted">
                   多来源：{item.sources.map((s) => s.source).join("、")}
                 </p>
               )}
               {item.tags.length > 0 && (
-                <p className="mt-1 text-xs text-zinc-500">{item.tags.map((t) => t.name).join("、")}</p>
+                <p className="mt-1 text-xs text-muted">{item.tags.map((t) => t.name).join("、")}</p>
               )}
-              <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-zinc-700">{item.summary}</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-ink">{item.summary}</p>
             </li>
           );
         })}
@@ -166,22 +166,22 @@ export default function LatestNews({
             type="button"
             onClick={() => void load(page - 1)}
             disabled={!hasPrev}
-            className="rounded border border-zinc-300 px-2 py-1 disabled:opacity-40"
+            className="rounded border border-line px-2 py-1 disabled:opacity-40"
           >
             上一页
           </button>
-          <span className="text-zinc-600">
+          <span className="text-muted">
             第 {page} 页 · 共 {total} 条
           </span>
           <button
             type="button"
             onClick={() => void load(page + 1)}
             disabled={!hasNext}
-            className="rounded border border-zinc-300 px-2 py-1 disabled:opacity-40"
+            className="rounded border border-line px-2 py-1 disabled:opacity-40"
           >
             下一页
           </button>
-          <span className="text-xs text-zinc-400">（每页 {limit} 条）</span>
+          <span className="text-xs text-muted/80">（每页 {limit} 条）</span>
         </div>
       )}
     </section>

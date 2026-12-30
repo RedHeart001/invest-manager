@@ -33,9 +33,10 @@ export default async function NewsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-8">
-      <h1 className="text-2xl font-semibold tracking-tight">资讯订阅</h1>
-      <p className="mt-1 text-sm text-zinc-500">
+    <main className="ui-page">
+      <p className="text-xs font-semibold tracking-[0.16em] text-brand">市场信息</p>
+      <h1 className="ui-title mt-1">资讯订阅</h1>
+      <p className="ui-subtitle">
         五领域资讯自动收集与总结。结论只引用本期真实输入；没有足够历史时不编造趋势，也不输出确定性买卖指令。
       </p>
       {/* 顺序：我的领域 → 本期简报 → 最新资讯 → 覆盖与来源。

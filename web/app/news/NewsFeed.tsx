@@ -51,11 +51,11 @@ function BriefBody({
   const blocks = parseBriefSummary(summary);
   const idx = evidenceIndex(evidence);
   return (
-    <div className="mt-3 space-y-2 text-sm leading-6 text-zinc-700">
+    <div className="mt-3 space-y-2 text-sm leading-6 text-ink">
       {blocks.map((b, i) => {
         if (b.kind === "lead") {
           return (
-            <p key={`${id}-${i}`} className="text-[15px] font-medium leading-7 text-zinc-900">
+            <p key={`${id}-${i}`} className="text-[15px] font-medium leading-7 text-ink">
               {b.text}
             </p>
           );
@@ -63,7 +63,7 @@ function BriefBody({
         if (b.kind === "point") {
           return (
             <div key={`${id}-${i}`} className="flex gap-2">
-              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400" aria-hidden />
+              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted" aria-hidden />
               <p className="min-w-0">
                 {b.text}
                 {b.refs.length > 0 && (
@@ -76,7 +76,7 @@ function BriefBody({
                           type="button"
                           onClick={() => onEvidence(ref)}
                           aria-label={`查看证据 ${n}`}
-                          className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-blue-700 hover:bg-blue-100"
+                          className="rounded bg-brand-soft px-1.5 py-0.5 text-[11px] font-medium leading-4 text-brand hover:bg-brand-soft"
                         >
                           [{n}]
                         </button>
@@ -84,7 +84,7 @@ function BriefBody({
                         <span
                           key={ref}
                           title={ref}
-                          className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] leading-4 text-zinc-500"
+                          className="rounded bg-page px-1.5 py-0.5 text-[11px] leading-4 text-muted"
                         >
                           [?]
                         </span>
@@ -110,15 +110,15 @@ function BriefBody({
         }
         if (b.kind === "note") {
           return (
-            <p key={`${id}-${i}`} className="text-xs leading-5 text-zinc-500">
+            <p key={`${id}-${i}`} className="text-xs leading-5 text-muted">
               {b.text}
             </p>
           );
         }
         if (b.kind === "excerpt") {
           return (
-            <div key={`${id}-${i}`} className="flex gap-2 text-[13px] leading-6 text-zinc-600">
-              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300" aria-hidden />
+            <div key={`${id}-${i}`} className="flex gap-2 text-[13px] leading-6 text-muted">
+              <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-line" aria-hidden />
               <p className="min-w-0">{b.text}</p>
             </div>
           );
@@ -397,27 +397,27 @@ export default function NewsFeed({
         <h2 id="news-config" className="text-lg font-semibold">
           我的领域
         </h2>
-        <p className="mt-1 text-sm text-zinc-500">
+        <p className="mt-1 text-sm text-muted">
           五个领域：半导体、黄金、AI、稀有金属、红利。首期覆盖 A 股与已入库的股票型／混合型／指数基金（含场内 ETF）。
         </p>
-        <form onSubmit={save} className="mt-4 space-y-4 rounded-lg border border-zinc-200 p-4">
+        <form onSubmit={save} className="mt-4 space-y-4 rounded-lg border border-line p-4">
           <div className="flex flex-wrap items-center gap-3">
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="订阅名称"
               maxLength={60}
-              className="w-56 rounded border border-zinc-300 px-3 py-1.5 text-sm"
+              className="w-56 rounded border border-line px-3 py-1.5 text-sm"
             />
             <button
               type="submit"
               disabled={saving}
-              className="rounded bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+              className="rounded bg-brand px-3 py-1.5 text-sm text-white disabled:opacity-50"
             >
               {editingId ? "保存修改" : "创建订阅"}
             </button>
             {editingId && (
-              <button type="button" onClick={resetForm} className="text-sm text-zinc-500">
+              <button type="button" onClick={resetForm} className="text-sm text-muted">
                 取消编辑
               </button>
             )}
@@ -425,7 +425,7 @@ export default function NewsFeed({
               type="button"
               onClick={seedDomains}
               disabled={busy?.kind === "seed"}
-              className="text-sm text-zinc-600 underline disabled:opacity-50"
+              className="text-sm text-muted underline disabled:opacity-50"
             >
               {busy?.kind === "seed" ? "创建中…" : "一键创建五领域"}
             </button>
@@ -433,7 +433,7 @@ export default function NewsFeed({
           {tags ? (
             <div className="grid gap-4 md:grid-cols-3">
               <fieldset>
-                <legend className="text-xs font-medium text-zinc-500">领域（同类别 OR）</legend>
+                <legend className="text-xs font-medium text-muted">领域（同类别 OR）</legend>
                 <div className="mt-2 space-y-1">
                   {tags.domains.map((d) => (
                     <label key={d.slug} className="flex items-center gap-2 text-sm">
@@ -448,7 +448,7 @@ export default function NewsFeed({
                 </div>
               </fieldset>
               <fieldset>
-                <legend className="text-xs font-medium text-zinc-500">产品类型（覆盖声明，需配合领域或主题事件）</legend>
+                <legend className="text-xs font-medium text-muted">产品类型（覆盖声明，需配合领域或主题事件）</legend>
                 <div className="mt-2 space-y-1">
                   {tags.productTypes.map((p) => (
                     <label key={p.slug} className="flex items-center gap-2 text-sm">
@@ -463,7 +463,7 @@ export default function NewsFeed({
                 </div>
               </fieldset>
               <fieldset>
-                <legend className="text-xs font-medium text-zinc-500">主题事件（跨类别 AND）</legend>
+                <legend className="text-xs font-medium text-muted">主题事件（跨类别 AND）</legend>
                 <div className="mt-2 space-y-1">
                   {tags.events.map((ev) => (
                     <label key={ev.slug} className="flex items-center gap-2 text-sm">
@@ -479,9 +479,9 @@ export default function NewsFeed({
               </fieldset>
             </div>
           ) : (
-            <p className="text-sm text-zinc-500">标签字典加载中…</p>
+            <p className="text-sm text-muted">标签字典加载中…</p>
           )}
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-muted">
             频率：工作日 {tags?.budget.windows.join("／") ?? "08:30／16:30"}；每窗口最多{" "}
             {tags?.budget.llmCallsPerWindow ?? 2} 次简报模型调用，每日最多 {tags?.budget.llmCallsPerDay ?? 4} 次；
             活跃订阅最多 {tags?.budget.activeSubscriptionsMax ?? 10} 个。{tags?.coverage.note}
@@ -493,29 +493,29 @@ export default function NewsFeed({
             {error}
           </p>
         )}
-        {loading && <p className="mt-2 text-sm text-zinc-500">加载中…</p>}
+        {loading && <p className="mt-2 text-sm text-muted">加载中…</p>}
 
         <ul className="mt-4 space-y-2">
           {(feed?.subscriptions ?? []).map((s) => (
-            <li key={s.id} data-testid="subscription-row" className="rounded border border-zinc-200 p-3">
+            <li key={s.id} data-testid="subscription-row" className="rounded border border-line p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-medium">{s.name}</span>
-                  <span className="ml-2 text-xs text-zinc-500">{s.enabled ? "启用中" : "已停用"}</span>
-                  <div className="mt-1 text-xs text-zinc-500">
+                  <span className="ml-2 text-xs text-muted">{s.enabled ? "启用中" : "已停用"}</span>
+                  <div className="mt-1 text-xs text-muted">
                     {s.tags.map((t) => t.name).join("、")} · {s.frequency === "daily" ? "每日" : s.frequency}
                   </div>
-                  <div className="mt-1 text-xs text-zinc-500">{s.coverage}</div>
+                  <div className="mt-1 text-xs text-muted">{s.coverage}</div>
                 </div>
                 <div className="flex gap-2 text-sm">
-                  <button type="button" onClick={() => startEdit(s)} className="text-zinc-600 underline">
+                  <button type="button" onClick={() => startEdit(s)} className="text-muted underline">
                     编辑
                   </button>
                   <button
                     type="button"
                     onClick={() => void toggleSubscription(s.id, !s.enabled)}
                     disabled={busy?.kind === "toggle" && busy.id === s.id}
-                    className="text-zinc-600 underline disabled:opacity-50"
+                    className="text-muted underline disabled:opacity-50"
                   >
                     {busy?.kind === "toggle" && busy.id === s.id
                       ? "处理中…"
@@ -549,9 +549,9 @@ export default function NewsFeed({
               aria-label="历史日期"
               value={historyDate}
               onChange={(e) => setHistoryDate(e.target.value)}
-              className="rounded border border-zinc-300 px-2 py-1"
+              className="rounded border border-line px-2 py-1"
             />
-            <button type="button" onClick={viewHistory} className="rounded border border-zinc-300 px-2 py-1">
+            <button type="button" onClick={viewHistory} className="rounded border border-line px-2 py-1">
               查看该日
             </button>
             <button
@@ -560,14 +560,14 @@ export default function NewsFeed({
                 setHistoryDate("");
                 void load();
               }}
-              className="text-zinc-600 underline"
+              className="text-muted underline"
             >
               回到最新
             </button>
           </div>
         </div>
         {feed?.windowEnd && (
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-muted">
             窗口：{feedStamp(feed.windowEnd)}（北京时间）
           </p>
         )}
@@ -577,7 +577,7 @@ export default function NewsFeed({
           </p>
         )}
         {feed && feed.digests.length === 0 ? (
-          <p className="mt-3 text-sm text-zinc-500">
+          <p className="mt-3 text-sm text-muted">
             {historyDate
               ? "该日还没有简报。"
               : "本窗口还没有简报。配置订阅后，下一轮采集会在这里出现。"}
@@ -588,31 +588,31 @@ export default function NewsFeed({
             <article
               key={d.id}
               data-testid="digest-card"
-              className="rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+              className="rounded-xl border border-line bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
-                <h3 className="text-base font-semibold tracking-tight text-zinc-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                <h3 className="text-base font-semibold tracking-tight text-ink">
                   {d.subscriptionName}
                 </h3>
-                <span className="text-xs text-zinc-400">{feedStamp(d.windowEnd)}</span>
+                <span className="text-xs text-muted/80">{feedStamp(d.windowEnd)}</span>
               </div>
               {d.degraded && (
                 <p className="mt-3 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
                   降级：仅客观摘录，未生成趋势或情景
                 </p>
               )}
-              {d.note && <p className="mt-2 text-xs leading-5 text-zinc-500">{d.note}</p>}
+              {d.note && <p className="mt-2 text-xs leading-5 text-muted">{d.note}</p>}
               <BriefBody
                 summary={d.summary}
                 evidence={d.evidence}
                 id={d.id}
                 onEvidence={(evidenceId) => openEvidence(d, evidenceId)}
               />
-              <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+              <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
                 <button
                   type="button"
                   onClick={() => openEvidence(d)}
-                  className="rounded text-sm font-medium text-zinc-600 hover:text-zinc-900 hover:underline"
+                  className="rounded text-sm font-medium text-muted hover:text-ink hover:underline"
                 >
                   查看证据（{d.evidence.length}）
                 </button>
@@ -628,17 +628,17 @@ export default function NewsFeed({
         <h2 id="news-coverage" className="text-lg font-semibold">
           覆盖与来源
         </h2>
-        <p className="mt-1 text-sm text-zinc-600">
+        <p className="mt-1 text-sm text-muted">
           本期覆盖：{(feed?.coverage.products ?? []).join("、")}。领域：
           {(feed?.coverage.domains ?? []).join("、") || "尚未选择"}。
         </p>
-        <p className="mt-1 text-xs text-zinc-500">{feed?.coverage.note}</p>
-        <p className="mt-1 text-xs text-zinc-500">未覆盖的资产不冒充「没有消息」。</p>
+        <p className="mt-1 text-xs text-muted">{feed?.coverage.note}</p>
+        <p className="mt-1 text-xs text-muted">未覆盖的资产不冒充「没有消息」。</p>
 
         {/* R23 批2：采集账与来源失败分开两段——「没采集」和「采集了但某家挂了」是两件事。 */}
         <h3 className="mt-4 text-sm font-medium">本期采集</h3>
         {collection ? (
-          <p data-testid="collection-counts" className="mt-1 text-xs text-zinc-600">
+          <p data-testid="collection-counts" className="mt-1 text-xs text-muted">
             入库 {collection.totalInserted} 条，去重跳过 {collection.skipped} 条，截断{" "}
             {collection.truncated} 条（{collection.rounds} 轮）
             {/* startedAtUnknown 时不显示用时：DS 没送采集起点，算出来的差值不是采集区间。 */}
@@ -652,7 +652,7 @@ export default function NewsFeed({
             ) : null}
           </p>
         ) : (
-          <p data-testid="collection-missing" className="mt-1 text-xs text-zinc-500">
+          <p data-testid="collection-missing" className="mt-1 text-xs text-muted">
             本期还没有采集账（老版本回调或本窗口未采集），因此无法判断来源是否失败。
           </p>
         )}
@@ -668,13 +668,13 @@ export default function NewsFeed({
               ))}
             </ul>
           ) : (
-            <p data-testid="source-ok" className="mt-1 text-xs text-zinc-600">
+            <p data-testid="source-ok" className="mt-1 text-xs text-muted">
               本期来源无异常（{collection.rounds} 轮回调均正常）。
             </p>
           )
         ) : (
           // 关键：没有账本时**不写「无异常」**——「不知道」和「没有」是两件事。
-          <p data-testid="source-unknown" className="mt-1 text-xs text-zinc-500">
+          <p data-testid="source-unknown" className="mt-1 text-xs text-muted">
             来源状态未知（无采集账）。
           </p>
         )}
@@ -699,12 +699,12 @@ export default function NewsFeed({
                   setFocusEvidence(null);
                   setDrawer(null);
                 }}
-                className="text-sm text-zinc-500"
+                className="text-sm text-muted"
               >
                 关闭
               </button>
             </div>
-            <p className="mt-2 text-xs text-zinc-500">每条结论都能回到本次输入集合内的真实资讯与来源。</p>
+            <p className="mt-2 text-xs text-muted">每条结论都能回到本次输入集合内的真实资讯与来源。</p>
             <ul className="mt-4 space-y-3">
               {drawer.evidence.map((e, i) => {
                 const focused = focusEvidence === e.id;
@@ -714,37 +714,37 @@ export default function NewsFeed({
                     id={`evidence-${drawer.id}-${e.id}`}
                     data-focused={focused ? "true" : undefined}
                     className={`rounded-lg border p-3 ${
-                      focused ? "border-blue-300 bg-blue-50/50" : "border-zinc-200"
+                      focused ? "border-brand/40 bg-brand-soft" : "border-line"
                     }`}
                   >
                     <p className="text-sm font-medium">
-                      <span className="mr-1.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-blue-700">
+                      <span className="mr-1.5 inline-block rounded bg-brand-soft px-1.5 py-0.5 text-[11px] font-medium leading-4 text-brand">
                         [{i + 1}]
                       </span>
                       {e.title}
                     </p>
-                    <p className="mt-1 text-xs text-zinc-500">
+                    <p className="mt-1 text-xs text-muted">
                       {e.sources.map((s) => s.source).join("、") || e.source} ·{" "}
                       {feedStamp(e.publishedAt)}
                     </p>
                     {e.sources.length > 1 && (
-                      <p className="mt-1 text-xs text-zinc-500">多来源：{e.sources.map((s) => s.source).join("、")}</p>
+                      <p className="mt-1 text-xs text-muted">多来源：{e.sources.map((s) => s.source).join("、")}</p>
                     )}
                     {e.sources[0]?.url && (
                       <a
                         href={e.sources[0].url}
                         target="_blank"
                         rel="noreferrer"
-                        className="mt-1 inline-block text-xs text-blue-700 underline"
+                        className="mt-1 inline-block text-xs text-brand underline"
                       >
                         原文
                       </a>
                     )}
-                    <p className="mt-1 text-xs text-zinc-500">{e.tags.map((t) => t.name).join("、")}</p>
+                    <p className="mt-1 text-xs text-muted">{e.tags.map((t) => t.name).join("、")}</p>
                   </li>
                 );
               })}
-              {drawer.evidence.length === 0 && <li className="text-sm text-zinc-500">本条暂无证据链接。</li>}
+              {drawer.evidence.length === 0 && <li className="text-sm text-muted">本条暂无证据链接。</li>}
             </ul>
           </div>
         </div>

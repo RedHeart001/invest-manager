@@ -19,24 +19,20 @@ export default async function HotspotsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight">近期热点</h1>
-        <Link href="/" className="text-sm text-blue-600 hover:underline">
-          ← 返回基金工作台
-        </Link>
-      </div>
-      <p className="mt-1 text-sm text-zinc-500">
-        从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。
-      </p>
-      <section className="mt-6 rounded-lg border border-zinc-200 p-4">
-        {error ? (
-          <p
-            role="alert"
-            className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800"
-          >
-            近期热点读取失败：{error}
+    <main className="ui-page">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold tracking-widest text-brand">热点解读</p>
+          <h1 className="ui-title mt-1">近期热点</h1>
+          <p className="ui-subtitle">
+            从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。
           </p>
+        </div>
+        <Link href="/" className="ui-link text-sm">← 返回首页</Link>
+      </div>
+      <section className="mt-6">
+        {error ? (
+          <div role="alert" className="ui-alert-warn">近期热点读取失败：{error}</div>
         ) : (
           <HotspotFeed initialDate={date} initialRows={rows} />
         )}

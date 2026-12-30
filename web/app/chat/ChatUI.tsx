@@ -47,73 +47,73 @@ const TOOL_LABEL: Record<string, string> = {
 const mdComponents = {
   h1: (props: React.ComponentProps<"h1">) => (
     <h1
-      className="mt-4 mb-2 text-base font-semibold tracking-tight text-zinc-900 first:mt-0"
+      className="mt-4 mb-2 text-base font-semibold tracking-tight text-ink first:mt-0"
       {...props}
     />
   ),
   h2: (props: React.ComponentProps<"h2">) => (
     <h2
-      className="mt-4 mb-2 text-[15px] font-semibold tracking-tight text-zinc-900 first:mt-0"
+      className="mt-4 mb-2 text-[15px] font-semibold tracking-tight text-ink first:mt-0"
       {...props}
     />
   ),
   h3: (props: React.ComponentProps<"h3">) => (
-    <h3 className="mt-3 mb-1.5 text-sm font-semibold text-zinc-800 first:mt-0" {...props} />
+    <h3 className="mt-3 mb-1.5 text-sm font-semibold text-ink first:mt-0" {...props} />
   ),
   p: (props: React.ComponentProps<"p">) => (
     <p className="my-2 leading-relaxed first:mt-0 last:mb-0" {...props} />
   ),
   ul: (props: React.ComponentProps<"ul">) => (
-    <ul className="my-2 list-disc space-y-1 pl-5 marker:text-zinc-400" {...props} />
+    <ul className="my-2 list-disc space-y-1 pl-5 marker:text-muted/80" {...props} />
   ),
   ol: (props: React.ComponentProps<"ol">) => (
-    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-zinc-400" {...props} />
+    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-muted/80" {...props} />
   ),
   li: (props: React.ComponentProps<"li">) => (
     <li className="pl-0.5 leading-relaxed [&>p]:my-0" {...props} />
   ),
   blockquote: (props: React.ComponentProps<"blockquote">) => (
     <blockquote
-      className="my-3 rounded-r-lg border-l-2 border-blue-300 bg-zinc-50 py-2 pl-3 pr-2 text-zinc-600 [&>p]:my-0"
+      className="my-3 rounded-r-lg border-l-2 border-brand/40 bg-page py-2 pl-3 pr-2 text-muted [&>p]:my-0"
       {...props}
     />
   ),
   code: (props: React.ComponentProps<"code">) => (
     <code
-      className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[12px] text-zinc-800"
+      className="rounded-md bg-page px-1.5 py-0.5 font-mono text-[12px] text-ink"
       {...props}
     />
   ),
   pre: (props: React.ComponentProps<"pre">) => (
     <pre
-      className="my-3 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 font-mono text-[12px] leading-relaxed text-zinc-800 [&>code]:bg-transparent [&>code]:p-0"
+      className="my-3 overflow-x-auto rounded-xl border border-line bg-page p-3 font-mono text-[12px] leading-relaxed text-ink [&>code]:bg-transparent [&>code]:p-0"
       {...props}
     />
   ),
   a: (props: React.ComponentProps<"a">) => (
     <a
-      className="font-medium text-blue-600 underline decoration-blue-200 underline-offset-2 hover:decoration-blue-500"
+      className="font-medium text-brand underline decoration-blue-200 underline-offset-2 hover:decoration-blue-500"
       target="_blank"
       rel="noreferrer"
       {...props}
     />
   ),
   table: (props: React.ComponentProps<"table">) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-zinc-200">
+    <div className="my-3 overflow-x-auto rounded-lg border border-line">
       <table className="w-full border-collapse text-left text-[13px]" {...props} />
     </div>
   ),
   th: (props: React.ComponentProps<"th">) => (
     <th
-      className="whitespace-nowrap border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-600"
+      className="whitespace-nowrap border-b border-line bg-page px-3 py-2 text-left font-medium text-muted"
       {...props}
     />
   ),
   td: (props: React.ComponentProps<"td">) => (
-    <td className="border-b border-zinc-100 px-3 py-2 align-top text-zinc-700" {...props} />
+    <td className="border-b border-line px-3 py-2 align-top text-ink" {...props} />
   ),
   strong: (props: React.ComponentProps<"strong">) => (
-    <strong className="font-semibold text-zinc-900" {...props} />
+    <strong className="font-semibold text-ink" {...props} />
   ),
 };
 
@@ -173,15 +173,15 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
   return (
     <section
       aria-label="结构化摘要"
-      className="w-full rounded-xl border border-zinc-200 bg-white px-4 py-3.5 text-[13px] text-zinc-700 shadow-sm"
+      className="w-full rounded-xl border border-line bg-white px-4 py-3.5 text-[13px] text-ink shadow-sm"
     >
-      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-100 pb-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
-          <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-blue-600" />
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-2.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-brand" />
           结构化摘要
         </span>
         {asOf && (
-          <span className="text-[11px] tabular-nums text-zinc-400">
+          <span className="text-[11px] tabular-nums text-muted/80">
             {asOf.slice(0, 16).replace("T", " ")}
           </span>
         )}
@@ -192,18 +192,18 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
             key={s.key}
             className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}
           >
-            <p className="text-[11px] font-medium tracking-wide text-zinc-500">{s.label}</p>
+            <p className="text-[11px] font-medium tracking-wide text-muted">{s.label}</p>
             {s.items.length === 1 ? (
               <p
                 className={
                   "mt-1 leading-relaxed " +
-                  (s.key === "conclusion" ? "text-sm font-medium text-zinc-900" : "text-zinc-700")
+                  (s.key === "conclusion" ? "text-sm font-medium text-ink" : "text-ink")
                 }
               >
                 {s.items[0]}
               </p>
             ) : (
-              <ul className="mt-1 list-disc space-y-1 pl-4 leading-relaxed marker:text-zinc-400">
+              <ul className="mt-1 list-disc space-y-1 pl-4 leading-relaxed marker:text-muted/80">
                 {s.items.map((it, i) => (
                   <li key={i}>{it}</li>
                 ))}
@@ -212,7 +212,7 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
           </div>
         ))}
       </div>
-      <p className="mt-3 border-t border-zinc-100 pt-2 text-[11px] text-zinc-400">
+      <p className="mt-3 border-t border-line pt-2 text-[11px] text-muted/80">
         按上方正文提炼，不新增事实
       </p>
     </section>
@@ -679,13 +679,13 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
   );
 
   return (
-    <div className="flex h-[min(720px,calc(100vh_-_230px))] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm md:flex-row">
+    <div className="flex h-[min(720px,calc(100vh_-_230px))] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-sm md:flex-row">
       {/* 会话侧栏：桌面约 248px；移动端收为顶部横向滚动条（同一 DOM，无抽屉状态） */}
-      <aside className="flex shrink-0 flex-col border-b border-zinc-200 bg-zinc-50/80 px-3 py-3 md:w-[248px] md:border-b-0 md:border-r md:py-3.5">
+      <aside className="flex shrink-0 flex-col border-b border-line bg-page/80 px-3 py-3 md:w-[248px] md:border-b-0 md:border-r md:py-3.5">
         <button
           type="button"
           onClick={newSession}
-          className="w-full rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
+          className="w-full rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1"
         >
           + 新会话
         </button>
@@ -699,8 +699,8 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                 className={
                   "group flex max-w-[220px] shrink-0 items-center gap-0.5 rounded-lg border transition md:w-full md:max-w-none " +
                   (active
-                    ? "border-zinc-200 bg-white shadow-sm"
-                    : "border-transparent hover:bg-zinc-200/60")
+                    ? "border-line bg-white shadow-sm"
+                    : "border-transparent hover:bg-line")
                 }
               >
                 <button
@@ -708,22 +708,22 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                   onClick={() => void openSession(s.id)}
                   disabled={deleting}
                   aria-current={active ? "true" : undefined}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50"
                   title={s.title}
                 >
                   <span
                     aria-hidden="true"
                     className={
                       "h-3.5 w-1 shrink-0 rounded-full transition " +
-                      (active ? "bg-blue-600" : "bg-transparent")
+                      (active ? "bg-brand" : "bg-transparent")
                     }
                   />
                   <span
                     className={
                       "min-w-0 flex-1 truncate " +
                       (active
-                        ? "font-medium text-zinc-900"
-                        : "text-zinc-600 group-hover:text-zinc-900")
+                        ? "font-medium text-ink"
+                        : "text-muted group-hover:text-ink")
                     }
                   >
                     {s.title}
@@ -731,7 +731,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                   <span
                     className={
                       "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums " +
-                      (active ? "bg-blue-50 text-blue-700" : "bg-zinc-200/80 text-zinc-500")
+                      (active ? "bg-brand-soft text-brand" : "bg-line text-muted")
                     }
                   >
                     {s.messageCount}
@@ -743,7 +743,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                   disabled={deletingSessionId !== null}
                   aria-label={"删除会话：" + s.title}
                   title="删除会话"
-                  className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm text-zinc-400 transition hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
+                  className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm text-muted/80 transition hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
                 >
                   {deleting ? "…" : "×"}
                 </button>
@@ -752,10 +752,10 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           })}
         </ul>
         {sessionsLoading && sessions.length === 0 && (
-          <p className="mt-2.5 px-1 text-xs text-zinc-400">会话加载中…</p>
+          <p className="mt-2.5 px-1 text-xs text-muted/80">会话加载中…</p>
         )}
         {!sessionsLoading && !sessionsError && sessions.length === 0 && (
-          <p className="mt-2.5 px-1 text-xs text-zinc-400">暂无历史会话</p>
+          <p className="mt-2.5 px-1 text-xs text-muted/80">暂无历史会话</p>
         )}
         {sessionsError && (
           <div
@@ -786,7 +786,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
           {historyLoading && (
-            <div className="py-14 text-center text-sm text-zinc-400">加载会话…</div>
+            <div className="py-14 text-center text-sm text-muted/80">加载会话…</div>
           )}
           {!historyLoading && historyError && (
             <div
@@ -807,23 +807,23 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           )}
           {!historyLoading && !historyError && items.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center px-1 py-4 text-center">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand text-white shadow-sm">
                 <BrandMark className="h-6 w-6" />
               </div>
-              <h2 className="mt-3.5 text-base font-semibold tracking-tight text-zinc-900">
+              <h2 className="mt-3.5 text-base font-semibold tracking-tight text-ink">
                 从一个基金问题开始
               </h2>
-              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-zinc-500">
+              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted">
                 查基金走势、重仓与热点线索，回答基于真实数据，不构成投资建议。
               </p>
-              <p className="mt-6 text-xs font-medium text-zinc-400">试试问我：</p>
+              <p className="mt-6 text-xs font-medium text-muted/80">试试问我：</p>
               <div className="mt-2.5 grid w-full max-w-xl gap-2 sm:grid-cols-3">
                 {SUGGESTED_QUESTIONS.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => setInput(q)}
-                    className="rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-left text-xs leading-relaxed text-zinc-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="rounded-xl border border-line bg-white px-3 py-2.5 text-left text-xs leading-relaxed text-ink shadow-sm transition hover:border-brand/50 hover:bg-brand-soft hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                   >
                     {q}
                   </button>
@@ -842,8 +842,8 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
                       <span
                         key={j}
                         className={
-                          "inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] " +
-                          (failed ? "text-red-600" : calling ? "text-zinc-500" : "text-zinc-600")
+                          "inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[11px] " +
+                          (failed ? "text-red-600" : calling ? "text-muted" : "text-muted")
                         }
                       >
                         <span
@@ -867,7 +867,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             if (m.role === "user") {
               return (
                 <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
                     {m.content}
                   </div>
                 </div>
@@ -877,10 +877,10 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
               return (
                 <div key={m.id} className="flex">
                   {m.pending ? (
-                    <div className="flex items-center gap-2 pl-10 text-xs text-zinc-400">
+                    <div className="flex items-center gap-2 pl-10 text-xs text-muted/80">
                       <span
                         aria-hidden="true"
-                        className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500"
+                        className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-brand"
                       />
                       <span>正在生成结构化摘要…</span>
                     </div>
@@ -914,11 +914,11 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
               <div key={m.id} className="flex gap-3">
                 <span
                   aria-hidden="true"
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-blue-600"
+                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-page text-brand"
                 >
                   <BrandMark className="h-4 w-4" />
                 </span>
-                <div className="min-w-0 flex-1 text-sm leading-relaxed text-zinc-800">
+                <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink">
                   <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
                     {m.content || "…"}
                   </ReactMarkdown>
@@ -927,8 +927,8 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             );
           })}
           {statusText && (
-            <div className="flex items-center gap-2 pl-10 text-xs text-zinc-400">
-              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+            <div className="flex items-center gap-2 pl-10 text-xs text-muted/80">
+              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-brand" />
               {statusText}
             </div>
           )}
@@ -944,24 +944,24 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         </div>
 
         <form
-          className="shrink-0 border-t border-zinc-100 bg-white px-4 py-3 sm:px-5"
+          className="shrink-0 border-t border-line bg-white px-4 py-3 sm:px-5"
           onSubmit={(e) => {
             e.preventDefault();
             void send(input);
           }}
         >
-          <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-blue-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100">
+          <div className="flex items-center gap-2 rounded-xl border border-line bg-page/70 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-soft">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={historyLoading ? "正在加载会话…" : "输入问题…（Enter 发送）"}
-              className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink placeholder:text-muted/80 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               disabled={streaming || historyLoading}
             />
             <button
               type="submit"
               disabled={streaming || historyLoading || !input.trim()}
-              className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+              className="shrink-0 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {streaming ? "…" : "发送"}
             </button>

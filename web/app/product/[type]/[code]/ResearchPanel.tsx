@@ -37,7 +37,7 @@ type ReportRow = {
 
 const RATING_STYLE: Record<string, string> = {
   乐观: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  中性: "bg-zinc-100 text-zinc-600 border-zinc-200",
+  中性: "bg-page text-muted border-line",
   谨慎: "bg-amber-50 text-amber-700 border-amber-200",
   悲观: "bg-red-50 text-red-700 border-red-200",
 };
@@ -164,13 +164,13 @@ export default function ResearchPanel({
   return (
     // CR8-4 连带补偿：顶部导航改为 sticky 后，`#research` 锚点跳转会落在固定头部
     // 之下（标题被压住）。`scroll-mt-24` 给锚点留出导航高度。
-    <section id="research" className="mt-6 scroll-mt-24 rounded-xl border border-zinc-200 bg-white p-5">
+    <section id="research" className="mt-6 scroll-mt-24 rounded-xl border border-line bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold tracking-tight">深度分析</h2>
         {report?.status === "done" && report.rating && (
           <span
             className={`rounded-full border px-3 py-1 text-xs font-medium ${
-              RATING_STYLE[report.rating] ?? "bg-zinc-100 text-zinc-600 border-zinc-200"
+              RATING_STYLE[report.rating] ?? "bg-page text-muted border-line"
             }`}
           >
             评级：{report.rating}
@@ -179,36 +179,36 @@ export default function ResearchPanel({
       </div>
 
       {!loaded ? (
-        <p className="mt-4 text-sm text-zinc-400">加载中…</p>
+        <p className="mt-4 text-sm text-muted/80">加载中…</p>
       ) : report?.status === "done" && full ? (
         <div className="mt-4 space-y-4">
           {report.summary && (
-            <p className="rounded-lg bg-zinc-50 p-3 text-sm leading-relaxed text-zinc-700">
+            <p className="rounded-lg bg-page p-3 text-sm leading-relaxed text-ink">
               {report.summary}
             </p>
           )}
 
           {(full.analysts ?? []).length > 0 && (
             <div>
-              <p className="text-xs font-medium text-zinc-400">分析师观点</p>
+              <p className="text-xs font-medium text-muted/80">分析师观点</p>
               <div className="mt-2 grid gap-3 md:grid-cols-3">
                 {(full.analysts ?? []).map((a) => (
-                  <div key={a.role} className="rounded-lg border border-zinc-200 p-3">
+                  <div key={a.role} className="rounded-lg border border-line p-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-zinc-700">{a.role}</span>
+                      <span className="text-xs font-medium text-ink">{a.role}</span>
                       <span
                         className={`text-[11px] ${
                           a.view === "看多"
                             ? "text-emerald-600"
                             : a.view === "看空"
                               ? "text-red-500"
-                              : "text-zinc-400"
+                              : "text-muted/80"
                         }`}
                       >
                         {a.view}
                       </span>
                     </div>
-                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-600">
+                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
                       {(a.points ?? []).map((pt, i) => (
                         <li key={i}>{pt}</li>
                       ))}
@@ -221,11 +221,11 @@ export default function ResearchPanel({
 
           {full.debate && ((full.debate.bull?.length ?? 0) > 0 || (full.debate.bear?.length ?? 0) > 0) && (
             <div>
-              <p className="text-xs font-medium text-zinc-400">多空辩论</p>
+              <p className="text-xs font-medium text-muted/80">多空辩论</p>
               <div className="mt-2 grid gap-3 md:grid-cols-2">
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
                   <p className="text-xs font-medium text-emerald-700">多方</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-600">
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
                     {(full.debate.bull ?? []).map((x, i) => (
                       <li key={i}>{x}</li>
                     ))}
@@ -233,7 +233,7 @@ export default function ResearchPanel({
                 </div>
                 <div className="rounded-lg border border-red-200 bg-red-50/50 p-3">
                   <p className="text-xs font-medium text-red-500">空方</p>
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-600">
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
                     {(full.debate.bear ?? []).map((x, i) => (
                       <li key={i}>{x}</li>
                     ))}
@@ -241,15 +241,15 @@ export default function ResearchPanel({
                 </div>
               </div>
               {full.debate.note && (
-                <p className="mt-1.5 text-[11px] text-zinc-400">{full.debate.note}</p>
+                <p className="mt-1.5 text-[11px] text-muted/80">{full.debate.note}</p>
               )}
             </div>
           )}
 
           {(full.risk ?? []).length > 0 && (
             <div>
-              <p className="text-xs font-medium text-zinc-400">风险提示</p>
-              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-600">
+              <p className="text-xs font-medium text-muted/80">风险提示</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
                 {(full.risk ?? []).map((x, i) => (
                   <li key={i}>{x}</li>
                 ))}
@@ -257,7 +257,7 @@ export default function ResearchPanel({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3 text-[11px] text-zinc-400">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-[11px] text-muted/80">
             <span>引擎：{meta?.engine ?? "-"}</span>
             <span>·</span>
             <span>LLM 调用：{meta?.llmCalls ?? "-"} 次</span>
@@ -272,8 +272,8 @@ export default function ResearchPanel({
         </div>
       ) : report?.status === "running" && !staleRunning ? (
         <div className="mt-4">
-          <p className="flex items-center gap-2 text-sm text-zinc-500">
-            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-500" />
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-brand" />
             深度研究执行中（多角色分析 + 辩论，约 2~5 分钟）…完成后本页自动更新
           </p>
         </div>
@@ -282,11 +282,11 @@ export default function ResearchPanel({
         // 此前会落到下方起始态显示"启动深度分析"，与顶部评级徽章矛盾。改为渲染摘要。
         <div className="mt-4 space-y-3">
           {report.summary && (
-            <p className="rounded-lg bg-zinc-50 p-3 text-sm leading-relaxed text-zinc-700">
+            <p className="rounded-lg bg-page p-3 text-sm leading-relaxed text-ink">
               {report.summary}
             </p>
           )}
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-muted/80">
             完整研报内容过大（超过存储上限）已省略，此处仅保留评级与结论摘要。
           </p>
         </div>
@@ -306,11 +306,11 @@ export default function ResearchPanel({
           <button
             onClick={() => void trigger()}
             disabled={triggering}
-            className="rounded-lg bg-zinc-900 px-5 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-50"
+            className="rounded-lg bg-brand px-5 py-2 text-sm font-medium text-white hover:bg-brand-hover disabled:opacity-50"
           >
             {triggering ? "提交中…" : "启动深度分析"}
           </button>
-          <p className="mt-2 text-xs text-zinc-400">
+          <p className="mt-2 text-xs text-muted/80">
             触发多角色深度研报：技术 / 基本面 / 新闻情绪分析师 + 多空辩论 + 评级（约 2~5 分钟，每日每标的限 1 次）
           </p>
         </div>

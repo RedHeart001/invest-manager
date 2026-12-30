@@ -46,7 +46,7 @@ export default function PageBack() {
     <button
       type="button"
       onClick={onBack}
-      className="-ml-2 rounded px-2 py-1 text-sm text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+      className="-ml-2 rounded px-2 py-1 text-sm text-muted hover:bg-page hover:text-ink"
     >
       {plan.label}
     </button>

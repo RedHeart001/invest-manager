@@ -216,15 +216,19 @@
 >
 > **守护位置 / 测试**：`web/lib/fund-evaluation.ts`、`web/lib/fund-facts.ts`、`web/lib/fund-portfolio.ts`、`web/app/components/FundDecisionClient.tsx`、`web/app/components/FundPositionPanel.tsx`、`web/app/funds/[code]/page.tsx`、`web/app/api/funds/{evaluate,positions}/route.ts`、`data-service/app/providers/akshare_provider.py`；`web/lib/fund-evaluation.test.ts`、`web/lib/fund-evaluation-service.test.ts`、`web/app/api/funds/evaluate/route.test.ts`、`web/app/api/funds/positions/route.test.ts`、`web/app/components/FundDecisionClient.test.tsx`、`web/app/components/FundPositionPanel.test.tsx`、`web/app/funds/[code]/page.test.tsx`、`web/app/page.test.tsx`、`data-service/tests/test_fund_dossier.py`（60 项）。
 
-### 第十批（C46，智能搜索基金专用、首页热点保留与热点基金化，2026-12-30）
+### 第十批（C46，智能搜索基金专用、热点基金化与首页/导航重构，2026-12-30）
 
-> **C46 智能搜索只展示并进入基金；热点保留并只展示基金关联（2026-12-30 立）**
+> **C46 智能搜索只展示并进入基金；热点基金关联保留；首页为紧凑热点、自选/评估独立（2026-12-30 立，当晚补充）**
 >
-> **约束**：`/search` 不提供分类切换，页面与缓存只保留 `type=fund`，基金结果只进入 `/funds/<code>`；专用 `GET /api/funds/search` 由服务端固定 `lockedType="fund"`，忽略请求的 `type`，浏览、查询与排序只返回基金。共享 `GET /api/search` 与 browse/search 库保持全类型默认与显式 type，供 MCP、历史脚本和旧页面兼容，不得收窄为基金。旧搜索深链、旧 `all` 搜索历史与非基金缓存不得绕过过滤展示基金以外结果，刷新及写缓存只存基金；打开结果提交的 type 固定 `fund`。首页保留「近期热点」线索区并可进入独立 `/hotspots` 完整列表；热点相关区只展示基金、不混排股票，关联基金按基金名称关键词匹配，文案明确「按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐」，每项进入 `/funds/<code>`。热点接口的 SSE 事件与 `/news` 等历史兼容页保持可用，不得因搜索收口或热点基金化删除、移动或屏蔽；热点不替代基金工作台主流程。本约束不改变 C44 评估范围或 C45 事实门禁。
+> **约束**：`/search` 不提供分类切换，页面与缓存只保留 `type=fund`，基金结果只进入 `/funds/<code>`；专用 `GET /api/funds/search` 由服务端固定 `lockedType="fund"`，忽略请求的 `type`，浏览、查询与排序只返回基金。共享 `GET /api/search` 与 browse/search 库保持全类型默认与显式 type，供 MCP、历史脚本和旧页面兼容，不得收窄为基金。旧搜索深链、旧 `all` 搜索历史与非基金缓存不得绕过过滤展示基金以外结果，刷新及写缓存只存基金；打开结果提交的 type 固定 `fund`。首页默认只呈现紧凑近期热点摘要（最多 6 条，不展开相关基金列表、不挂 `HotspotFeed`／SSE／抓取），摘要可进入独立 `/hotspots` 完整列表；`/hotspots` 保留完整热点能力，热点相关区只展示基金、不混排股票，关联基金按基金名称关键词匹配，文案明确「按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐」，每项进入 `/funds/<code>`。热点接口的 SSE 事件与 `/news` 等历史兼容页保持可用，不得因搜索收口或热点基金化删除、移动或屏蔽；首页紧凑热点不替代完整热点页或基金研究工作台。
 >
-> **为什么**：用户只要求智能搜索聚焦基金，并明确不要屏蔽首页热点；同时要求恢复热点对基金的研究线索关联。搜索、热点与基金工作台是不同入口和职责。服务端固定类型避免前端缓存、深链或手工参数重新带回非基金结果；相关区只展示基金并标明关键词口径，避免把名称匹配误读为成分、持仓或推荐，同时保留共享接口与旧页面兼容调用。
+> 原默认首页基金工作台改为模块独立入口：`/watchlist` 自选基金按基金代码合并关注（`Watchlist type=fund`）与手动持仓（`FundPosition`），两类事实独立，取消关注不删除持仓、删除持仓也不取消关注；旧非基金自选只在库中保留，不在基金入口展示、不迁移、不删除。`/evaluations` 为独立评估记录页，读取最近 50 条并按基金归并：每只基金默认显示最新一条，历史记录折叠可展开，每条可深链回 `/funds/<code>?snapshot=<id>`。Nav 一级入口为 首页／近期热点／自选基金／评估记录／基金库／智能助手／个人档案，基金详情不强亮一级入口；全站统一 B 站风格蓝粉白圆角视觉 token，保留红涨绿跌与无障碍。本约束不改变 C44 评估范围或 C45 事实门禁。
 >
-> **守护位置 / 测试**：`web/lib/search-api.ts`、`web/app/api/search/route.ts`、`web/app/api/funds/search/route.ts`、`web/app/search/search-client.tsx`、`web/app/search/page.tsx`、`web/app/search/loading.tsx`；`web/lib/hotspot-funds.ts`、`web/lib/hotspots.ts`、`web/app/HotspotFeed.tsx`、`web/app/hotspots/page.tsx`、`web/app/components/Nav.tsx`；`web/app/api/search/route.test.ts`、`web/app/api/funds/search/route.test.ts`、`web/app/search/search-client.test.tsx`、`web/lib/hotspot-funds.test.ts`、`web/lib/hotspots-ingest.test.ts`、`web/app/HotspotFeed.test.tsx`、`web/app/hotspots/page.test.tsx`、`web/app/components/Nav.test.tsx`。
+> **为什么**：用户只要求智能搜索聚焦基金，并明确不要屏蔽首页热点；同时要求恢复热点对基金的研究线索关联。12-30 晚用户进一步明确首页只要热点简单摘要、完整热点独立成页、取消基金工作台作为默认首页并把自选与持仓合并、评估记录拆出，同时参考 B 站重设计全站 UI。搜索、首页热点摘要、完整热点页、自选基金、评估记录与基金研究是不同入口和职责。服务端固定类型避免前端缓存、深链或手工参数重新带回非基金结果；相关区只展示基金并标明关键词口径，避免把名称匹配误读为成分、持仓或推荐；自选与持仓事实分开，避免取消关注误删持仓；评估按基金归并便于扫读但保留全部历史深链，同时保留共享接口与旧页面兼容调用。
+>
+> **守护位置 / 测试**：`web/lib/search-api.ts`、`web/app/api/search/route.ts`、`web/app/api/funds/search/route.ts`、`web/app/search/search-client.tsx`、`web/app/search/page.tsx`、`web/app/search/loading.tsx`；`web/lib/hotspot-funds.ts`、`web/lib/hotspots.ts`、`web/app/HotspotFeed.tsx`、`web/app/hotspots/page.tsx`。
+>
+> **首页与模块重构守护**：`web/app/page.tsx`、`web/app/layout.tsx`、`web/app/globals.css`、`web/app/watchlist/page.tsx`、`web/app/watchlist/FundWatchlistClient.tsx`、`web/app/evaluations/page.tsx`、`web/lib/fund-watchlist.ts`、`web/lib/fund-evaluation-groups.ts`、`web/app/funds/[code]/page.tsx`、`web/app/components/FundDecisionClient.tsx`、`web/app/components/WatchButton.tsx`、`web/app/components/Nav.tsx`；`web/app/api/search/route.test.ts`、`web/app/api/funds/search/route.test.ts`、`web/app/search/search-client.test.tsx`、`web/lib/hotspot-funds.test.ts`、`web/lib/hotspots-ingest.test.ts`、`web/app/HotspotFeed.test.tsx`、`web/app/hotspots/page.test.tsx`、`web/app/page.test.tsx`、`web/app/watchlist/*.test.tsx`、`web/app/evaluations/page.test.tsx`、`web/lib/fund-watchlist.test.ts`、`web/lib/fund-evaluation-groups.test.ts`、`web/app/components/WatchButton.test.tsx`、`web/app/funds/[code]/page.test.tsx`、`web/app/components/Nav.test.tsx`。
 
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成

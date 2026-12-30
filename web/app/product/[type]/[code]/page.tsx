@@ -281,7 +281,7 @@ export default async function ProductPage({
   const quoteClock = quote ? quoteClockText(type, quote.timestamp) : null;
 
   return (
-    <main className="mx-auto max-w-5xl px-6 py-8">
+    <main className="ui-page max-w-5xl">
       {/* CR8-5：删面包屑——产品详情页没有固定父级，中间那级「搜索」是硬编码的谎报
           （从首页热点点进来也显示「搜索」）。
           CR8-6：删完它是页内唯一回指缺口，故补「← 返回」（客户端组件；URL 没带 from
@@ -292,8 +292,8 @@ export default async function ProductPage({
       <section className="mt-4">
         <div className="flex flex-wrap items-baseline gap-3">
           <h1 className="text-2xl font-bold tracking-tight">{product.name}</h1>
-          <span className="text-zinc-400">{product.code}</span>
-          <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs text-zinc-500">
+          <span className="text-muted/80">{product.code}</span>
+          <span className="rounded bg-page px-2 py-0.5 text-xs text-muted">
             {TYPE_LABEL[type] ?? type}
             {product.exchange ? ` · ${product.exchange}` : ""}
           </span>
@@ -307,20 +307,20 @@ export default async function ProductPage({
             {tags.map((t) => (
               <span
                 key={t}
-                className="rounded bg-blue-50 px-2 py-0.5 text-xs text-blue-600"
+                className="rounded bg-brand-soft px-2 py-0.5 text-xs text-brand"
               >
                 {t}
               </span>
             ))}
           </div>
         )}
-        <p className="mt-2 text-sm text-zinc-600" data-testid="profile">
+        <p className="mt-2 text-sm text-muted" data-testid="profile">
           {profile}
         </p>
       </section>
 
       {/* ② 现状区 */}
-      <section className="mt-5 rounded-xl border border-zinc-200 bg-white p-5">
+      <section className="mt-5 rounded-xl border border-line bg-white p-5">
         {quote ? (
           <>
             <div className="flex flex-wrap items-baseline gap-4">
@@ -338,7 +338,7 @@ export default async function ProductPage({
                   {changePct.toFixed(2)}%
                 </span>
               )}
-              <span className="ml-auto text-xs text-zinc-400">
+              <span className="ml-auto text-xs text-muted/80">
                 来源：{quote.source}
                 {quoteClock ? ` · ${quoteClock}` : ""}
               </span>
@@ -346,9 +346,9 @@ export default async function ProductPage({
             {stats.length > 0 && (
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
                 {stats.map((s) => (
-                  <div key={s.label} className="rounded-lg bg-zinc-50 px-3 py-2">
-                    <p className="text-xs text-zinc-400">{s.label}</p>
-                    <p className="mt-0.5 text-sm font-medium tabular-nums text-zinc-800">
+                  <div key={s.label} className="rounded-lg bg-page px-3 py-2">
+                    <p className="text-xs text-muted/80">{s.label}</p>
+                    <p className="mt-0.5 text-sm font-medium tabular-nums text-ink">
                       {s.value}
                     </p>
                   </div>
@@ -356,13 +356,13 @@ export default async function ProductPage({
               </div>
             )}
             {peView && (
-              <p className="mt-2 text-xs text-zinc-400">
+              <p className="mt-2 text-xs text-muted/80">
                 PE分位为近似口径：假设盈利（TTM）不变，按价格历史分位折算（{peView.from} ~ {peView.to}，实得 {peView.bars} 根日线）；财报季盈利变动时会失真，仅供参考。
               </p>
             )}
           </>
         ) : (
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-muted/80">
             暂无实时行情{quoteError ? `（${quoteError}）` : ""}
           </p>
         )}
@@ -392,11 +392,11 @@ export default async function ProductPage({
           valueLabel={valueLabel}
         />
       ) : (
-        <section className="mt-6 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-8 text-center">
-          <p className="text-sm text-zinc-500">
+        <section className="mt-6 rounded-xl border border-dashed border-line bg-white/50 p-8 text-center">
+          <p className="text-sm text-muted">
             图表数据不可用{klineError ? `（${klineError}）` : ""}
           </p>
-          <p className="mt-1 text-xs text-zinc-400">
+          <p className="mt-1 text-xs text-muted/80">
             该品种数据源暂不可达，已按 R12/R13 策略降级展示，不影响其余功能。
           </p>
         </section>
@@ -404,11 +404,11 @@ export default async function ProductPage({
 
       {/* ⑤ 明细区（长页全展开，不折叠） */}
       <section className="mt-6 space-y-4">
-        <h2 className="text-sm font-medium text-zinc-800">明细数据</h2>
+        <h2 className="text-sm font-medium text-ink">明细数据</h2>
 
         {tableRows.length > 0 && (
-          <div className="rounded-xl border border-zinc-200 bg-white p-4">
-            <h3 className="text-xs font-medium text-zinc-500">
+          <div className="rounded-xl border border-line bg-white p-4">
+            <h3 className="text-xs font-medium text-muted">
               {/* #57 乙：曲线的末点以前只在日期轴上能看出来，页面一个字不说（`DCM` 那一形＝画到六年前）。
                   这里只说"画到哪天为止"——不判断这只还活着没有（那是可投资性，归主人）。
                   末点＝`tableRows[0]`：这份列表来自 `klineDaily.findMany({orderBy:{date:"asc"}})`（lib/kline.ts:369），
@@ -420,7 +420,7 @@ export default async function ProductPage({
             <div className="mt-2 overflow-x-auto">
               <table className="w-full min-w-[520px] text-left text-xs">
                 <thead>
-                  <tr className="text-zinc-400">
+                  <tr className="text-muted/80">
                     <th className="py-1.5 pr-3 font-normal">日期</th>
                     <th className="py-1.5 pr-3 font-normal">开</th>
                     <th className="py-1.5 pr-3 font-normal">高</th>
@@ -431,13 +431,13 @@ export default async function ProductPage({
                 </thead>
                 <tbody>
                   {tableRows.map((c) => (
-                    <tr key={c.date} className="border-t border-zinc-100 tabular-nums">
-                      <td className="py-1.5 pr-3 text-zinc-700">{c.date}</td>
-                      <td className="py-1.5 pr-3 text-zinc-600">{fmtPrice(c.open, valueDecimals)}</td>
-                      <td className="py-1.5 pr-3 text-zinc-600">{fmtPrice(c.high, valueDecimals)}</td>
-                      <td className="py-1.5 pr-3 text-zinc-600">{fmtPrice(c.low, valueDecimals)}</td>
-                      <td className="py-1.5 pr-3 font-medium text-zinc-800">{fmtPrice(c.close, valueDecimals)}</td>
-                      <td className="py-1.5 text-zinc-500">{fmtVolume(c.volume)}</td>
+                    <tr key={c.date} className="border-t border-line tabular-nums">
+                      <td className="py-1.5 pr-3 text-ink">{c.date}</td>
+                      <td className="py-1.5 pr-3 text-muted">{fmtPrice(c.open, valueDecimals)}</td>
+                      <td className="py-1.5 pr-3 text-muted">{fmtPrice(c.high, valueDecimals)}</td>
+                      <td className="py-1.5 pr-3 text-muted">{fmtPrice(c.low, valueDecimals)}</td>
+                      <td className="py-1.5 pr-3 font-medium text-ink">{fmtPrice(c.close, valueDecimals)}</td>
+                      <td className="py-1.5 text-muted">{fmtVolume(c.volume)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -447,8 +447,8 @@ export default async function ProductPage({
         )}
 
         {otcFund && (
-          <div className="rounded-xl border border-zinc-200 bg-white p-4">
-            <h3 className="text-xs font-medium text-zinc-500">
+          <div className="rounded-xl border border-line bg-white p-4">
+            <h3 className="text-xs font-medium text-muted">
               资产配置 · 重仓持股
               {holdingsView.state === "ok" && holdingsView.quarter
                 ? `（${holdingsView.quarter}）`
@@ -462,7 +462,7 @@ export default async function ProductPage({
                 <EChart option={pieOption!} height={260} />
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="text-zinc-400">
+                    <tr className="text-muted/80">
                       <th className="py-1.5 pr-3 font-normal">股票</th>
                       <th className="py-1.5 pr-3 font-normal">代码</th>
                       <th className="py-1.5 font-normal">占净值比例</th>
@@ -470,10 +470,10 @@ export default async function ProductPage({
                   </thead>
                   <tbody>
                     {holdingsView.holdings.map((h) => (
-                      <tr key={h.code} className="border-t border-zinc-100 tabular-nums">
-                        <td className="py-1.5 pr-3 text-zinc-700">{h.name}</td>
-                        <td className="py-1.5 pr-3 text-zinc-500">{h.code}</td>
-                        <td className="py-1.5 text-zinc-700">
+                      <tr key={h.code} className="border-t border-line tabular-nums">
+                        <td className="py-1.5 pr-3 text-ink">{h.name}</td>
+                        <td className="py-1.5 pr-3 text-muted">{h.code}</td>
+                        <td className="py-1.5 text-ink">
                           {h.weight != null ? `${h.weight.toFixed(2)}%` : "--"}
                         </td>
                       </tr>
@@ -482,7 +482,7 @@ export default async function ProductPage({
                 </table>
               </div>
             ) : holdingsView.state === "empty" ? (
-              <p className="mt-2 text-xs text-zinc-500">{holdingsView.text}</p>
+              <p className="mt-2 text-xs text-muted">{holdingsView.text}</p>
             ) : (
               <p className="mt-2 text-xs text-amber-600">持仓数据不可用（{holdingsView.text}）</p>
             )}
@@ -494,24 +494,24 @@ export default async function ProductPage({
             三态各自有自己的出口：有数⇒表；上游说没披露⇒一句陈述；这一轮取不到⇒照持仓区
             那一格的写法说"不可用（原因）"——不把后者说成前者。 */}
         {otcFund && (
-          <div className="rounded-xl border border-zinc-200 bg-white p-4">
-            <h3 className="text-xs font-medium text-zinc-500">
+          <div className="rounded-xl border border-line bg-white p-4">
+            <h3 className="text-xs font-medium text-muted">
               {industry.state === "ok" && industry.asOf ? `行业配置截至 ${industry.asOf}` : "行业配置"}
               {industry.state === "ok" && industry.source ? ` · 来源：${industry.source}` : ""}
             </h3>
             {industry.state === "ok" ? (
               <table className="mt-2 w-full text-left text-xs">
                 <thead>
-                  <tr className="text-zinc-400">
+                  <tr className="text-muted/80">
                     <th className="py-1.5 pr-3 font-normal">行业类别</th>
                     <th className="py-1.5 font-normal">占净值比例</th>
                   </tr>
                 </thead>
                 <tbody>
                   {industry.items.map((it) => (
-                    <tr key={it.name} className="border-t border-zinc-100 tabular-nums">
-                      <td className="py-1.5 pr-3 text-zinc-700">{it.name}</td>
-                      <td className="py-1.5 text-zinc-700">
+                    <tr key={it.name} className="border-t border-line tabular-nums">
+                      <td className="py-1.5 pr-3 text-ink">{it.name}</td>
+                      <td className="py-1.5 text-ink">
                         {it.weight != null ? `${Number(it.weight).toFixed(2)}%` : "--"}
                       </td>
                     </tr>
@@ -519,7 +519,7 @@ export default async function ProductPage({
                 </tbody>
               </table>
             ) : industry.state === "undisclosed" ? (
-              <p className="mt-2 text-xs text-zinc-500">{industry.text}</p>
+              <p className="mt-2 text-xs text-muted">{industry.text}</p>
             ) : (
               <p className="mt-2 text-xs text-amber-600">行业配置不可用（{industry.text}）</p>
             )}
@@ -527,8 +527,8 @@ export default async function ProductPage({
         )}
 
         {type === "bond" && (
-          <div className="rounded-xl border border-zinc-200 bg-white p-4">
-            <h3 className="text-xs font-medium text-zinc-500">
+          <div className="rounded-xl border border-line bg-white p-4">
+            <h3 className="text-xs font-medium text-muted">
               国债收益率曲线（近 90 交易日）
               {yieldData?.source ? ` · 来源：${yieldData.source}` : ""}
             </h3>
@@ -550,7 +550,7 @@ export default async function ProductPage({
           key 字面相同会被 React 判成重复（`lib/jsx-key-guard.test.ts` 的 R1 就是钉这件事）。 */}
       <ResearchPanel key={`research:${type}:${code}`} type={type} code={code} name={product.name} />
 
-      <p className="mt-8 text-xs text-zinc-400">
+      <p className="mt-8 text-xs text-muted/80">
         行情数据来自免费源，可能有延迟；阶段划分与事件标注仅代表时间上的相关性，可能相关而非因果；
         仅供参考，不构成投资建议。
       </p>

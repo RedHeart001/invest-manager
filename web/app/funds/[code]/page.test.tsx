@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getLatestFundEvaluation: vi.fn(),
   viewSnapshot: vi.fn(),
   listFundPositions: vi.fn(),
+  watchFindUnique: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
@@ -15,6 +16,7 @@ vi.mock("@/lib/fund-evaluation", () => ({
   viewSnapshot: mocks.viewSnapshot,
 }));
 vi.mock("@/lib/fund-positions", () => ({ listFundPositions: mocks.listFundPositions }));
+vi.mock("@/lib/prisma", () => ({ prisma: { watchlist: { findUnique: mocks.watchFindUnique } } }));
 vi.mock("@/app/components/FundDecisionClient", () => ({
   default: () => null,
 }));
@@ -40,6 +42,7 @@ async function loadProps(code = "110022", snapshot?: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.listFundPositions.mockResolvedValue(positions);
+  mocks.watchFindUnique.mockResolvedValue(null);
 });
 
 describe("基金评估页服务端加载", () => {
@@ -101,6 +104,31 @@ describe("基金评估页服务端加载", () => {
     expect(props).toMatchObject({ initialView: view, positions: [], snapshotError: null });
     expect(props.positionsError).toContain("持仓读取失败：数据库暂不可用");
     expect(props.positionsError).toContain("不代表没有持仓");
+  });
+
+  it("已关注该基金时传入 initialWatched=true", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(null);
+    mocks.watchFindUnique.mockResolvedValue({ code: "110022" });
+    const props = await loadProps();
+    expect(mocks.watchFindUnique).toHaveBeenCalledWith({
+      where: { type_code: { type: "fund", code: "110022" } },
+      select: { code: true },
+    });
+    expect(props).toMatchObject({ initialWatched: true });
+  });
+
+  it("未关注该基金时传入 initialWatched=false", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(null);
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialWatched: false });
+  });
+
+  it("关注状态读取失败时传 null 交给客户端探测，不遮挡评估与持仓", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(row);
+    mocks.viewSnapshot.mockResolvedValue(view);
+    mocks.watchFindUnique.mockRejectedValue(new Error("数据库暂不可用"));
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialView: view, positions, initialWatched: null, snapshotError: null });
   });
 
   it("非法基金代码直接 notFound，不读取任何数据", async () => {

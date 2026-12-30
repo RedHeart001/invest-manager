@@ -116,7 +116,7 @@ export default function RealtimeStrip({
 
   return (
     <section
-      className="mt-5 rounded-xl border border-zinc-200 bg-white p-4"
+      className="mt-5 rounded-xl border border-line bg-white p-4"
       data-testid="realtime-strip"
       data-verdict={verdict}
       data-degraded={String(data.degraded)}
@@ -129,7 +129,7 @@ export default function RealtimeStrip({
         .join(",")}
     >
       <div className="flex flex-wrap items-baseline gap-3">
-        <span className="text-xs font-medium text-zinc-500">{REALTIME_TEXT.heading}</span>
+        <span className="text-xs font-medium text-muted">{REALTIME_TEXT.heading}</span>
         <span className="text-2xl font-bold tabular-nums">
           {priceWithCurrency(price.toFixed(valueDecimals), data.price?.currency)}
         </span>
@@ -139,7 +139,7 @@ export default function RealtimeStrip({
             {changePct.toFixed(2)}%
           </span>
         )}
-        <span className="ml-auto text-xs text-zinc-400">
+        <span className="ml-auto text-xs text-muted/80">
           来源：{data.price?.source ?? "--"}
           {clock ? ` · ${clock}` : ""} ·{" "}
           {stamp ? (stale ? REALTIME_TEXT.stale(stamp) : REALTIME_TEXT.lastUpdate(stamp)) : "时间未知"}
@@ -154,7 +154,7 @@ export default function RealtimeStrip({
             aria-label={`${REALTIME_TEXT.heading}曲线`}
             data-testid="realtime-spark"
           >
-            <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} className="text-blue-600" />
+            <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} className="text-brand" />
           </svg>
         )}
         <span
@@ -163,8 +163,8 @@ export default function RealtimeStrip({
             verdict === "diverged"
               ? "text-amber-600"
               : verdict === "no_second_source"
-                ? "italic text-zinc-400"
-                : "text-zinc-500"
+                ? "italic text-muted/80"
+                : "text-muted"
           }`}
         >
           {verdictText}

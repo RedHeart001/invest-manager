@@ -1,28 +1,35 @@
 "use client";
 
-// G5（批次 D）：自选产品按钮——详情页可加入/移除自选（Watchlist 加权来源）。
-// 此前 Watchlist 表只被搜索排序读取，无写入入口（半成品）。
-// R5：操作有可见 pending 态；失败如实提示。
-
+// 详情页自选按钮：加入/移除关注（Watchlist type=fund）。操作有可见 pending，失败如实提示且不翻转本地状态。
 import { useEffect, useState } from "react";
 
 export default function WatchButton({
   type,
   code,
   name,
+  initialWatched = null,
 }: {
   type: string;
   code: string;
   name: string;
+  initialWatched?: boolean | null;
 }) {
-  const [watched, setWatched] = useState<boolean | null>(null);
+  const [watched, setWatched] = useState<boolean | null>(initialWatched);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setWatched(initialWatched);
+  }, [initialWatched]);
+
+  useEffect(() => {
+    if (initialWatched !== null) return;
     let alive = true;
     fetch("/api/watchlist")
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then((b: { items?: { type: string; code: string }[] }) => {
         if (!alive) return;
         setWatched(Boolean(b.items?.some((x) => x.type === type && x.code === code)));
@@ -33,7 +40,7 @@ export default function WatchButton({
     return () => {
       alive = false;
     };
-  }, [type, code]);
+  }, [type, code, initialWatched]);
 
   const toggle = async () => {
     if (pending || watched === null) return;
@@ -62,18 +69,15 @@ export default function WatchButton({
   return (
     <span className="inline-flex items-center gap-2">
       <button
+        type="button"
         onClick={() => void toggle()}
         disabled={pending || watched === null}
-        className={`rounded-lg border px-3 py-1 text-xs transition disabled:opacity-50 ${
-          watched
-            ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
-            : "border-zinc-300 text-zinc-600 hover:bg-zinc-50"
-        }`}
+        className={"ui-btn ui-btn-sm " + (watched ? "ui-btn-rose" : "ui-btn-secondary")}
         aria-pressed={watched ?? undefined}
       >
         {pending ? "处理中…" : watched ? "★ 已自选" : "☆ 加自选"}
       </button>
-      {error && <span className="text-xs text-red-500">{error}</span>}
+      {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
     </span>
   );
 }

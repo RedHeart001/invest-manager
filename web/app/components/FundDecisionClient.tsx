@@ -14,6 +14,7 @@ import {
 } from "@/lib/fund-facts";
 import type { FundPositionView } from "@/lib/fund-portfolio";
 import FundPositionPanel from "./FundPositionPanel";
+import WatchButton from "./WatchButton";
 
 type Props = {
   code: string;
@@ -22,11 +23,12 @@ type Props = {
   positions: FundPositionView[];
   snapshotError?: string | null;
   positionsError?: string | null;
+  initialWatched?: boolean | null;
 };
 
-const CARD = "rounded-2xl border border-slate-200 bg-white shadow-sm";
+const CARD = "rounded-2xl border border-line bg-white shadow-sm";
 const SECTION = CARD + " scroll-mt-28 p-5 sm:p-6";
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2";
 
 const STATUS_LABEL: Record<FundAssessmentStatus, string> = {
   ok: "资料可用",
@@ -117,8 +119,8 @@ function SectionHeading({ title, lead, right }: { title: string; lead?: ReactNod
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-900">{title}</h2>
-        {lead ? <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">{lead}</p> : null}
+        <h2 className="text-lg font-semibold tracking-tight text-ink">{title}</h2>
+        {lead ? <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">{lead}</p> : null}
       </div>
       {right ? <div className="shrink-0">{right}</div> : null}
     </div>
@@ -128,23 +130,23 @@ function SectionHeading({ title, lead, right }: { title: string; lead?: ReactNod
 function FactItem({ label, value, wide = false }: { label: string; value: ReactNode; wide?: boolean }) {
   return (
     <div className={wide ? "sm:col-span-2" : undefined}>
-      <dt className="text-xs text-slate-500">{label}</dt>
-      <dd className="mt-1 break-words text-sm leading-6 text-slate-800">{value}</dd>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-1 break-words text-sm leading-6 text-ink">{value}</dd>
     </div>
   );
 }
 
 function Metric({ label, value, sub }: { label: string; value: string; sub?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-      <dt className="text-xs text-slate-500">{label}</dt>
-      <dd className="mt-1 text-lg font-semibold tabular-nums tracking-tight text-slate-900">{value}</dd>
-      {sub ? <p className="mt-1 text-xs leading-5 text-slate-500">{sub}</p> : null}
+    <div className="rounded-xl border border-line bg-white px-4 py-3">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-1 text-lg font-semibold tabular-nums tracking-tight text-ink">{value}</dd>
+      {sub ? <p className="mt-1 text-xs leading-5 text-muted">{sub}</p> : null}
     </div>
   );
 }
 
-export default function FundDecisionClient({ code, initialView, latestSnapshotId = null, positions, snapshotError = null, positionsError = null }: Props) {
+export default function FundDecisionClient({ code, initialView, latestSnapshotId = null, positions, snapshotError = null, positionsError = null, initialWatched = null }: Props) {
   const router = useRouter();
   const [view, setView] = useState<FundEvaluationView | null>(initialView);
   const [pending, setPending] = useState<"evaluate" | "refresh" | null>(null);
@@ -206,38 +208,39 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
   ] : [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:py-8">
+    <div className="ui-page space-y-5">
       <header className={CARD + " overflow-hidden"}>
         <div className="p-5 sm:p-6">
-          <nav aria-label="面包屑" className="text-xs text-slate-500">
-            <a className="hover:text-slate-800 hover:underline" href="/">基金工作台</a>
-            <span className="mx-1.5 text-slate-300">/</span>
-            <span className="text-slate-600">基金详情</span>
+          <nav aria-label="面包屑" className="text-xs text-muted">
+            <a className="hover:text-ink hover:underline" href="/">首页</a>
+            <span className="mx-1.5 text-muted/60">/</span>
+            <span className="text-muted">基金详情</span>
           </nav>
           <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <p className="text-xs font-semibold tracking-[0.18em] text-blue-700">基金评估</p>
-              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+              <p className="text-xs font-semibold tracking-[0.18em] text-brand">基金评估</p>
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
                 {title}
-                <span className="ml-2 text-base font-normal text-slate-500 sm:text-lg">({code})</span>
+                <span className="ml-2 text-base font-normal text-muted sm:text-lg">({code})</span>
               </h1>
               {(identity?.type || identity?.company) && (
-                <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-slate-600">
-                  {identity?.type ? <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1">{identity.type}</span> : null}
-                  {identity?.company ? <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1">{identity.company}</span> : null}
+                <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted">
+                  {identity?.type ? <span className="rounded-full border border-line bg-page px-2.5 py-1">{identity.type}</span> : null}
+                  {identity?.company ? <span className="rounded-full border border-line bg-page px-2.5 py-1">{identity.company}</span> : null}
                 </div>
               )}
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted">
                 先看公开数据是否够用，再看它与你已填的期限、风险承受和持仓是否匹配。这里没有综合评分，也不替你交易。
               </p>
             </div>
             <div className="flex w-full flex-col gap-2 lg:w-[330px] lg:shrink-0">
               <div className="flex flex-wrap gap-2">
+                <WatchButton type="fund" code={code} name={title} initialWatched={initialWatched} />
                 <button
                   type="button"
                   onClick={() => runEvaluate(false)}
                   disabled={pending !== null}
-                  className={"rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50 " + FOCUS}
+                  className={"rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50 " + FOCUS}
                 >
                   {pending === "evaluate" ? "评估中…" : view ? "检查更新" : "开始评估"}
                 </button>
@@ -245,15 +248,15 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                   type="button"
                   onClick={() => runEvaluate(true)}
                   disabled={pending !== null}
-                  className={"rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 " + FOCUS}
+                  className={"rounded-lg border border-line bg-white px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-page disabled:opacity-50 " + FOCUS}
                 >
                   {pending === "refresh" ? "取数中…" : "重新取数"}
                 </button>
               </div>
-              <p className="text-xs leading-5 text-slate-500">检查更新会复用 6 小时内有效的可用结果；重新取数会重新读取公开数据。</p>
+              <p className="text-xs leading-5 text-muted">检查更新会复用 6 小时内有效的可用结果；重新取数会重新读取公开数据。</p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                <a className="font-medium text-blue-700 hover:underline" href={"/product/fund/" + code}>净值与完整披露 →</a>
-                <a className="font-medium text-blue-700 hover:underline" href="/chat">带着这只基金问助手 →</a>
+                <a className="font-medium text-brand hover:underline" href={"/product/fund/" + code}>净值与完整披露 →</a>
+                <a className="font-medium text-brand hover:underline" href="/chat">带着这只基金问助手 →</a>
               </div>
             </div>
           </div>
@@ -269,47 +272,47 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
       )}
 
       {view && isHistorical && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand/20 bg-brand-soft px-4 py-3 text-sm text-brand">
           <p>
-            <span className="mr-2 rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">历史评估记录</span>
+            <span className="mr-2 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">历史评估记录</span>
             你正在查看一份历史评估记录，创建于 {dateTime(view.createdAt)}，不是这只基金的最新结果。
           </p>
-          <a className="font-medium text-blue-700 hover:underline" href={"/funds/" + code}>查看最新评估 →</a>
+          <a className="font-medium text-brand hover:underline" href={"/funds/" + code}>查看最新评估 →</a>
         </div>
       )}
 
       {!view ? (
-        <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 shadow-sm sm:px-8">
+        <section className="rounded-2xl border border-dashed border-line bg-white px-5 py-10 shadow-sm sm:px-8">
           <div className="mx-auto max-w-2xl">
-            <p className="text-xs font-semibold tracking-[0.18em] text-blue-700">基金评估</p>
-            <h2 className="mt-2 text-xl font-semibold tracking-tight text-slate-900">
+            <p className="text-xs font-semibold tracking-[0.18em] text-brand">基金评估</p>
+            <h2 className="mt-2 text-xl font-semibold tracking-tight text-ink">
               {snapshotError ? "本次未加载到可用的评估证据" : "还没有这只基金的评估记录"}
             </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
+            <p className="mt-2 text-sm leading-6 text-muted">
               {snapshotError
                 ? "仍可从数据源重新生成评估；没有数据时不会补造指标，也不会给出适配结论。"
                 : "点击页头的“开始评估”，我们会把公开事实和你的个人条件分开核对，给你一份可复核的依据。"}
             </p>
             {!snapshotError && (
               <ol className="mt-5 grid gap-3 sm:grid-cols-3">
-                <li className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-slate-700 ring-1 ring-slate-200">1</span>
-                  <p className="mt-2 text-sm font-medium text-slate-800">读取公开事实</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">取基金档案、费率、净值表现与披露。</p>
+                <li className="rounded-xl border border-line bg-page/70 p-3">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-ink ring-1 ring-line">1</span>
+                  <p className="mt-2 text-sm font-medium text-ink">读取公开事实</p>
+                  <p className="mt-1 text-xs leading-5 text-muted">取基金档案、费率、净值表现与披露。</p>
                 </li>
-                <li className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-slate-700 ring-1 ring-slate-200">2</span>
-                  <p className="mt-2 text-sm font-medium text-slate-800">检查数据缺口</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">明确哪些资料不足、哪些结论必须保留边界。</p>
+                <li className="rounded-xl border border-line bg-page/70 p-3">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-ink ring-1 ring-line">2</span>
+                  <p className="mt-2 text-sm font-medium text-ink">检查数据缺口</p>
+                  <p className="mt-1 text-xs leading-5 text-muted">明确哪些资料不足、哪些结论必须保留边界。</p>
                 </li>
-                <li className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-slate-700 ring-1 ring-slate-200">3</span>
-                  <p className="mt-2 text-sm font-medium text-slate-800">对照你的条件</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">用期限、风险承受与持仓核对，只给出可讨论边界。</p>
+                <li className="rounded-xl border border-line bg-page/70 p-3">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold text-ink ring-1 ring-line">3</span>
+                  <p className="mt-2 text-sm font-medium text-ink">对照你的条件</p>
+                  <p className="mt-1 text-xs leading-5 text-muted">用期限、风险承受与持仓核对，只给出可讨论边界。</p>
                 </li>
               </ol>
             )}
-            <p className="mt-5 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-500">
+            <p className="mt-5 rounded-xl bg-page px-4 py-3 text-xs leading-5 text-muted">
               评估只用于研究：不评分、不推荐具体买卖，也不会自动交易。
             </p>
           </div>
@@ -320,7 +323,7 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
             <SectionHeading
               title="先看这两件事"
               lead="公开资料回答“能不能拿来参考”，个人适配回答“是否值得继续讨论”。两件事分开看，不合成总分。"
-              right={<p className="text-xs leading-5 text-slate-500">最近核验 {dateTime(view.verifiedAt)} · 事实截至 {view.assessment.dataAsOf ?? "未提供"}</p>}
+              right={<p className="text-xs leading-5 text-muted">最近核验 {dateTime(view.verifiedAt)} · 事实截至 {view.assessment.dataAsOf ?? "未提供"}</p>}
             />
             {view.methodologyVersion !== FUND_METHODOLOGY_VERSION && (
               <p role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
@@ -331,64 +334,64 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
               <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-800">{fresh.reason}</p>
             )}
             {!fresh?.stale && fresh?.ageDays != null && (
-              <p className="mt-2 text-xs text-slate-500">数据距当前约 {fresh.ageDays} 天；超过 10 天需重新取数。</p>
+              <p className="mt-2 text-xs text-muted">数据距当前约 {fresh.ageDays} 天；超过 10 天需重新取数。</p>
             )}
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="rounded-xl border border-line bg-page/70 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">公开资料是否够用</h3>
+                  <h3 className="text-sm font-semibold text-ink">公开资料是否够用</h3>
                   <span className={"inline-flex rounded-full border px-2.5 py-1 text-xs font-medium " + ASSESSMENT_STYLE[view.assessment.status]}>
                     {STATUS_LABEL[view.assessment.status]}
                   </span>
                 </div>
-                <p className="mt-3 text-sm leading-6 text-slate-700">{STATUS_HELP[view.assessment.status]}</p>
-                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                <p className="mt-3 text-sm leading-6 text-ink">{STATUS_HELP[view.assessment.status]}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                   <span>数据截至 {view.assessment.dataAsOf ?? "未提供"}</span>
                   {fresh?.stale ? <span className="font-medium text-red-700">已超时效，需要重新取数</span> : fresh?.ageDays != null ? <span>距当前约 {fresh.ageDays} 天</span> : null}
                 </div>
                 {hasQualityItems ? (
-                  <a href="#data-quality" className="mt-3 inline-block text-sm font-medium text-blue-700 hover:underline">
+                  <a href="#data-quality" className="mt-3 inline-block text-sm font-medium text-brand hover:underline">
                     查看 {view.assessment.blockers.length + view.assessment.caveats.length} 项限制与说明 →
                   </a>
                 ) : (
-                  <p className="mt-3 text-xs leading-5 text-slate-500">本次取数未报告额外局限；来源与样本量仍见下方。</p>
+                  <p className="mt-3 text-xs leading-5 text-muted">本次取数未报告额外局限；来源与样本量仍见下方。</p>
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="rounded-xl border border-line bg-page/70 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900">与你的条件是否匹配</h3>
+                  <h3 className="text-sm font-semibold text-ink">与你的条件是否匹配</h3>
                   <span className={"inline-flex rounded-full border px-2.5 py-1 text-xs font-medium " + SUIT_STYLE[view.suitability.status]}>
                     {SUIT_SHORT[view.suitability.status]}
                   </span>
                 </div>
-                <p className="mt-3 text-sm leading-6 text-slate-700">{suitabilityHeadline(view.suitability.status)}</p>
+                <p className="mt-3 text-sm leading-6 text-ink">{suitabilityHeadline(view.suitability.status)}</p>
                 {missing.length > 0 ? (
                   <div className="mt-3">
-                    <p className="text-xs font-medium text-slate-500">还需处理</p>
+                    <p className="text-xs font-medium text-muted">还需处理</p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {missing.map((m) => <span key={m} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-900">{m}</span>)}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
                       {(view.suitability.missing.includes("profile") || view.suitability.missing.some((m) => ["investmentHorizon", "riskTolerance", "maxDrawdownPct"].includes(m))) && (
-                        <a className="text-blue-700 hover:underline" href="/settings/profile">补充个人档案 →</a>
+                        <a className="text-brand hover:underline" href="/settings/profile">补充个人档案 →</a>
                       )}
                       {view.suitability.missing.includes("holdings") && (
-                        <a className="text-blue-700 hover:underline" href="#positions">记录持仓 →</a>
+                        <a className="text-brand hover:underline" href="#positions">记录持仓 →</a>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <p className="mt-3 text-sm leading-6 text-slate-600">已有条件与已录持仓均参与核对；结论只用于继续讨论，不是买卖指令。</p>
+                  <p className="mt-3 text-sm leading-6 text-muted">已有条件与已录持仓均参与核对；结论只用于继续讨论，不是买卖指令。</p>
                 )}
               </div>
             </div>
           </section>
 
-          <nav aria-label="本页导航" className="rounded-xl border border-slate-200 bg-white px-2 py-2 shadow-sm">
+          <nav aria-label="本页导航" className="rounded-xl border border-line bg-white px-2 py-2 shadow-sm">
             <div className="flex gap-1 overflow-x-auto">
               {navItems.map((item) => (
-                <a key={item.href} href={item.href} className={"whitespace-nowrap rounded-full px-3 py-1.5 text-sm text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 " + FOCUS}>
+                <a key={item.href} href={item.href} className={"whitespace-nowrap rounded-full px-3 py-1.5 text-sm text-muted transition-colors hover:bg-page hover:text-ink " + FOCUS}>
                   {item.label}
                 </a>
               ))}
@@ -399,36 +402,36 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
             <SectionHeading
               title="与我的条件"
               lead="这里只把你的期限、风险承受、可接受回撤、产品限制与已录持仓拿来对照，不替你决定买卖。"
-              right={<a className={"rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 " + FOCUS} href="/settings/profile">修改个人档案</a>}
+              right={<a className={"rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-page " + FOCUS} href="/settings/profile">修改个人档案</a>}
             />
             <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">投资期限</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">投资期限</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">
                   {view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.investmentHorizon ? HORIZON_LABEL[view.conditions.investmentHorizon] ?? view.conditions.investmentHorizon : "未填写"}
                 </dd>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">风险承受</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">风险承受</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">
                   {view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.riskTolerance ? RISK_LABEL[view.conditions.riskTolerance] ?? view.conditions.riskTolerance : "未填写"}
                 </dd>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">可接受最大回撤</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">可接受最大回撤</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">
                   {view.conditions.profileDegraded ? "读取失败，暂不能确认" : view.conditions.maxDrawdownPct == null ? "未填写" : view.conditions.maxDrawdownPct + "%"}
                 </dd>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">已录持仓数</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">{view.conditions.positionsRecorded}</dd>
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">已录持仓数</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">{view.conditions.positionsRecorded}</dd>
               </div>
             </dl>
             {!view.conditions.profileDegraded && view.conditions.productRestrictions.length > 0 && (
-              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-                <p className="text-xs text-slate-500">你写明的产品限制（需逐条人工核对）</p>
-                <p className="mt-1 text-sm leading-6 text-slate-800">{view.conditions.productRestrictions.join("；")}</p>
+              <div className="mt-3 rounded-xl border border-line bg-page/70 px-4 py-3">
+                <p className="text-xs text-muted">你写明的产品限制（需逐条人工核对）</p>
+                <p className="mt-1 text-sm leading-6 text-ink">{view.conditions.productRestrictions.join("；")}</p>
               </div>
             )}
             {missing.length > 0 && (
@@ -442,14 +445,14 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                   )}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
-                  {view.suitability.missing.includes("holdings") && <a className="text-blue-700 hover:underline" href="#positions">记录持仓 →</a>}
-                  {!view.conditions.profileDegraded && <a className="text-blue-700 hover:underline" href="/settings/profile">打开个人档案 →</a>}
+                  {view.suitability.missing.includes("holdings") && <a className="text-brand hover:underline" href="#positions">记录持仓 →</a>}
+                  {!view.conditions.profileDegraded && <a className="text-brand hover:underline" href="/settings/profile">打开个人档案 →</a>}
                 </div>
               </div>
             )}
             {view.suitability.reasons.length > 0 && (
               <div className="mt-5">
-                <h3 className="text-sm font-semibold text-slate-900">判断依据</h3>
+                <h3 className="text-sm font-semibold text-ink">判断依据</h3>
                 <ul className="mt-2 space-y-2">
                   {view.suitability.reasons.map((r, i) => (
                     <li
@@ -459,11 +462,11 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                           ? "border-red-200 bg-red-50 text-red-950"
                           : r.severity === "warning"
                             ? "border-amber-200 bg-amber-50 text-amber-950"
-                            : "border-slate-200 bg-slate-50 text-slate-700"
+                            : "border-line bg-page text-ink"
                       )}
                     >
                       <span className={"mt-0.5 h-fit shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium " + (
-                        r.severity === "blocker" ? "bg-red-100 text-red-800" : r.severity === "warning" ? "bg-amber-100 text-amber-900" : "bg-slate-200 text-slate-600"
+                        r.severity === "blocker" ? "bg-red-100 text-red-800" : r.severity === "warning" ? "bg-amber-100 text-amber-900" : "bg-line text-muted"
                       )}>
                         {r.severity === "blocker" ? "硬约束" : r.severity === "warning" ? "提醒" : "说明"}
                       </span>
@@ -473,7 +476,7 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                 </ul>
               </div>
             )}
-            <p className="mt-4 text-xs leading-5 text-slate-500">适配会按当前个人档案与已录持仓在读取时重算；事实仍是这份评估记录，不因档案变化改写。</p>
+            <p className="mt-4 text-xs leading-5 text-muted">适配会按当前个人档案与已录持仓在读取时重算；事实仍是这份评估记录，不因档案变化改写。</p>
           </section>
 
           <section id="data-quality" className={SECTION}>
@@ -487,13 +490,13 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
               }
             />
             <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">事实截至</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">{view.assessment.dataAsOf ?? "未提供"}</dd>
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">事实截至</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">{view.assessment.dataAsOf ?? "未提供"}</dd>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <dt className="text-xs text-slate-500">数据时效</dt>
-                <dd className="mt-1 text-sm font-medium text-slate-900">
+              <div className="rounded-xl border border-line bg-page/70 p-3">
+                <dt className="text-xs text-muted">数据时效</dt>
+                <dd className="mt-1 text-sm font-medium text-ink">
                   {fresh?.stale ? "已过期，需重新取数" : fresh?.ageDays != null ? "距当前约 " + fresh.ageDays + " 天" : "无法确认"}
                 </dd>
               </div>
@@ -515,23 +518,23 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
               </div>
             )}
             {view.assessment.blockers.length === 0 && view.assessment.caveats.length === 0 && (
-              <p className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-600">本次取数未报告额外缺口；仍须阅读下方来源、样本量与个人适配条件。</p>
+              <p className="mt-4 rounded-xl bg-page px-4 py-3 text-sm leading-6 text-muted">本次取数未报告额外缺口；仍须阅读下方来源、样本量与个人适配条件。</p>
             )}
-            <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-800">
+            <details className="mt-4 rounded-xl border border-line bg-page/70">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium text-ink">
                 <span>评估记录依据（快照 ID、核验与方法版本）</span>
-                <span className="shrink-0 text-xs font-normal text-slate-500">展开查看</span>
+                <span className="shrink-0 text-xs font-normal text-muted">展开查看</span>
               </summary>
-              <div className="space-y-2 border-t border-slate-200 px-4 py-4 text-sm leading-6 text-slate-600">
+              <div className="space-y-2 border-t border-line px-4 py-4 text-sm leading-6 text-muted">
                 <p className="flex flex-wrap items-center gap-2">
                   <span>快照 ID</span>
-                  <code className="break-all rounded bg-white px-2 py-1 text-xs text-slate-700 ring-1 ring-slate-200">{view.id}</code>
+                  <code className="break-all rounded bg-white px-2 py-1 text-xs text-ink ring-1 ring-line">{view.id}</code>
                 </p>
                 <p>生成于 {dateTime(view.createdAt)}</p>
                 <p>核验时间：{dateTime(view.verifiedAt)}</p>
                 <p>方法版本 {view.methodologyVersion}</p>
                 <p className="break-all">
-                  可引用证据地址：<a className="text-blue-700 hover:underline" href={"/funds/" + code + "?snapshot=" + encodeURIComponent(view.id)}>{"/funds/" + code + "?snapshot=" + view.id}</a>
+                  可引用证据地址：<a className="text-brand hover:underline" href={"/funds/" + code + "?snapshot=" + encodeURIComponent(view.id)}>{"/funds/" + code + "?snapshot=" + view.id}</a>
                 </p>
               </div>
             </details>
@@ -547,8 +550,8 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                   </div>
                 )}
                 <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 p-4">
-                    <h3 className="text-sm font-semibold text-slate-900">基本信息</h3>
+                  <div className="rounded-xl border border-line p-4">
+                    <h3 className="text-sm font-semibold text-ink">基本信息</h3>
                     <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
                       <FactItem label="全称" value={identity.fullName ?? "—"} wide />
                       <FactItem label="类型" value={identity.type ?? "—"} />
@@ -560,15 +563,15 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                     </dl>
                   </div>
                   <div className="space-y-4">
-                    <div className="rounded-xl border border-slate-200 p-4">
-                      <h3 className="text-sm font-semibold text-slate-900">跟踪标的与业绩基准</h3>
+                    <div className="rounded-xl border border-line p-4">
+                      <h3 className="text-sm font-semibold text-ink">跟踪标的与业绩基准</h3>
                       <dl className="mt-3 grid gap-3">
                         <FactItem label="跟踪标的" value={identity.trackingTarget ?? "—"} />
                         <FactItem label="业绩比较基准" value={identity.benchmark ?? "—"} />
                       </dl>
                     </div>
-                    <div className="rounded-xl border border-slate-200 p-4">
-                      <h3 className="text-sm font-semibold text-slate-900">费率（年化）</h3>
+                    <div className="rounded-xl border border-line p-4">
+                      <h3 className="text-sm font-semibold text-ink">费率（年化）</h3>
                       <dl className="mt-3 grid grid-cols-3 gap-3">
                         <FactItem label="管理费率" value={fee(identity.annualFees.managementPct)} />
                         <FactItem label="托管费率" value={fee(identity.annualFees.custodianPct)} />
@@ -579,18 +582,18 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                 </div>
               </>
             )}
-            {view.dossier.note && <p className="mt-3 text-sm leading-6 text-slate-600">数据说明：{view.dossier.note}</p>}
+            {view.dossier.note && <p className="mt-3 text-sm leading-6 text-muted">数据说明：{view.dossier.note}</p>}
           </section>
 
           <section id="performance" className={SECTION}>
             <SectionHeading title="历史表现" lead="历史统计只说明过去，不代表未来收益；请同时看最大回撤与数据区间。" />
             {!performance ? <p className="mt-4 text-sm text-red-700">上游未提供收益与回撤数据。</p> : (
               <>
-                <p className="mt-3 text-sm leading-6 text-slate-600">
+                <p className="mt-3 text-sm leading-6 text-muted">
                   口径：{performanceBasisLabel(performance.basis)}；数据区间 {performance.startDate ?? "—"} 至 {performance.endDate ?? "—"}，合计 {performance.observations} 个有效净值观测。收益按分红再投资链路计算；年化波动与最大回撤为历史统计，不代表未来。
                 </p>
                 {windows.length === 0 ? (
-                  <p className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">尚未提供可用于对比的区间数据。</p>
+                  <p className="mt-4 rounded-xl bg-page px-4 py-3 text-sm text-muted">尚未提供可用于对比的区间数据。</p>
                 ) : (
                   <>
                     <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="选择查看区间">
@@ -602,7 +605,7 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                             type="button"
                             aria-pressed={active}
                             onClick={() => setSelectedWindow(w.key)}
-                            className={"rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors " + (active ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50") + " " + FOCUS}
+                            className={"rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors " + (active ? "border-brand bg-brand text-white" : "border-line bg-white text-ink hover:bg-page") + " " + FOCUS}
                           >
                             {w.label}
                           </button>
@@ -610,13 +613,13 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                       })}
                     </div>
                     {activeWindow && (
-                      <div role="region" aria-label={"当前区间摘要：" + activeWindow.label} className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                      <div role="region" aria-label={"当前区间摘要：" + activeWindow.label} className="mt-3 rounded-xl border border-line bg-page/70 p-4 sm:p-5">
                         <div className="flex flex-wrap items-end justify-between gap-3">
                           <div>
-                            <p className="text-xs text-slate-500">{activeWindow.startDate ?? "—"} 至 {activeWindow.endDate ?? "—"} · {activeWindow.observations} 个有效观测</p>
-                            <p className="mt-1 text-sm font-medium text-slate-800">{activeWindow.label}区间收益</p>
+                            <p className="text-xs text-muted">{activeWindow.startDate ?? "—"} 至 {activeWindow.endDate ?? "—"} · {activeWindow.observations} 个有效观测</p>
+                            <p className="mt-1 text-sm font-medium text-ink">{activeWindow.label}区间收益</p>
                           </div>
-                          <p className="text-3xl font-semibold tabular-nums tracking-tight text-slate-900">{pct(activeWindow.totalReturnPct)}</p>
+                          <p className="text-3xl font-semibold tabular-nums tracking-tight text-ink">{pct(activeWindow.totalReturnPct)}</p>
                         </div>
                         <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
                           <Metric label="年化收益" value={pct(activeWindow.annualizedReturnPct)} />
@@ -634,11 +637,11 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                         </dl>
                       </div>
                     )}
-                    <details className="mt-4 rounded-xl border border-slate-200">
-                      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-slate-800">展开全部区间对比</summary>
-                      <div className="overflow-x-auto border-t border-slate-200 px-4 py-3">
+                    <details className="mt-4 rounded-xl border border-line">
+                      <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-ink">展开全部区间对比</summary>
+                      <div className="overflow-x-auto border-t border-line px-4 py-3">
                         <table className="w-full min-w-[780px] text-left text-sm" aria-label="全部区间表现数据">
-                          <thead className="border-b border-slate-200 text-xs text-slate-500">
+                          <thead className="border-b border-line text-xs text-muted">
                             <tr>
                               <th className="py-2 pr-3 font-medium">窗口</th><th className="py-2 pr-3 font-medium">起止日期</th><th className="py-2 pr-3 font-medium">观测数</th>
                               <th className="py-2 pr-3 font-medium">区间收益</th><th className="py-2 pr-3 font-medium">年化收益</th><th className="py-2 pr-3 font-medium">年化波动</th>
@@ -647,20 +650,20 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                           </thead>
                           <tbody>
                             {windows.map((w) => (
-                              <tr key={w.key} className="border-b border-slate-100 align-top">
-                                <td className="py-2.5 pr-3 font-medium text-slate-800">{w.label}</td>
-                                <td className="py-2.5 pr-3 text-slate-600">{w.startDate ?? "—"} 至 {w.endDate ?? "—"}</td>
+                              <tr key={w.key} className="border-b border-line align-top">
+                                <td className="py-2.5 pr-3 font-medium text-ink">{w.label}</td>
+                                <td className="py-2.5 pr-3 text-muted">{w.startDate ?? "—"} 至 {w.endDate ?? "—"}</td>
                                 <td className="py-2.5 pr-3 tabular-nums">{w.observations}</td>
                                 <td className="py-2.5 pr-3 tabular-nums">{pct(w.totalReturnPct)}</td>
                                 <td className="py-2.5 pr-3 tabular-nums">{pct(w.annualizedReturnPct)}</td>
                                 <td className="py-2.5 pr-3 tabular-nums">{pct(w.annualizedVolatilityPct, false)}</td>
                                 <td className="py-2.5 pr-3 tabular-nums">
                                   {pct(w.maxDrawdownPct, false)}
-                                  {w.drawdownPeakDate || w.drawdownTroughDate ? <div className="text-xs text-slate-500">峰 {w.drawdownPeakDate ?? "—"} → 谷 {w.drawdownTroughDate ?? "—"}</div> : null}
+                                  {w.drawdownPeakDate || w.drawdownTroughDate ? <div className="text-xs text-muted">峰 {w.drawdownPeakDate ?? "—"} → 谷 {w.drawdownTroughDate ?? "—"}</div> : null}
                                 </td>
                                 <td className="py-2.5 tabular-nums">
                                   {w.recoveryDays == null ? "—" : w.recoveryDays + " 天"}
-                                  {w.recoveryDate ? <div className="text-xs text-slate-500">{w.recoveryDate}</div> : null}
+                                  {w.recoveryDate ? <div className="text-xs text-muted">{w.recoveryDate}</div> : null}
                                 </td>
                               </tr>
                             ))}
@@ -670,16 +673,16 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
                     </details>
                   </>
                 )}
-                <div className="mt-4 rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">同类位置</h3>
+                <div className="mt-4 rounded-xl border border-line p-4">
+                  <h3 className="text-sm font-semibold text-ink">同类位置</h3>
                   {!performance.peer ? (
-                    <p className="mt-2 text-sm leading-6 text-slate-600">同类样本不足或不可取得，未计算收益百分位。</p>
+                    <p className="mt-2 text-sm leading-6 text-muted">同类样本不足或不可取得，未计算收益百分位。</p>
                   ) : (
                     <>
-                      <p className="mt-2 text-sm leading-6 text-slate-600">
+                      <p className="mt-2 text-sm leading-6 text-muted">
                         分类：{performance.peer.group}；同类日期 {performance.peer.asOf ?? "未提供"}；收益样本量 {performance.peer.sampleSize} 只。百分位是收益位置（越高越靠前），不是风险调整后排名，也没有考虑你个人的风险承受。
                       </p>
-                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-ink">
                         {peerNote(performance.peer).map((line, i) => <li key={i}>{line}</li>)}
                       </ul>
                     </>
@@ -694,79 +697,79 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
               <SectionHeading
                 title="持仓、行业与公告"
                 lead="披露数据有报告期，只用于了解组合集中度与研究线索。"
-                right={<a className="text-sm font-medium text-blue-700 hover:underline" href={"/product/fund/" + code}>查看完整历史披露 →</a>}
+                right={<a className="text-sm font-medium text-brand hover:underline" href={"/product/fund/" + code}>查看完整历史披露 →</a>}
               />
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">重仓股{disclosure.holdings?.quarter ? "（" + disclosure.holdings.quarter + "）" : ""}</h3>
+                <div className="rounded-xl border border-line p-4">
+                  <h3 className="text-sm font-semibold text-ink">重仓股{disclosure.holdings?.quarter ? "（" + disclosure.holdings.quarter + "）" : ""}</h3>
                   {disclosure.holdings && disclosure.holdings.holdings.length > 0 ? (
-                    <ul className="mt-2 divide-y divide-slate-100">
+                    <ul className="mt-2 divide-y divide-line">
                       {disclosure.holdings.holdings.slice(0, 10).map((h, i) => (
                         <li key={h.code + "-" + i} className="py-2">
                           <div className="flex justify-between gap-3 text-sm">
-                            <span className="min-w-0 text-slate-800">{h.name} <span className="text-xs text-slate-500">{h.code}</span></span>
-                            <span className="shrink-0 tabular-nums text-slate-700">{h.weight == null ? "—" : h.weight.toFixed(2) + "%"}</span>
+                            <span className="min-w-0 text-ink">{h.name} <span className="text-xs text-muted">{h.code}</span></span>
+                            <span className="shrink-0 tabular-nums text-ink">{h.weight == null ? "—" : h.weight.toFixed(2) + "%"}</span>
                           </div>
                           {h.weight != null && (
-                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-                              <div className="h-full rounded-full bg-blue-500" style={{ width: Math.max(0, Math.min(100, h.weight)) + "%" }} />
+                            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-page" aria-hidden="true">
+                              <div className="h-full rounded-full bg-brand" style={{ width: Math.max(0, Math.min(100, h.weight)) + "%" }} />
                             </div>
                           )}
                         </li>
                       ))}
                     </ul>
-                  ) : <p className="mt-2 text-sm text-slate-600">未提供重仓股数据。</p>}
+                  ) : <p className="mt-2 text-sm text-muted">未提供重仓股数据。</p>}
                 </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">行业配置{disclosure.industry?.asOf ? "（" + disclosure.industry.asOf + "）" : ""}</h3>
+                <div className="rounded-xl border border-line p-4">
+                  <h3 className="text-sm font-semibold text-ink">行业配置{disclosure.industry?.asOf ? "（" + disclosure.industry.asOf + "）" : ""}</h3>
                   {disclosure.industry && disclosure.industry.items.length > 0 ? (
                     hasDuplicateIndustryNames(disclosure.industry.items) ? (
                       <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
                         这份历史快照的行业配置混入了多个报告期（旧版取数问题），为避免误读已隐藏占比。重新取数生成新快照后，会按最新单期行业展示。
                       </p>
                     ) : (
-                    <ul className="mt-2 divide-y divide-slate-100">
+                    <ul className="mt-2 divide-y divide-line">
                       {disclosure.industry.items.slice(0, 10).map((it, i) => (
                         <li key={it.name + "-" + i} className="py-2">
                           <div className="flex justify-between gap-3 text-sm">
-                            <span className="min-w-0 text-slate-800">{it.name}</span>
-                            <span className="shrink-0 tabular-nums text-slate-700">{it.weight.toFixed(2)}%</span>
+                            <span className="min-w-0 text-ink">{it.name}</span>
+                            <span className="shrink-0 tabular-nums text-ink">{it.weight.toFixed(2)}%</span>
                           </div>
-                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-                            <div className="h-full rounded-full bg-slate-400" style={{ width: Math.max(0, Math.min(100, it.weight)) + "%" }} />
+                          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-page" aria-hidden="true">
+                            <div className="h-full rounded-full bg-brand" style={{ width: Math.max(0, Math.min(100, it.weight)) + "%" }} />
                           </div>
                         </li>
                       ))}
                     </ul>
                     )
-                  ) : <p className="mt-2 text-sm text-slate-600">未提供行业配置数据。</p>}
+                  ) : <p className="mt-2 text-sm text-muted">未提供行业配置数据。</p>}
                 </div>
               </div>
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">近期定期报告</h3>
+                <div className="rounded-xl border border-line p-4">
+                  <h3 className="text-sm font-semibold text-ink">近期定期报告</h3>
                   {disclosure.reports.length > 0 ? (
-                    <ul className="mt-2 divide-y divide-slate-100 text-sm">
-                      {disclosure.reports.slice(0, 8).map((r, i) => <li key={r.id + "-" + i} className="py-2 leading-6"><span className="mr-2 text-xs text-slate-500">{r.date}</span>{r.title}</li>)}
+                    <ul className="mt-2 divide-y divide-line text-sm">
+                      {disclosure.reports.slice(0, 8).map((r, i) => <li key={r.id + "-" + i} className="py-2 leading-6"><span className="mr-2 text-xs text-muted">{r.date}</span>{r.title}</li>)}
                     </ul>
-                  ) : <p className="mt-2 text-sm text-slate-600">未提供定期报告清单。</p>}
+                  ) : <p className="mt-2 text-sm text-muted">未提供定期报告清单。</p>}
                 </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="text-sm font-semibold text-slate-900">公告与人事信息</h3>
+                <div className="rounded-xl border border-line p-4">
+                  <h3 className="text-sm font-semibold text-ink">公告与人事信息</h3>
                   {disclosure.announcements.length > 0 ? (
-                    <ul className="mt-2 divide-y divide-slate-100 text-sm">
+                    <ul className="mt-2 divide-y divide-line text-sm">
                       {disclosure.announcements.slice(0, 8).map((a, i) => {
                         const href = safeHttpUrl(a.listUrl);
                         return (
                           <li key={a.reportId + "-" + i} className="py-2 leading-6">
-                            <span className="mr-2 text-xs text-slate-500">{a.date}</span>
-                            {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">{a.title}</a> : a.title}
-                            <span className="ml-1 text-xs text-slate-500">（{a.category} · {a.sourceName}）</span>
+                            <span className="mr-2 text-xs text-muted">{a.date}</span>
+                            {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand hover:underline">{a.title}</a> : a.title}
+                            <span className="ml-1 text-xs text-muted">（{a.category} · {a.sourceName}）</span>
                           </li>
                         );
                       })}
                     </ul>
-                  ) : <p className="mt-2 text-sm text-slate-600">未提供公告。</p>}
+                  ) : <p className="mt-2 text-sm text-muted">未提供公告。</p>}
                 </div>
               </div>
             </section>
@@ -774,44 +777,44 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
 
           <section id="sources" className={SECTION}>
             <SectionHeading title="数据缺口与来源" lead="评估用到的口径、缺失数据与来源都列在这里，便于逐项复核。" />
-            <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-slate-800">
+            <details className="mt-4 rounded-xl border border-line bg-page/70">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-ink">
                 <span>缺口 {gapCount} 项 · 来源 {view.dossier.sources.length} 个</span>
-                <span className="shrink-0 text-xs font-normal text-slate-500">展开查看依据与口径</span>
+                <span className="shrink-0 text-xs font-normal text-muted">展开查看依据与口径</span>
               </summary>
-              <div className="space-y-4 border-t border-slate-200 px-4 py-4">
+              <div className="space-y-4 border-t border-line px-4 py-4">
                 {view.dossier.gaps.length > 0 && (
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">缺口说明</h3>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
+                    <h3 className="text-sm font-semibold text-ink">缺口说明</h3>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-ink">
                       {view.dossier.gaps.map((g, i) => <li key={i}>{g}</li>)}
                     </ul>
                   </div>
                 )}
                 {performance && performance.dataGaps.length > 0 && (
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">净值缺失日（{performance.dataGaps.length} 条）</h3>
-                    <ul className="mt-2 max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-sm leading-6 text-slate-700">
+                    <h3 className="text-sm font-semibold text-ink">净值缺失日（{performance.dataGaps.length} 条）</h3>
+                    <ul className="mt-2 max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-sm leading-6 text-ink">
                       {performance.dataGaps.slice(0, 50).map((g, i) => <li key={i}>{g.date ?? "日期未知"}：{g.reason}</li>)}
                     </ul>
-                    {performance.dataGaps.length > 50 && <p className="mt-1 text-xs text-slate-500">仅显示前 50 条。</p>}
+                    {performance.dataGaps.length > 50 && <p className="mt-1 text-xs text-muted">仅显示前 50 条。</p>}
                   </div>
                 )}
                 {view.dossier.sources.length > 0 && (
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">来源</h3>
-                    <ul className="mt-2 list-disc space-y-1 break-all pl-5 text-sm leading-6 text-slate-700">
+                    <h3 className="text-sm font-semibold text-ink">来源</h3>
+                    <ul className="mt-2 list-disc space-y-1 break-all pl-5 text-sm leading-6 text-ink">
                       {view.dossier.sources.map((s, i) => {
                         const href = safeHttpUrl(s);
-                        return <li key={i}>{href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">{s}</a> : s}</li>;
+                        return <li key={i}>{href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand hover:underline">{s}</a> : s}</li>;
                       })}
                     </ul>
                   </div>
                 )}
                 {view.dossier.gaps.length === 0 && view.dossier.sources.length === 0 && (
-                  <p className="text-sm leading-6 text-slate-600">上游没有提供缺口说明或来源清单；这不等于数据完整，请谨慎使用。</p>
+                  <p className="text-sm leading-6 text-muted">上游没有提供缺口说明或来源清单；这不等于数据完整，请谨慎使用。</p>
                 )}
-                <p className="text-xs leading-5 text-slate-500">本页仅陈列事实、缺口与按已填条件的适配判断，不提供单一评分，也不构成投资建议。历史表现不保证未来收益。</p>
+                <p className="text-xs leading-5 text-muted">本页仅陈列事实、缺口与按已填条件的适配判断，不提供单一评分，也不构成投资建议。历史表现不保证未来收益。</p>
               </div>
             </details>
           </section>

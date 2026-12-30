@@ -269,11 +269,11 @@ export default function SearchClient() {
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder="搜索基金名称 / 代码 / 拼音 / 首字母，如：易方达蓝筹、005827、yfdlc；留空可浏览全部基金"
-        className="w-full rounded-lg border border-zinc-300 bg-white px-4 py-3 text-sm outline-none focus:border-zinc-500"
+        className="w-full rounded-lg border border-line bg-white px-4 py-3 text-sm outline-none focus:border-brand"
       />
 
       <div className="mt-4 flex items-center justify-between">
-        <p className="text-xs text-zinc-400" data-testid="result-meta">
+        <p className="text-xs text-muted/80" data-testid="result-meta">
           {browseMode
             ? searched && !loading
               ? `共 ${browseTotal} 条`
@@ -282,7 +282,7 @@ export default function SearchClient() {
               ? `${results.length} 条结果`
               : ""}
         </p>
-        <label className="flex items-center gap-2 text-xs text-zinc-500">
+        <label className="flex items-center gap-2 text-xs text-muted">
           排序
           <select
             value={sortSel}
@@ -290,7 +290,7 @@ export default function SearchClient() {
               setSortParam(e.target.value);
               setPage(1);
             }}
-            className="rounded border border-zinc-200 bg-white px-2 py-1 text-xs"
+            className="rounded border border-line bg-white px-2 py-1 text-xs"
           >
             {sortOptions.map((o) => (
               <option key={o.value} value={o.value}>
@@ -334,7 +334,7 @@ export default function SearchClient() {
           只在有问题时出；这句答"截至什么时候、覆盖多少条"，正常态也出——10-16 的实测形态就是
           库里全是昨天的快照而屏上一句出处都没有。`null`＝该类在库里没有行（hk）＝没有分母，不说话。 */}
       {browseMode && snapshot && (
-        <div className="mt-1 text-[11px] text-zinc-500" data-testid="snapshot-asof">
+        <div className="mt-1 text-[11px] text-muted" data-testid="snapshot-asof">
           这批数据的快照截至{" "}
           {snapshot.asOf ? beijingStamp(new Date(snapshot.asOf)).slice(5) : "还没有过一次"}
           （覆盖 {snapshot.covered.toLocaleString()}／{snapshot.total.toLocaleString()} 条）
@@ -346,13 +346,13 @@ export default function SearchClient() {
         {error && <p className="text-sm text-red-500">{error}</p>}
 
         {!loading && !error && searched && results.length === 0 && (
-          <p className="text-sm text-zinc-400">
+          <p className="text-sm text-muted/80">
             {browseMode ? (
               "暂无可浏览的基金数据（可能未同步或数据源不可达）。"
             ) : (
               <>
                 没有匹配的基金。数据是否已同步？可先执行
-                <code className="mx-1 rounded bg-zinc-100 px-1.5 py-0.5">
+                <code className="mx-1 rounded bg-page px-1.5 py-0.5">
                   curl -X POST http://localhost:3000/api/sync
                 </code>
               </>
@@ -361,18 +361,18 @@ export default function SearchClient() {
         )}
 
         {!loading && results.length > 0 && (
-        <ul className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
           {results.map((r) => (
             <li key={r.code}>
               <button
                 onClick={() => openFund(r)}
-                className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-zinc-50"
+                className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-page"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{r.name}</span>
-                    <span className="shrink-0 text-xs text-zinc-400">{r.code}</span>
-                    <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-500">
+                    <span className="shrink-0 text-xs text-muted/80">{r.code}</span>
+                    <span className="shrink-0 rounded bg-page px-1.5 py-0.5 text-[11px] text-muted">
                       {TYPE_LABEL[r.type] ?? r.type}
                       {r.exchange ? ` · ${r.exchange}` : ""}
                     </span>
@@ -382,7 +382,7 @@ export default function SearchClient() {
                       {r.tags.slice(0, 3).map((t) => (
                         <span
                           key={t}
-                          className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-600"
+                          className="rounded bg-brand-soft px-1.5 py-0.5 text-[11px] text-brand"
                         >
                           {t}
                         </span>
@@ -392,7 +392,7 @@ export default function SearchClient() {
                 </div>
                 <div className="shrink-0 text-right">
                   {pendingKey === r.code ? (
-                    <span className="text-xs text-blue-500">打开中…</span>
+                    <span className="text-xs text-brand">打开中…</span>
                   ) : r.price != null ? (
                     <>
                       <div className="tabular-nums">
@@ -411,7 +411,7 @@ export default function SearchClient() {
                       )}
                     </>
                   ) : (
-                    <span className="text-xs text-zinc-300">--</span>
+                    <span className="text-xs text-muted/60">--</span>
                   )}
                 </div>
               </button>
@@ -426,17 +426,17 @@ export default function SearchClient() {
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1}
-              className="rounded border border-zinc-300 px-3 py-1 text-xs disabled:opacity-40 hover:bg-zinc-50"
+              className="rounded border border-line px-3 py-1 text-xs disabled:opacity-40 hover:bg-page"
             >
               上一页
             </button>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-muted">
               第 {page} / {browsePages} 页 · 共 {browseTotal} 条
             </span>
             <button
               onClick={() => setPage((p) => Math.min(browsePages, p + 1))}
               disabled={page >= browsePages}
-              className="rounded border border-zinc-300 px-3 py-1 text-xs disabled:opacity-40 hover:bg-zinc-50"
+              className="rounded border border-line px-3 py-1 text-xs disabled:opacity-40 hover:bg-page"
             >
               下一页
             </button>

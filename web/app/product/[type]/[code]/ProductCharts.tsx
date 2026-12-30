@@ -367,7 +367,7 @@ export default function ProductCharts({
   }, [option]);
 
   const pctClass = (v: number) =>
-    v > 0 ? "text-red-600" : v < 0 ? "text-green-600" : "text-zinc-500";
+    v > 0 ? "text-red-600" : v < 0 ? "text-green-600" : "text-muted";
   const pctText = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 
   const phaseEvents = (p: Phase): string[] => {
@@ -381,7 +381,7 @@ export default function ProductCharts({
   return (
     <section className="mt-6">
       {/* ③ 主图区 */}
-      <div className="rounded-xl border border-zinc-200 bg-white p-4">
+      <div className="rounded-xl border border-line bg-white p-4">
         <div className="flex flex-wrap items-center gap-2">
           {PRESETS.map((p) => (
             <button
@@ -390,53 +390,53 @@ export default function ProductCharts({
               disabled={pending}
               className={`rounded px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
                 rangeKey === p.key
-                  ? "bg-blue-600 text-white"
-                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+                  ? "bg-brand text-white"
+                  : "bg-page text-muted hover:bg-line"
               }`}
             >
               {p.label}
             </button>
           ))}
-          <span className="ml-2 flex items-center gap-1 text-xs text-zinc-500">
+          <span className="ml-2 flex items-center gap-1 text-xs text-muted">
             <input
               type="date"
               value={custom.start}
               onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))}
-              className="rounded border border-zinc-200 px-1.5 py-1"
+              className="rounded border border-line px-1.5 py-1"
             />
             <span>~</span>
             <input
               type="date"
               value={custom.end}
               onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))}
-              className="rounded border border-zinc-200 px-1.5 py-1"
+              className="rounded border border-line px-1.5 py-1"
             />
             <button
               onClick={applyCustom}
               disabled={pending || !custom.start || !custom.end}
-              className="rounded bg-zinc-800 px-2 py-1 text-white disabled:opacity-50"
+              className="rounded bg-brand px-2 py-1 text-white disabled:opacity-50"
             >
               应用
             </button>
           </span>
-          <span className="ml-auto flex items-center gap-1 text-xs text-zinc-500">
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted">
             <input
               value={compareInput}
               onChange={(e) => setCompareInput(e.target.value)}
               placeholder="对比代码"
-              className="w-24 rounded border border-zinc-200 px-1.5 py-1"
+              className="w-24 rounded border border-line px-1.5 py-1"
             />
             <button
               onClick={addCompare}
               disabled={pending || !compareInput.trim()}
-              className="rounded border border-zinc-300 px-2 py-1 hover:bg-zinc-50 disabled:opacity-50"
+              className="rounded border border-line px-2 py-1 hover:bg-page disabled:opacity-50"
             >
               叠加对比
             </button>
             {compare && (
               <button
                 onClick={() => setCompare(null)}
-                className="rounded border border-zinc-300 px-2 py-1 hover:bg-zinc-50"
+                className="rounded border border-line px-2 py-1 hover:bg-page"
               >
                 移除 {compare.code}
               </button>
@@ -447,13 +447,13 @@ export default function ProductCharts({
         <div className="relative mt-3">
           <div ref={chartRef} className="h-[400px] w-full" />
           {(pending || (!chartReady && kline.candles.length > 0)) && (
-            <div className="absolute inset-0 flex items-center justify-center bg-white/70 text-sm text-zinc-500">
+            <div className="absolute inset-0 flex items-center justify-center bg-white/70 text-sm text-muted">
               {pending ? "图表数据加载中…" : "图表渲染中…"}
             </div>
           )}
           {kline.candles.length === 0 && !pending && (
             <div
-              className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-zinc-400"
+              className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted/80"
               // #60 丁：成因同时落一个机器可读位；屏上那句只是它的一个渲染（不上屏给终端用户看数）
               data-kline-empty-cause={
                 kline.note ? (klineEmptyCause(kline.note) ?? "unclassified") : "none"
@@ -465,7 +465,7 @@ export default function ProductCharts({
           )}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-zinc-400">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-muted/80">
           <span>数据来源：{kline.source}
             {kline.valueOnly
               ? "（该品种仅收盘值序列）"
@@ -485,8 +485,8 @@ export default function ProductCharts({
       </div>
 
       {/* ④ 变化解读区 */}
-      <div className="mt-4 rounded-xl border border-zinc-200 bg-white p-4">
-        <h2 className="text-sm font-medium text-zinc-800">
+      <div className="mt-4 rounded-xl border border-line bg-white p-4">
+        <h2 className="text-sm font-medium text-ink">
           变化解读（所选区间 {phases.length} 个阶段）
         </h2>
         {events.degraded && (
@@ -499,17 +499,17 @@ export default function ProductCharts({
         )}
         {/* #75 的 web 那一半（CR9-111）：转债的事件区来自正股——来路要一句，否则会被读成转债公告 */}
         {!events.degraded && events.fromStock && (
-          <p className="mt-1 text-xs text-zinc-500" data-testid="events-from">
+          <p className="mt-1 text-xs text-muted" data-testid="events-from">
             {bondEventsFrom(events.fromStock)}
           </p>
         )}
         {phases.length === 0 ? (
-          <p className="mt-2 text-xs text-zinc-400">暂无阶段数据。</p>
+          <p className="mt-2 text-xs text-muted/80">暂无阶段数据。</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-xs">
               <thead>
-                <tr className="whitespace-nowrap text-zinc-400">
+                <tr className="whitespace-nowrap text-muted/80">
                   <th className="py-1.5 pr-4 font-normal">时段</th>
                   <th className="py-1.5 pr-4 font-normal">阶段</th>
                   <th className="py-1.5 pr-4 text-right font-normal">幅度</th>
@@ -527,10 +527,10 @@ export default function ProductCharts({
                   return (
                     <tr
                       key={`${p.startDate}-${i}`}
-                      className="border-t border-zinc-100 align-top"
+                      className="border-t border-line align-top"
                     >
                       <td
-                        className="whitespace-nowrap py-2 pr-4 tabular-nums text-zinc-700"
+                        className="whitespace-nowrap py-2 pr-4 tabular-nums text-ink"
                         title={`${p.startDate} → ${p.endDate}`}
                       >
                         {rangeText}
@@ -556,10 +556,10 @@ export default function ProductCharts({
                       >
                         {pctText(p.changePct)}
                       </td>
-                      <td className="whitespace-nowrap py-2 pr-4 text-right tabular-nums text-zinc-700">
+                      <td className="whitespace-nowrap py-2 pr-4 text-right tabular-nums text-ink">
                         {p.tradingDays} 天
                       </td>
-                      <td className="py-2 text-zinc-500">
+                      <td className="py-2 text-muted">
                         {attr ? (
                           <p
                             className="max-w-[460px] leading-5 line-clamp-2"
@@ -568,7 +568,7 @@ export default function ProductCharts({
                             {attr}
                           </p>
                         ) : (
-                          <span className="text-zinc-300">——</span>
+                          <span className="text-muted/60">——</span>
                         )}
                       </td>
                     </tr>
@@ -578,7 +578,7 @@ export default function ProductCharts({
             </table>
           </div>
         )}
-        <p className="mt-2 text-[11px] text-zinc-400">
+        <p className="mt-2 text-[11px] text-muted/80">
           阶段由摆动点算法自动划分（反转阈值 4%）；事件按日期挂接当日新闻，仅代表时间上的相关性，不构成因果判断。
         </p>
       </div>

@@ -2,7 +2,7 @@
 
 export function Skeleton({ className = "" }: { className?: string }) {
   return (
-    <div className={`animate-pulse rounded bg-zinc-200/70 ${className}`} aria-hidden />
+    <div className={`animate-pulse rounded bg-line ${className}`} aria-hidden />
   );
 }
 
@@ -10,7 +10,7 @@ export function Skeleton({ className = "" }: { className?: string }) {
 export function ResultListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <ul
-      className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white"
+      className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white"
       aria-busy="true"
       aria-label="搜索结果加载中"
     >
@@ -50,7 +50,7 @@ export function ProductDetailSkeleton() {
         <Skeleton className="h-4 w-16 rounded" />
       </div>
 
-      <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-5">
+      <div className="mt-6 rounded-xl border border-line bg-white p-5">
         <div className="flex items-baseline gap-4">
           <Skeleton className="h-9 w-28" />
           <Skeleton className="h-4 w-16" />
@@ -58,7 +58,7 @@ export function ProductDetailSkeleton() {
         </div>
       </div>
 
-      <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-5">
+      <div className="mt-6 rounded-xl border border-line bg-white p-5">
         <div className="flex items-center gap-3">
           <Skeleton className="h-6 w-16" />
           <Skeleton className="h-6 w-16" />

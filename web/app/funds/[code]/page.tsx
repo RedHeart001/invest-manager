@@ -10,6 +10,7 @@ import {
 import { isFundCode } from "@/lib/fund-facts";
 import { listFundPositions } from "@/lib/fund-positions";
 import type { FundPositionView } from "@/lib/fund-portfolio";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -67,9 +68,22 @@ export default async function FundPage({ params, searchParams }: PageProps) {
     positionsError = `持仓读取失败：${e instanceof Error ? e.message : "未知错误"}；持仓区为空仅表示本次未加载，不代表没有持仓。`;
   }
 
+  let initialWatched: boolean | null = null;
+  try {
+    const watch = await prisma.watchlist.findUnique({
+      where: { type_code: { type: "fund", code } },
+      select: { code: true },
+    });
+    initialWatched = Boolean(watch);
+  } catch {
+    // 关注状态读取失败不遮挡详情；传给客户端 null，由客户端再探测一次。
+    initialWatched = null;
+  }
+
   return (
     <FundDecisionClient
       code={code}
+      initialWatched={initialWatched}
       initialView={view}
       latestSnapshotId={latestSnapshotId}
       positions={positions}

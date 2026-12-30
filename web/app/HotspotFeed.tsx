@@ -73,24 +73,24 @@ function RelatedChips({ related }: { related: DigestRow["related"] }) {
 
   return (
     <div className="mt-3">
-      <p className="text-[11px] text-zinc-400">相关基金（按基金名称关键词匹配，仅作研究线索）</p>
+      <p className="text-[11px] text-muted/80">相关基金（按基金名称关键词匹配，仅作研究线索）</p>
       {funds.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-2">
           {shown.map((p) => (
             <Link
               key={p.code}
               href={`/funds/${p.code}`}
-              className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-700 hover:border-zinc-400 hover:bg-zinc-50"
+              className="rounded border border-line px-2 py-1 text-xs text-ink hover:border-brand/50 hover:bg-page"
             >
               {p.name}
-              <span className="ml-1 text-zinc-400">{p.code}</span>
+              <span className="ml-1 text-muted/80">{p.code}</span>
             </Link>
           ))}
           {extra > 0 && (
             <button
               type="button"
               onClick={() => setOpen((v) => !v)}
-              className="rounded border border-dashed border-zinc-300 px-2 py-1 text-xs text-zinc-500 hover:border-zinc-500 hover:text-zinc-800"
+              className="rounded border border-dashed border-line px-2 py-1 text-xs text-muted hover:border-brand hover:text-ink"
             >
               {open ? "收起" : `+${extra} 更多`}
             </button>
@@ -358,11 +358,11 @@ export default function HotspotFeed({
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         <span className="flex items-center gap-1.5">
           <span
             className={`inline-block h-2 w-2 rounded-full ${
-              connected ? "bg-green-500" : "bg-zinc-300"
+              connected ? "bg-green-500" : "bg-line"
             }`}
           />
           {connected ? "实时推送已连接" : "实时推送未连接（自动重连中）"}
@@ -373,14 +373,14 @@ export default function HotspotFeed({
           <button
             onClick={refresh}
             disabled={pending || triggering}
-            className="rounded border border-zinc-300 px-3 py-1 hover:bg-zinc-50 disabled:opacity-50"
+            className="rounded border border-line px-3 py-1 hover:bg-page disabled:opacity-50"
           >
             {pending ? "刷新中…" : "刷新"}
           </button>
           <button
             onClick={trigger}
             disabled={pending || triggering}
-            className="rounded bg-zinc-900 px-3 py-1 text-white hover:bg-zinc-700 disabled:opacity-50"
+            className="rounded bg-brand px-3 py-1 text-white hover:bg-brand-hover disabled:opacity-50"
           >
             {triggering ? "抓取中…" : "立即抓取热点"}
           </button>
@@ -388,7 +388,7 @@ export default function HotspotFeed({
       </div>
 
       {batchNotes.length > 0 && (
-        <p className="mt-2 text-[11px] text-zinc-400" title={batchNotes.join(" / ")}>
+        <p className="mt-2 text-[11px] text-muted/80" title={batchNotes.join(" / ")}>
           产出说明：{batchNotes.slice(0, 2).join(" / ")}
           {batchNotes.length > 2 ? ` 等 ${batchNotes.length} 条` : ""}
         </p>
@@ -400,13 +400,13 @@ export default function HotspotFeed({
           aria-live="polite"
           className={`mt-2 rounded-md px-3 py-2 text-xs ${
             triggering
-              ? "bg-zinc-50 text-zinc-700"
+              ? "bg-page text-ink"
               : "bg-amber-50 text-amber-800"
           }`}
         >
           {triggering && (
             <>
-              <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-500 align-middle" />
+              <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-muted align-middle" />
               {triggerNote}（已用时 {elapsedSec} 秒，通常 1–2 分钟）
             </>
           )}
@@ -414,13 +414,13 @@ export default function HotspotFeed({
         </p>
       )}
 
-      {flash && <p className="mt-2 text-xs text-blue-600">{flash}</p>}
+      {flash && <p className="mt-2 text-xs text-brand">{flash}</p>}
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
 
       {rows.length === 0 ? (
-        <div className="mt-6 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-10 text-center">
-          <p className="text-sm text-zinc-500">今日暂无热点数据</p>
-          <p className="mt-2 text-xs text-zinc-400">
+        <div className="mt-6 rounded-xl border border-dashed border-line bg-white/50 p-10 text-center">
+          <p className="text-sm text-muted">今日暂无热点数据</p>
+          <p className="mt-2 text-xs text-muted/80">
             点击「立即抓取热点」手动触发（自动任务：工作日盘前 08:30 / 盘后 16:30）
           </p>
         </div>
@@ -432,13 +432,13 @@ export default function HotspotFeed({
             return (
             <li
               key={r.id}
-              className="rounded-xl border border-zinc-200 bg-white p-5"
+              className="rounded-xl border border-line bg-white p-5"
             >
               <div className="flex items-start justify-between gap-3">
-                <h2 className="text-base font-semibold tracking-tight text-zinc-900">
+                <h2 className="text-base font-semibold tracking-tight text-ink">
                   {r.title}
                 </h2>
-                <div className="shrink-0 text-right text-[11px] text-zinc-400">
+                <div className="shrink-0 text-right text-[11px] text-muted/80">
                   <div>{beijingTimeOf(r.createdAt)}</div>
                   <div>
                     {sourceText(r.newsSources)} ·{" "}
@@ -448,7 +448,7 @@ export default function HotspotFeed({
               </div>
 
               {r.summary && (
-                <p className="mt-2 text-sm leading-relaxed text-zinc-600">{r.summary}</p>
+                <p className="mt-2 text-sm leading-relaxed text-muted">{r.summary}</p>
               )}
 
               {r.boardTags.length > 0 && (
@@ -457,7 +457,7 @@ export default function HotspotFeed({
                     <Link
                       key={t}
                       href={`/search?q=${encodeURIComponent(t)}`}
-                      className="rounded bg-blue-50 px-2 py-0.5 text-xs text-blue-600 hover:bg-blue-100"
+                      className="rounded bg-brand-soft px-2 py-0.5 text-xs text-brand hover:bg-brand-soft"
                     >
                       {t}
                     </Link>
@@ -471,7 +471,7 @@ export default function HotspotFeed({
                 {funds.length > 0 ? (
                   <Link
                     href={buildHotspotChatHref(r)}
-                    className="rounded bg-zinc-900 px-3 py-1 font-medium text-white hover:bg-zinc-700"
+                    className="rounded bg-brand px-3 py-1 font-medium text-white hover:bg-brand-hover"
                   >
                     {/* CR8-2（2026-09-30）曾定档「只改名、接口与跳转一律不动」；2026-11-02
                         主人新字（PLAN R19）推翻其中跳转半句：改跳 /chat?prompt=（热点标题＋摘要），
@@ -482,7 +482,7 @@ export default function HotspotFeed({
                   <button
                     disabled
                     title="暂未匹配到相关基金"
-                    className="rounded bg-zinc-100 px-3 py-1 text-zinc-400"
+                    className="rounded bg-page px-3 py-1 text-muted/80"
                   >
                     暂未匹配到相关基金
                   </button>
@@ -496,7 +496,7 @@ export default function HotspotFeed({
                   存量行没有标题（老契约只存 URL）⇒ 回退显示「原文」，不是回归。 */}
               {r.sourceUrls.filter((s) => isSafeUrl(s.url)).length > 0 && (
                 <div className="mt-3">
-                  <p className="text-[11px] text-zinc-400">相关文章</p>
+                  <p className="text-[11px] text-muted/80">相关文章</p>
                   <ul className="mt-1.5 space-y-1">
                     {r.sourceUrls
                       .filter((s) => isSafeUrl(s.url))
@@ -508,7 +508,7 @@ export default function HotspotFeed({
                             target="_blank"
                             rel="noreferrer"
                             title={s.title || s.url}
-                            className="block truncate text-xs text-blue-600 hover:underline"
+                            className="block truncate text-xs text-brand hover:underline"
                           >
                             {s.title || "原文"}
                           </a>

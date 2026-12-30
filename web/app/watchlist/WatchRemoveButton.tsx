@@ -46,7 +46,7 @@ export default function WatchRemoveButton({ type, code }: { type: string; code: 
         onClick={() => void remove()}
         disabled={pending}
         aria-label={`从自选移除 ${code}`}
-        className="rounded-lg border border-zinc-300 px-2.5 py-1 text-xs text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-50"
+        className="rounded-lg border border-line px-2.5 py-1 text-xs text-muted transition hover:bg-page disabled:opacity-50"
       >
         {pending ? "移除中…" : "移除"}
       </button>

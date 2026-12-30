@@ -1,20 +1,41 @@
 # 修复账本（FIX-LEDGER）
 
-> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为智能搜索基金专用收口、正式 Web 重建验收与文档同步；上一轮基金残余边界修复保留为历史证据。
+> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为 2026-12-30 晚首页紧凑热点、独立自选基金／评估记录、基金详情与智能助手优化、基金关联热点恢复、全站 B 站风格重设计及 Web 重建验收；上一轮智能搜索基金专用收口保留为历史证据。
 
 ## 当前状态
 
-- **日期与基线**：2026-12-30 凌晨 +08；分支 `dev`，代码基线 `f7ab58a`（基金残余边界修复交付），更早历史提交保留；本轮智能搜索收口、验证、重建及提交结果见 `git log`。
-- **主功能**：个人基金研究／决策辅助主链路已交付并装载：基金工作台、`/funds/[code]` 评估详情、基金事实评估快照、手动持仓、基金专用四工具与档案接入、基金技能；同日晚间修复七项体验／可靠性缺陷并装载。夜间复核实网与真实 LLM 边界，修复看门狗慢线程名额、东财空表误计失败、工具大载荷误删核心字段三项缺陷并装载。12-30 凌晨将智能搜索 `/search` 收口为只展示基金并统一进入 `/funds/<code>`，共享 `/api/search`、Hotspot 实现／接口／调度入口及旧页面保留，详见本章。仍只支持原范围；真实费率／税费、账号鉴权是未实施范围而非待修缺陷。
+- **日期与基线**：2026-12-30 晚 +08；分支 `dev`，本轮基于 `a591df2` 实施（12-30 下午基金详情与智能助手优化交付），提交见 `git log`；更早历史提交保留。
+- **主功能**：个人基金研究／决策辅助主链路已交付并装载；首期支持场外开放式股票型／混合型／指数型（含 ETF 联接）／债券型评价，货币基金仅展示，事实评估与个人适配分开、缺数据显式缺口、手动持仓不自动同步或交易。2026-12-30 晚完成首页与全站重构：首页改为紧凑近期热点摘要（最多 6 条，不渲染完整 HotspotFeed、不自动抓取），`/hotspots` 保留完整热点页及基金产品关联（仅 `/funds/<code>`）；新增独立 `/watchlist`（基金关注＋手动持仓）与 `/evaluations`（同基金归并、历史可深链）；基金详情首屏改为两卡与分区导航，智能助手改双栏并保留历史；全站统一 B 站风格。旧 `/news`、旧资产页与共享 `/api/search` 保留，非基金自选保留库不展示。真实费率／税费与账号鉴权仍是未实施范围而非待修缺陷。
 - **数据库**：Prisma 迁移 **17** 个；`FundEvaluation` 新增非空 `verifiedAt`（迁移 `20261229220000_fund_snapshot_verified_at`，旧行回填 createdAt、createdAt 不变，保留 `(code,methodologyVersion,inputHash)` 唯一并新增 `(code,verifiedAt)` 索引）；`FundPosition` 不变（`code` 唯一）。本机 `dev.db` 已 deploy，正式库迁移 17 已成功应用且 `integrity_check=ok`。
-- **正式运行（02:04 现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy；Web 已重建为智能搜索收口版本（启于 18:02:17Z，新 ID `c721745c14fc50be52576a8593a71200de755ee3497d9a6220cf5aa9e13f4eaa`），DS 未重建（仍启于 16:04:20Z，ID `84f29da7ad56dabbeb3aa151bb982add2148ff09c00d827a43860c64c37008f3`）；镜像标签沿用 Web=`hotspot-1219-cand`、DS=`catchup-1226-cand`，**标签不代表代码日期**。迁移 17、无待应用迁移；02:00 的定时同步被 Web 重建打断，未擅自重试，详见本轮章节。
+- **正式运行（2026-12-30 晚现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy；Web 已重建为首页／全站重构版本（启于 2026-12-30T10:48:38Z，新 ID `db11a585e3f7b5683f578ad1508aa73fdddca329c364625bb781a2f9e8209b9e`），DS 未重建（仍启于 2026-12-30T09:56:06Z，ID `4106832840bd379a2ea060a4e0a0fce5791fa972df4e35f7d32204c7917d2784`）；镜像标签沿用 Web=`hotspot-1219-cand`、DS=`catchup-1226-cand`，**标签不代表代码日期**。迁移 17、无待应用迁移；真实 `/api/health` 200、status ok、db ok。02:00 定时同步被旧 Web 重建打断的历史记录保留，本轮未擅自重试或触发同步。
 - **回滚镜像（`pre-fund-fix-1229`）**：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16）。
 - **暴露面**：Web 仅在 `127.0.0.1:3000` 监听并经 Tailscale serve（tailnet only）暴露；DS 只在 Compose 内 `expose 8000`，未发布到宿主机；可选 MCP profile 未启动。
-- **正式数据现值（02:04 现查）**：真实库仅保留 110022 的 **6 行**评估（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`、无缺口，5 条 partial 只为历史快照，不作为当前复用对象。`FundPosition` 仍 **0 行**；`UserProfile` 仍只有 1 条既有默认档案，不代表用户已确认期限／风险／回撤。本轮真实点击向 `SearchClickLog` 写入 1 行（query=110022、type=fund、code=110022）；未改写评估／持仓／档案。
+- **正式数据现值（本轮验收后只读查询）**：真实库保留 110022 的 **6 行**评估（`ok` 1、`partial` 5）；最新 `cmy8rvhpg0005ln3clf00ew7n` 为 `ok`，5 条 partial 仅为历史快照。`FundPosition` **0 行**；`UserProfile` 1 条既有默认档案；`Watchlist` 2 行且均为基金（018392、009051）；`SearchClickLog` 10 行。本轮未调用评估／抓取／LLM，未写库或删库；上述为只读现值，不把既有 2 条基金自选当作本轮写入。
 - **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：升级前 `docker compose exec -T data-service python -m scripts.backup_db` 成功，生成 `dev-20261229-215312.db`（85,135,360 bytes，容器 `/backup/` 对应宿主机 `backups/`，gitignored），`integrity_check=ok`，内容为迁移 16 的升级前快照。早先 09:11 备份与 12-30 03:30 定时不变；恢复旧镜像时不能把已迁移 17 的库直接配旧 schema，需按运维手册同时恢复匹配备份。
-- **本轮验证**：最终离线门禁 `gate1-249` 全绿，精确读数见「2026-12-30 凌晨 智能搜索基金专用收口」；此前 `gate1-247` 是上一轮夜间修复门禁，`gate1-248` 是本轮账本／进度同步前中间读数，均不冒充最终状态。
+- **本轮验证**：最终离线门禁 `gate1-254` 全绿：`tsc --noEmit` 0 错误、Vitest **1465/1465（133 文件）**、DS 离线 **49 套 1953/1953**、docs NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0；回执在 `data-service/runtime/`。真实浏览器与只读库读数见「2026-12-30 晚 首页重构、基金关联热点与全站界面重设计（已装载）」。此前 `gate1-253` 为文档收尾前中间读数（docs NEW=1），不冒充最终状态。
 
 ## 2026-12-30 凌晨 智能搜索基金专用收口（已装载）
+
+## 2026-12-30 晚 首页重构、基金关联热点与全站界面重设计（已装载）
+
+用户要求（m03954；并行延续 m03276／m03380）：取消基金工作台作为默认首页，首页只保留近期热点摘要；自选与持仓合并为独立自选基金；最近评估记录独立；恢复基金关联热点并保留完整热点页；基金详情页重做可读性；参考 B 站网页风格重设计全站 UI。批准计划 m04025。本轮不改数据库 schema／迁移、data-service、评估算法、LLM、费率税费、账号鉴权或调度，不自动交易；旧资产页、`/news` 与共享 `/api/search` 保留可达。
+
+### 实现与范围
+
+1. **首页与热点**：`web/app/page.tsx` 改为“今天市场在关心什么？”紧凑首页，取最近 30 条显示 6 条摘要，只有“完整热点页”入口；不渲染 `HotspotFeed`、不建立 SSE、不在首页触发抓取或同步。`/hotspots` 保留完整 `HotspotFeed`（SSE、刷新、抓取、相关基金、相关文章）并统一外观；热点关联只指向基金详情 `/funds/<code>`，无匹配显示“暂未匹配到相关基金”。未改 Hotspot 接口、调度、数据或 `/news`。
+2. **自选基金**：新增 `/watchlist`（`web/app/watchlist/page.tsx`、`FundWatchlistClient.tsx`）与 `web/lib/fund-watchlist.ts`，把基金关注与手动 `FundPosition` 合并在一个页面：基金关注行可看行情与移除，手动持仓区保留新增／修改／删除；行情缺失明确显示“行情缺失”，不伪装为 0。旧非基金自选只在库中保留，不展示、不迁移、不删除。`WatchButton` 新增服务端传入的 `initialWatched`（查询失败为 `null`，不误判），基金详情可加／取消自选，失败不翻转状态。
+3. **评估记录**：新增 `/evaluations` 与 `web/lib/fund-evaluation-groups.ts`，最多读取最近 50 条 `FundEvaluation`，按基金代码归并后展示基金数／记录数、最近一次评估入口与可展开的历史核验列表；历史项深链 `?snapshot=<id>` 查看原始记录，不删除、不合并、不改写评估。
+4. **基金详情与智能助手**：`/funds/[code]`（`FundDecisionClient.tsx`）首屏改为“先看这两件事”两卡（公开资料是否够用／与你的条件是否匹配），加本页分区导航、近 1 年／近 3 年／成立来切换、评估依据折叠区、历史快照提示与无记录空态；旧口径混期行业数据继续显示警告并隐藏占比。`/chat`（`ChatUI.tsx`）改为桌面上左会话历史／右对话双栏、移动端上下排列，空会话给三个基金示例，保留流式回复、历史会话与不构成投资建议声明。
+5. **全站视觉与导航**：`globals.css` 引入 B 站蓝 `#00aeec`／粉 `#fb7299` token 与统一卡片、按钮、标签、空态；`layout.tsx`／`Nav.tsx` 一级入口改为 首页／近期热点／自选基金／评估记录／基金库／智能助手／个人档案，移动端导航横向滚动；`PageBack`、`Skeleton`、各页 loading、`news`、`product`、`search`、`settings/profile` 等统一风格。保留 A 股红涨绿跌与既有语义化结构；不改业务取数逻辑。
+
+### 验证与装载
+
+- **测试与门禁**：最终离线门禁 `gate1-254` 全绿：`tsc --noEmit` 0 错误，Vitest **1465/1465（133 文件）**，DS 离线 **49 套 1953/1953**，docs 基线对账 NEW=0／KNOWN=0/0，selftest PASS（46 判据），断链 0；回执 `data-service/runtime/gate1-254-1230-1855.out`。新增／更新测试覆盖首页、热点、自选基金及合并 helper、评估记录归并、基金详情、自选按钮、导航等。
+- **正式重建**：仅重建 Web（`docker compose build web`），新镜像 ID `db11a585e3f7b5683f578ad1508aa73fdddca329c364625bb781a2f9e8209b9e`（tag 仍为 `hotspot-1219-cand`），容器启动于 2026-12-30T10:48:38Z，running／healthy；data-service 未重建（镜像 `4106832840bd379a2ea060a4e0a0fce5791fa972df4e35f7d32204c7917d2784`），running／healthy。迁移 17 且无待应用迁移；真实 `/api/health` 200、status ok、db ok。
+- **真实浏览器**（Chrome headless，1440×1200 桌面 10 页、390×844 移动 7 页）：首页只显示 6 条摘要且无 SSE／抓取；`/hotspots` 显示 78 个去重 `/funds/<code>` 链接、0 个产品／股票链接；`/watchlist` 显示 2 只基金与合并持仓区；`/evaluations` 显示“最近 6 条 · 1 只基金”，展开可见 5 条历史快照；`/funds/110022` 两卡、分区导航、窗口切换与旧快照提示正常；`/search` 无分类按钮、共 31232 条基金；`/chat` 空态示例与布局正常；`/settings/profile`、`/news`、`/product/fund/110022` 保留且统一外观。桌面 `scrollWidth=innerWidth=1440`，移动均为 390，无横向溢出；控制台／网络除既有 `favicon.ico` 404 外无报错。
+- **降级与边界**：`/watchlist` 当前两只基金行情由 data-service 返回 200 但上游无行情，页面显示“行情缺失”；旧 `/product/fund/110022` 的实时行情刷新在 5 秒预算内未返回，页面显式提示超时且不阻塞静态披露内容。这是既有上游降级行为，本轮未改取数、未宣称上游行情可用。
+- **未改边界**：未改 data-service、schema／迁移、评估算法、LLM、真实费率税费、账号鉴权或自动交易；旧非基金自选保留不展示；共享 `/api/search`、旧资产页与 `/news` 仍可达。本轮不宣称已认证真实费率税费、账号鉴权、真实 LLM 全场景或所有基金类型拓扑；历史 `daily-2026-12-30` 同步中断记录保留在 12-30 凌晨章节，本轮未重试或手动触发同步。
+
 
 用户明确要求不因搜索收口屏蔽首页热点，且智能搜索只保留基金（原界面列有 7 个分类，见历史会话 m02984／m02986）；批准的计划（m03047）只收窄 `/search` 与对应调用，保留首页热点与 `HotspotFeed`、热点接口／调度／入口及 `/news` 等历史兼容页，不删除、不移动、不屏蔽，也不新增或迁入基金工作台。共享 `/api/search` 与 browse/search 库继续全类型，供 MCP、历史脚本和旧页面兼容；本任务不改 data-service、数据库 schema、鉴权、LLM 或旧的资产页。
 

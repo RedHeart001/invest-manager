@@ -16,7 +16,7 @@ export const FROM_LABEL: Record<FromKey, string> = {
   search: "搜索",
   home: "首页",
   chat: "智能助手",
-  watchlist: "自选",
+  watchlist: "自选基金",
   news: "资讯",
 };
 

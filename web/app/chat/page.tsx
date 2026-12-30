@@ -13,9 +13,10 @@ export default async function ChatPage({
   const raw = params.prompt;
   const prompt = typeof raw === "string" ? raw : (raw?.[0] ?? "");
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-      <h1 className="text-2xl font-bold tracking-tight">智能助手</h1>
-      <p className="mt-1 text-sm text-zinc-500">
+    <main className="ui-page">
+      <p className="text-xs font-semibold tracking-[0.16em] text-brand">我的基金</p>
+      <h1 className="ui-title mt-1">智能助手</h1>
+      <p className="ui-subtitle">
         查基金数据、重仓与热点线索（L1 工具）；回答基于真实数据，不构成投资建议
       </p>
 
@@ -23,7 +24,7 @@ export default async function ChatPage({
         <ChatUI initialInput={prompt || undefined} />
       </div>
 
-      <p className="mt-6 text-xs text-zinc-400">
+      <p className="mt-6 text-xs text-muted/80">
         助手回复由 AI 生成，行情数据来自外部数据源（可能延迟）；内容仅供参考，不构成投资建议。
       </p>
     </main>

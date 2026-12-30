@@ -53,7 +53,7 @@ describe("近期热点完整页 /hotspots", () => {
     expect(out).toContain("<h1");
     expect(out).toContain("近期热点");
     expect(out).toContain('href="/"');
-    expect(out).toContain("返回基金工作台");
+    expect(out).toContain("返回首页");
     expect(out).toContain(
       "从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。",
     );
@@ -87,7 +87,7 @@ describe("近期热点完整页 /hotspots", () => {
     expect(out).toContain("近期热点读取失败：db down");
     expect(out).not.toContain("data-hotspot-feed");
     expect(out).toContain("从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。");
-    expect(out).toContain("返回基金工作台");
+    expect(out).toContain("返回首页");
   });
 
   it("非 Error 异常使用兜底文案", async () => {

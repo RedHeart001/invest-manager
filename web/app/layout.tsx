@@ -6,7 +6,7 @@ import Nav from "./components/Nav";
 
 export const metadata: Metadata = {
   title: "Invest Manager",
-  description: "个人投资理财助手",
+  description: "个人基金研究与决策辅助",
 };
 
 export default function RootLayout({
@@ -16,20 +16,19 @@ export default function RootLayout({
 }) {
   return (
     <html lang="zh-CN">
-      <body className="min-h-screen bg-zinc-50 text-zinc-900 antialiased">
-        {/* CR8-4：一级导航固定在顶部——长卡片流下不再丢失入口。
-            实测前置干净：全仓 web/app 无其它 sticky/fixed/z-*（无层叠冲突），
-            header 祖先（html/body）无 overflow。
-            连带回归已由 ResearchPanel 的 scroll-mt-24 补偿（#research 锚点跳转）。
-            阴影先用 always-on shadow-sm：要"只在滚动后出阴影"得把 header 挪进客户端组件。 */}
-        <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white shadow-sm">
-          {/* Nav 现在读 `useSearchParams`（来路驱动高亮）⇒ 必须有 Suspense 边界，
-              否则整棵布局树退出静态渲染。 */}
-          <Suspense fallback={null}>
+      <body className="flex min-h-screen flex-col bg-page text-ink antialiased">
+        <header className="sticky top-0 z-40 border-b border-line bg-white/95 shadow-[0_2px_8px_rgba(24,25,28,0.04)] backdrop-blur">
+          <Suspense fallback={<div className="h-[64px]" />}>
             <Nav />
           </Suspense>
         </header>
-        {children}
+        <div className="flex-1">{children}</div>
+        <footer className="border-t border-line bg-white">
+          <div className="mx-auto flex max-w-[1280px] flex-col gap-1 px-4 py-5 text-xs leading-5 text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <span>Invest Manager · 个人基金研究与决策辅助</span>
+            <span>数据来自公开来源，可能延迟；仅供研究参考，不构成投资建议，不自动交易。</span>
+          </div>
+        </footer>
       </body>
     </html>
   );
