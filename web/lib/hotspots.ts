@@ -9,6 +9,8 @@ import {
   relatedFundsFor,
   type FundCandidate,
 } from "./hotspot-funds";
+import { compareHotspotMessageTime, shiftIsoDate } from "./hotspot-window";
+import { beijingToday } from "./time";
 
 export type RelatedProduct = {
   type: string;
@@ -19,7 +21,7 @@ export type RelatedProduct = {
 
 /** CR8-3：来源链接从"裸 URL"升级为 `{url,title}`——标题在 ds 打分环节本就存在
  *  （`pipeline.py:_topic_urls`），旧契约在返回时丢掉，前端无从渲染。 */
-export type SourceRef = { url: string; title: string };
+export type SourceRef = { url: string; title: string; publishedAt?: string | null };
 
 /**
  * 归一化新闻源（OPT-2 刀 1：`newsSource` 单值 → `newsSources` 数组）。三种形态都要认：
@@ -59,9 +61,12 @@ export function toSourceRefs(raw: unknown): SourceRef[] {
     if (typeof it === "string") {
       if (it) out.push({ url: it, title: "" });
     } else if (it && typeof it === "object") {
-      const o = it as { url?: unknown; title?: unknown };
+      const o = it as { url?: unknown; title?: unknown; publishedAt?: unknown };
       if (typeof o.url === "string" && o.url) {
-        out.push({ url: o.url, title: typeof o.title === "string" ? o.title : "" });
+        const ref: SourceRef = { url: o.url, title: typeof o.title === "string" ? o.title : "" };
+        const publishedAt = normalizePublishedAtIso(o.publishedAt);
+        if (publishedAt) ref.publishedAt = publishedAt;
+        out.push(ref);
       }
     }
   }
@@ -81,6 +86,8 @@ export type DigestRow = {
   engine: string | null;
   degraded: boolean;
   note: string | null;
+  /** 匹配新闻的最新有效消息时间（ISO）；无有效消息时间/旧行未回填时为 null。 */
+  publishedAt: string | null;
   createdAt: string;
 };
 
@@ -95,6 +102,18 @@ function safeJson<T>(raw: string | null, fallback: T): T {
 
 function dayStart(iso: string): Date {
   return new Date(`${iso}T00:00:00.000Z`);
+}
+
+/** 合法非空时间字符串 → 规范化 ISO；其余返回 null（旧行不推断）。 */
+function normalizePublishedAtIso(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const t = Date.parse(raw);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+function normalizePublishedAt(raw: unknown): Date | null {
+  const iso = normalizePublishedAtIso(raw);
+  return iso ? new Date(iso) : null;
 }
 
 /** Prisma 唯一约束冲突（P2002）判定 */
@@ -114,6 +133,7 @@ type DigestDbRow = {
   engine: string | null;
   degraded: boolean | null;
   note: string | null;
+  publishedAt?: Date | null;
   createdAt: Date;
 };
 
@@ -132,6 +152,7 @@ export function toDigestRow(r: DigestDbRow): DigestRow {
     engine: r.engine,
     degraded: Boolean(r.degraded),
     note: r.note,
+    publishedAt: r.publishedAt ? r.publishedAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
   };
 }
@@ -141,24 +162,45 @@ export function toDigestRow(r: DigestDbRow): DigestRow {
  *  `date` 返回值为最新一行的日期（无数据 null），供 SSE 跨日判断与接口兼容。 */
 export async function listDigests(opts: {
   date?: string | null;
+  days?: number;
   limit?: number;
+  /** created：按入库时间倒序（默认，兼容旧调用）；message：按消息时间倒序后截取。 */
+  order?: "created" | "message";
 }): Promise<{ date: string | null; rows: DigestRow[] }> {
-  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
+  // 热点页一次读取滚动 7 天窗口；上限放宽到 200 以免窗口内较早日期被静默截断，其他调用默认仍为 30。
+  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 200);
   const dateIso = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : null;
-
-  const rows = dateIso
-    ? await prisma.hotspotDigest.findMany({
-        where: { date: dayStart(dateIso) },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: limit,
-      })
-    : await prisma.hotspotDigest.findMany({
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: limit,
-      });
+  const days =
+    opts.days !== undefined && Number.isFinite(opts.days)
+      ? Math.min(Math.max(Math.trunc(opts.days), 1), 30)
+      : null;
+  const where = dateIso
+    ? { date: dayStart(dateIso) }
+    : days !== null
+      ? (() => {
+          const today = beijingToday();
+          return {
+            date: {
+              gte: dayStart(shiftIsoDate(today, -(days - 1))),
+              lte: dayStart(today),
+            },
+          };
+        })()
+      : undefined;
+  const byMessage = opts.order === "message";
+  const rows = await prisma.hotspotDigest.findMany({
+    where,
+    ...(byMessage ? {} : { orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }], take: limit }),
+  });
+  const mapped = rows.map(toDigestRow);
+  if (byMessage) mapped.sort(compareHotspotMessageTime);
+  const visible = byMessage ? mapped.slice(0, limit) : mapped;
   const latestDate =
-    dateIso ?? (rows.length > 0 ? rows[0].date.toISOString().slice(0, 10) : null);
-  return { date: latestDate, rows: rows.map(toDigestRow) };
+    dateIso ??
+    (mapped.length > 0
+      ? mapped.reduce((max, r) => (r.date > max ? r.date : max), mapped[0].date)
+      : null);
+  return { date: latestDate, rows: visible };
 }
 
 export async function countDigests(dateIso: string): Promise<number> {
@@ -170,6 +212,7 @@ export type IngestItem = {
   summary?: string;
   boardTags?: string[];
   sourceUrls?: unknown;
+  publishedAt?: unknown;
   /** DS 旧契约仍会携带；落库一律忽略，只按受控主题规则重算基金。 */
   relatedCodes?: RelatedProduct[];
 };
@@ -249,6 +292,7 @@ export async function ingestDigests(
           boardTags: JSON.stringify(boardTags),
           sourceUrls: JSON.stringify(toSourceRefs(item.sourceUrls ?? []).slice(0, 5)),
           relatedCodes: JSON.stringify(related),
+          publishedAt: normalizePublishedAt(item.publishedAt),
           // OPT-2：一个数组落到那一列的 JSON 文本里（`String?` 不改 ⇒ 无 migration）；
           // 空清单落 null，而不是 "[]"——否则读侧要再分一次"没有源"与"源列表为空"。
           newsSource: newsSourcesJson,

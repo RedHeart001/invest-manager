@@ -49,10 +49,12 @@ model HotspotDigest {
   engine       String? // P3：结构化引擎（llm/keyword/none）
   degraded     Boolean? // P3：是否降级产出（界面显式标注）
   note         String? // P3：降级/缺口说明
+  publishedAt  DateTime? // 主题匹配新闻的最新有效消息时间；旧行 null 不回填
   createdAt    DateTime @default(now())
 
   @@unique([date, title])
   @@index([date])
+  @@index([date, publishedAt])
 }
 
 // 深度研报（M5 TradingAgents 产出）

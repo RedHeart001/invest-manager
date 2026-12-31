@@ -105,4 +105,24 @@ describe("决策与档案边界", () => {
     const c = cases.find((x) => x.promptContract)!;
     for (const s of c.requirePrompt ?? []) expect(BASE_SYSTEM_PROMPT).toContain(s);
   });
+
+  it("呈现契约：先回答、克制分段、数字口径与末尾数据口径", () => {
+    for (const s of [
+      "呈现契约：",
+      "先直接回答",
+      "最多用 3～4 个短标题分段",
+      "段落控制在 1～2 句",
+      "列表只用一层、不嵌套",
+      "只有比较 3 个及以上对象时才用表格",
+      "正文不输出工具返回的 JSON、内部字段名",
+      "数据口径",
+      "/funds/<code>?snapshot=<id>",
+      "asOf",
+      "同一个数字不在正文与结论中重复出现",
+      "引用数字必须带口径",
+      "保留快照、主要反证、数据缺口、免责声明与不可信网页边界",
+    ]) {
+      expect(BASE_SYSTEM_PROMPT).toContain(s);
+    }
+  });
 });

@@ -43,75 +43,112 @@ const TOOL_LABEL: Record<string, string> = {
   load_skill: "加载技能指引",
 };
 
-// Markdown 渲染样式：与通栏内容配合，标题/列表/引用/代码/表格层级清晰
+// Markdown 渲染样式：克制排版——统一标题/段距/列表，表头浅底、数字列右对齐等宽、长链接可换行
+function plainText(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(plainText).join("");
+  if (node && typeof node === "object" && "props" in node) {
+    const props = (node as { props?: { children?: React.ReactNode } }).props;
+    return plainText(props?.children);
+  }
+  return "";
+}
+
+// 纯数字/金额/百分比/带常见单位的数值单元格：右对齐 + 等宽数字
+const NUMERIC_CELL_RE =
+  /^[+-]?[¥￥$]?\d[\d,]*(?:\.\d+)?\s*(?:%|％|倍|bp|BP|元|万元|亿元|万|亿)?$/;
+function isNumericCell(children: React.ReactNode): boolean {
+  const text = plainText(children).trim();
+  return text.length > 0 && NUMERIC_CELL_RE.test(text);
+}
+
 const mdComponents = {
   h1: (props: React.ComponentProps<"h1">) => (
     <h1
-      className="mt-4 mb-2 text-base font-semibold tracking-tight text-ink first:mt-0"
+      className="mt-3.5 mb-1.5 text-base font-semibold leading-snug tracking-tight text-ink first:mt-0"
       {...props}
     />
   ),
   h2: (props: React.ComponentProps<"h2">) => (
     <h2
-      className="mt-4 mb-2 text-[15px] font-semibold tracking-tight text-ink first:mt-0"
+      className="mt-3.5 mb-1.5 text-[15px] font-semibold leading-snug tracking-tight text-ink first:mt-0"
       {...props}
     />
   ),
   h3: (props: React.ComponentProps<"h3">) => (
-    <h3 className="mt-3 mb-1.5 text-sm font-semibold text-ink first:mt-0" {...props} />
+    <h3 className="mt-3 mb-1 text-sm font-semibold leading-snug text-ink first:mt-0" {...props} />
   ),
   p: (props: React.ComponentProps<"p">) => (
-    <p className="my-2 leading-relaxed first:mt-0 last:mb-0" {...props} />
+    <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0" {...props} />
   ),
   ul: (props: React.ComponentProps<"ul">) => (
-    <ul className="my-2 list-disc space-y-1 pl-5 marker:text-muted/80" {...props} />
+    <ul className="my-1.5 list-disc space-y-0.5 pl-5 marker:text-muted/80" {...props} />
   ),
   ol: (props: React.ComponentProps<"ol">) => (
-    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-muted/80" {...props} />
+    <ol className="my-1.5 list-decimal space-y-0.5 pl-5 marker:text-muted/80" {...props} />
   ),
   li: (props: React.ComponentProps<"li">) => (
     <li className="pl-0.5 leading-relaxed [&>p]:my-0" {...props} />
   ),
   blockquote: (props: React.ComponentProps<"blockquote">) => (
     <blockquote
-      className="my-3 rounded-r-lg border-l-2 border-brand/40 bg-page py-2 pl-3 pr-2 text-muted [&>p]:my-0"
+      className="my-2 rounded-r-lg border-l-2 border-brand/40 bg-page py-1.5 pl-3 pr-2 text-muted [&>p]:my-0"
       {...props}
     />
   ),
   code: (props: React.ComponentProps<"code">) => (
     <code
-      className="rounded-md bg-page px-1.5 py-0.5 font-mono text-[12px] text-ink"
+      className="rounded bg-page px-1 py-0.5 font-mono text-[12px] text-ink [overflow-wrap:anywhere]"
       {...props}
     />
   ),
   pre: (props: React.ComponentProps<"pre">) => (
     <pre
-      className="my-3 overflow-x-auto rounded-xl border border-line bg-page p-3 font-mono text-[12px] leading-relaxed text-ink [&>code]:bg-transparent [&>code]:p-0"
+      className="my-2.5 overflow-x-auto rounded-xl border border-line bg-page p-3 font-mono text-[12px] leading-relaxed text-ink [&>code]:break-normal [&>code]:bg-transparent [&>code]:p-0"
       {...props}
     />
   ),
   a: (props: React.ComponentProps<"a">) => (
     <a
-      className="font-medium text-brand underline decoration-blue-200 underline-offset-2 hover:decoration-blue-500"
+      className="font-medium text-brand underline decoration-blue-200 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-blue-500"
       target="_blank"
       rel="noreferrer"
       {...props}
     />
   ),
   table: (props: React.ComponentProps<"table">) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-line">
+    <div className="my-2.5 overflow-x-auto rounded-lg border border-line">
       <table className="w-full border-collapse text-left text-[13px]" {...props} />
     </div>
   ),
-  th: (props: React.ComponentProps<"th">) => (
+  th: ({ align, className, ...props }: React.ComponentProps<"th">) => (
     <th
-      className="whitespace-nowrap border-b border-line bg-page px-3 py-2 text-left font-medium text-muted"
+      align={align}
+      className={
+        "whitespace-nowrap border-b border-line bg-page px-2.5 py-1.5 text-xs font-medium text-muted " +
+        (align === "right" ? "text-right " : align === "center" ? "text-center " : "text-left ") +
+        (className ?? "")
+      }
       {...props}
     />
   ),
-  td: (props: React.ComponentProps<"td">) => (
-    <td className="border-b border-line px-3 py-2 align-top text-ink" {...props} />
-  ),
+  td: ({ align, className, children, ...props }: React.ComponentProps<"td">) => {
+    const numeric = isNumericCell(children);
+    return (
+      <td
+        align={align}
+        className={
+          "border-b border-line px-2.5 py-1.5 align-top text-ink " +
+          (align === "right" || numeric ? "text-right " : align === "center" ? "text-center " : "") +
+          (numeric ? "whitespace-nowrap font-mono tabular-nums " : "") +
+          (className ?? "")
+        }
+        {...props}
+      >
+        {children}
+      </td>
+    );
+  },
   strong: (props: React.ComponentProps<"strong">) => (
     <strong className="font-semibold text-ink" {...props} />
   ),
@@ -129,6 +166,73 @@ const CARD_LABELS: Record<(typeof DECISION_CARD_KEYS)[number], string> = {
   invalidatedBy: "失效条件",
   nextSteps: "下一步",
 };
+
+// 摘要卡降噪（任务 task-4）：「决策要点」直接展示核心项，其余依据默认折叠在「更多依据」。
+// 两组并集仍覆盖全部九分区，不新增事实。
+const CARD_CORE_KEYS: readonly (typeof DECISION_CARD_KEYS)[number][] = [
+  "conclusion",
+  "fit",
+  "risks",
+  "nextSteps",
+];
+const CARD_MORE_KEYS: readonly (typeof DECISION_CARD_KEYS)[number][] = [
+  "known",
+  "missing",
+  "evidence",
+  "alternatives",
+  "invalidatedBy",
+];
+
+type CardSection = {
+  key: (typeof DECISION_CARD_KEYS)[number];
+  label: string;
+  items: string[];
+};
+
+function cardSections(
+  summary: StoredSummary,
+  keys: readonly (typeof DECISION_CARD_KEYS)[number][],
+): CardSection[] {
+  const card = (summary.card ?? {}) as unknown as Record<string, unknown>;
+  return keys
+    .map((k) => {
+      const v = card[k];
+      const items = Array.isArray(v) ? (v as string[]) : typeof v === "string" && v.trim() ? [v] : [];
+      return { key: k, label: CARD_LABELS[k], items };
+    })
+    .filter((s) => s.items.length > 0);
+}
+
+function CardSectionGrid({ sections }: { sections: CardSection[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+      {sections.map((s) => (
+        <div
+          key={s.key}
+          className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}
+        >
+          <p className="text-[11px] font-medium tracking-wide text-muted">{s.label}</p>
+          {s.items.length === 1 ? (
+            <p
+              className={
+                "mt-0.5 leading-relaxed " +
+                (s.key === "conclusion" ? "text-sm font-medium text-ink" : "text-ink")
+              }
+            >
+              {s.items[0]}
+            </p>
+          ) : (
+            <ul className="mt-0.5 list-disc space-y-0.5 pl-4 leading-relaxed marker:text-muted/80">
+              {s.items.map((it, i) => (
+                <li key={i}>{it}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 // 品牌小图标（内联 SVG，无外部资源）：上升趋势线
 function BrandMark({ className }: { className?: string }) {
@@ -157,28 +261,25 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 /**
- * 结构化摘要卡（批3）。纯 div，**不复用 react-markdown**——
+ * 决策要点卡（批3，task-4 降噪）：纯 div，**不复用 react-markdown**——
  * 卡片内容是模型输出的结构化字段，再当 markdown 渲染一遍只会引入新的注入面。
+ * 核心项直接展示；已知/缺失/证据/备选/失效条件折叠在原生 <details>「更多依据」里。
  * 空分区不渲染：用户关掉「展示反证／风险」时正文本来就没有风险段，卡片自动一致。
  */
 function SummaryCard({ summary }: { summary: StoredSummary }) {
   const asOf = typeof summary.asOf === "string" ? summary.asOf : "";
-  const card = (summary.card ?? {}) as unknown as Record<string, unknown>;
-  const sections = DECISION_CARD_KEYS.map((k) => {
-    const v = card[k as string];
-    const items = Array.isArray(v) ? (v as string[]) : typeof v === "string" && v.trim() ? [v] : [];
-    return { key: k, label: CARD_LABELS[k], items };
-  }).filter((s) => s.items.length > 0);
-  if (sections.length === 0) return null;
+  const coreSections = cardSections(summary, CARD_CORE_KEYS);
+  const moreSections = cardSections(summary, CARD_MORE_KEYS);
+  if (coreSections.length === 0 && moreSections.length === 0) return null;
   return (
     <section
-      aria-label="结构化摘要"
-      className="w-full rounded-xl border border-line bg-white px-4 py-3.5 text-[13px] text-ink shadow-sm"
+      aria-label="决策要点"
+      className="w-full rounded-xl border border-line bg-white px-4 py-3 text-[13px] text-ink shadow-sm"
     >
-      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-2.5">
+      <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
           <span aria-hidden="true" className="h-3.5 w-1 rounded-full bg-brand" />
-          结构化摘要
+          决策要点
         </span>
         {asOf && (
           <span className="text-[11px] tabular-nums text-muted/80">
@@ -186,36 +287,95 @@ function SummaryCard({ summary }: { summary: StoredSummary }) {
           </span>
         )}
       </div>
-      <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 sm:grid-cols-2">
-        {sections.map((s) => (
-          <div
-            key={s.key}
-            className={s.items.length > 1 || s.key === "conclusion" ? "sm:col-span-2" : ""}
-          >
-            <p className="text-[11px] font-medium tracking-wide text-muted">{s.label}</p>
-            {s.items.length === 1 ? (
-              <p
-                className={
-                  "mt-1 leading-relaxed " +
-                  (s.key === "conclusion" ? "text-sm font-medium text-ink" : "text-ink")
-                }
-              >
-                {s.items[0]}
-              </p>
-            ) : (
-              <ul className="mt-1 list-disc space-y-1 pl-4 leading-relaxed marker:text-muted/80">
-                {s.items.map((it, i) => (
-                  <li key={i}>{it}</li>
-                ))}
-              </ul>
-            )}
+      {coreSections.length > 0 && <CardSectionGrid sections={coreSections} />}
+      {moreSections.length > 0 && (
+        <details className="group mt-3 border-t border-line pt-2">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted transition hover:text-ink [&::-webkit-details-marker]:hidden">
+            <span aria-hidden="true" className="text-[10px] transition group-open:rotate-90">▸</span>
+            更多依据
+          </summary>
+          <div className="mt-2.5">
+            <CardSectionGrid sections={moreSections} />
           </div>
-        ))}
-      </div>
+        </details>
+      )}
       <p className="mt-3 border-t border-line pt-2 text-[11px] text-muted/80">
         按上方正文提炼，不新增事实
       </p>
     </section>
+  );
+}
+
+// 工具过程降噪（任务 task-4）：把连续 tool 消息合并进原生 <details>，默认折叠；
+// 折叠摘要给出步数与失败数，展开后逐条显示状态，流式期间仍显示「进行中」与当前一步。
+function isFailedStep(chip: string): boolean {
+  return / 失败(：|$)/.test(chip);
+}
+
+// 历史回放时从落库的工具结果 JSON 中保留失败信息（成功保持原有「完成」文案）。
+function toolHistoryChip(name: string | undefined, content: string): string {
+  const label = TOOL_LABEL[name ?? ""] ?? name ?? "工具";
+  try {
+    const parsed = JSON.parse(content) as { ok?: unknown; summary?: unknown } | null;
+    if (parsed && typeof parsed === "object" && parsed.ok === false) {
+      const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+      return `${label} 失败${summary ? `：${summary}` : ""}`;
+    }
+  } catch {
+    // 非 JSON 旧记录：仅显示标签，不猜测结果
+  }
+  return `${label} 完成`;
+}
+
+function ToolSteps({ items }: { items: ChatItem[] }) {
+  const chips = items.flatMap((it) => it.chips ?? []);
+  if (chips.length === 0) return null;
+  const failedCount = chips.filter(isFailedStep).length;
+  const calling = chips.some((c) => c.startsWith("调用 "));
+  return (
+    <div className="flex min-w-0">
+      <details className="group w-full min-w-0 rounded-xl border border-line bg-page/60 px-3 py-2 text-xs text-muted">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden">
+          <span aria-hidden="true" className="text-[10px] transition group-open:rotate-90">▸</span>
+          <span className="font-medium text-muted">查看取数过程（{chips.length} 步）</span>
+          {failedCount > 0 && (
+            <span className="rounded-full border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-red-600">
+              {failedCount} 个查询失败
+            </span>
+          )}
+          {calling && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+              <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+              进行中…
+            </span>
+          )}
+        </summary>
+        <ul className="mt-2 space-y-1.5 border-t border-line pt-2">
+          {chips.map((c, j) => {
+            const failed = isFailedStep(c);
+            const isCalling = c.startsWith("调用 ");
+            return (
+              <li key={j} className="flex items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className={
+                    "mt-1 h-1.5 w-1.5 shrink-0 rounded-full " +
+                    (failed
+                      ? "bg-red-500"
+                      : isCalling
+                        ? "animate-pulse bg-amber-400"
+                        : "bg-emerald-500")
+                  }
+                />
+                <span className={"min-w-0 flex-1 break-words " + (failed ? "text-red-600" : "text-muted")}>
+                  {c}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+    </div>
   );
 }
 
@@ -373,13 +533,15 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         content: string;
         name?: string;
         summary?: unknown;
+        toolCalls?: unknown;
       }[];
       const view: ChatItem[] = [];
       for (const m of msgs) {
         if (m.role === "tool") {
-          const label = TOOL_LABEL[m.name ?? ""] ?? m.name ?? "工具";
-          view.push(mkMsg("tool", "", { chips: [`${label} 完成`] }));
+          view.push(mkMsg("tool", "", { chips: [toolHistoryChip(m.name, m.content)] }));
         } else {
+          // 工具调用轮的空 assistant 占位不进正文：既不显示成「…」，也不打断连续取数过程分组
+          if (m.role === "assistant" && !(m.content ?? "").trim() && m.toolCalls) continue;
           view.push(mkMsg(m.role as "user" | "assistant", m.content));
           // 批3：重放摘要卡。坏 JSON／未知 kind／更高版本一律 `null` ⇒ 不渲染、不报错
           // （卡片是派生视图，历史里没有它也不影响正文可读）。
@@ -678,10 +840,93 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
     [sessionId, streaming, historyLoading, loadSessions],
   );
 
+  // 连续 tool 消息合并为「查看取数过程」步骤组；其余消息保持原有渲染。
+  const messageNodes: React.ReactNode[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const m = items[i];
+    if (!m) break;
+    if (m.role === "tool") {
+      const group: ChatItem[] = [];
+      while (i < items.length) {
+        const next = items[i];
+        if (!next || next.role !== "tool") break;
+        group.push(next);
+        i += 1;
+      }
+      i -= 1;
+      messageNodes.push(<ToolSteps key={`tool-${group[0]?.id ?? "group"}`} items={group} />);
+      continue;
+    }
+    if (m.role === "user") {
+      messageNodes.push(
+        <div key={m.id} className="flex justify-end">
+          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm [overflow-wrap:anywhere]">
+            {m.content}
+          </div>
+        </div>,
+      );
+      continue;
+    }
+    if (m.role === "card") {
+      messageNodes.push(
+        <div key={m.id} className="flex">
+          {m.pending ? (
+            <div className="flex items-center gap-2 pl-10 text-xs text-muted/80">
+              <span
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-brand"
+              />
+              <span>正在生成结构化摘要…</span>
+            </div>
+          ) : m.summaryError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
+            >
+              ⚠️ {m.summaryError}
+            </div>
+          ) : m.summary ? (
+            <SummaryCard summary={m.summary} />
+          ) : null}
+        </div>,
+      );
+      continue;
+    }
+    if (m.content.startsWith("⚠️ ")) {
+      messageNodes.push(
+        <div
+          key={m.id}
+          role="alert"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 [overflow-wrap:anywhere]"
+        >
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+            {m.content}
+          </ReactMarkdown>
+        </div>,
+      );
+      continue;
+    }
+    messageNodes.push(
+      <div key={m.id} className="flex gap-3">
+        <span
+          aria-hidden="true"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-page text-brand"
+        >
+          <BrandMark className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+            {m.content || "…"}
+          </ReactMarkdown>
+        </div>
+      </div>,
+    );
+  }
+
   return (
-    <div className="flex h-[min(720px,calc(100vh_-_230px))] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-sm md:flex-row">
+    <div className="flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-sm md:min-h-[480px] md:flex-row">
       {/* 会话侧栏：桌面约 248px；移动端收为顶部横向滚动条（同一 DOM，无抽屉状态） */}
-      <aside className="flex shrink-0 flex-col border-b border-line bg-page/80 px-3 py-3 md:w-[248px] md:border-b-0 md:border-r md:py-3.5">
+      <aside className="flex min-h-0 shrink-0 flex-col border-b border-line bg-page/80 px-3 py-3 md:w-[248px] md:border-b-0 md:border-r md:py-3.5">
         <button
           type="button"
           onClick={newSession}
@@ -689,7 +934,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         >
           + 新会话
         </button>
-        <ul className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5 md:mt-3 md:flex-col md:gap-1 md:overflow-visible md:pb-0">
+        <ul className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5 md:mt-3 md:min-h-0 md:flex-1 md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto md:pb-0">
           {sessions.map((s) => {
             const deleting = deletingSessionId === s.id;
             const active = sessionId === s.id;
@@ -784,7 +1029,8 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
 
       {/* 对话区：消息独立滚动，输入区固定在卡片底部 */}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+          <div className="mx-auto flex w-full max-w-[900px] flex-1 flex-col gap-4">
           {historyLoading && (
             <div className="py-14 text-center text-sm text-muted/80">加载会话…</div>
           )}
@@ -806,7 +1052,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             </div>
           )}
           {!historyLoading && !historyError && items.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center px-1 py-4 text-center">
+            <div className="flex flex-1 flex-col items-center justify-center px-1 py-4 text-center">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand text-white shadow-sm">
                 <BrandMark className="h-6 w-6" />
               </div>
@@ -831,101 +1077,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
               </div>
             </div>
           )}
-          {items.map((m) => {
-            if (m.role === "tool") {
-              return (
-                <div key={m.id} className="flex flex-wrap gap-1.5">
-                  {m.chips?.map((c, j) => {
-                    const failed = c.includes("失败");
-                    const calling = c.startsWith("调用 ");
-                    return (
-                      <span
-                        key={j}
-                        className={
-                          "inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-1 text-[11px] " +
-                          (failed ? "text-red-600" : calling ? "text-muted" : "text-muted")
-                        }
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={
-                            "h-1.5 w-1.5 shrink-0 rounded-full " +
-                            (failed
-                              ? "bg-red-500"
-                              : calling
-                                ? "animate-pulse bg-amber-400"
-                                : "bg-emerald-500")
-                          }
-                        />
-                        {c}
-                      </span>
-                    );
-                  })}
-                </div>
-              );
-            }
-            if (m.role === "user") {
-              return (
-                <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
-                    {m.content}
-                  </div>
-                </div>
-              );
-            }
-            if (m.role === "card") {
-              return (
-                <div key={m.id} className="flex">
-                  {m.pending ? (
-                    <div className="flex items-center gap-2 pl-10 text-xs text-muted/80">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-brand"
-                      />
-                      <span>正在生成结构化摘要…</span>
-                    </div>
-                  ) : m.summaryError ? (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
-                    >
-                      ⚠️ {m.summaryError}
-                    </div>
-                  ) : m.summary ? (
-                    <SummaryCard summary={m.summary} />
-                  ) : null}
-                </div>
-              );
-            }
-            if (m.content.startsWith("⚠️ ")) {
-              return (
-                <div
-                  key={m.id}
-                  role="alert"
-                  className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800"
-                >
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                    {m.content}
-                  </ReactMarkdown>
-                </div>
-              );
-            }
-            return (
-              <div key={m.id} className="flex gap-3">
-                <span
-                  aria-hidden="true"
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-page text-brand"
-                >
-                  <BrandMark className="h-4 w-4" />
-                </span>
-                <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                    {m.content || "…"}
-                  </ReactMarkdown>
-                </div>
-              </div>
-            );
-          })}
+          {messageNodes}
           {statusText && (
             <div className="flex items-center gap-2 pl-10 text-xs text-muted/80">
               <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-brand" />
@@ -941,16 +1093,17 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             </div>
           )}
           <div ref={bottomRef} />
+          </div>
         </div>
 
         <form
-          className="shrink-0 border-t border-line bg-white px-4 py-3 sm:px-5"
+          className="shrink-0 border-t border-line bg-white px-3 py-3 sm:px-5"
           onSubmit={(e) => {
             e.preventDefault();
             void send(input);
           }}
         >
-          <div className="flex items-center gap-2 rounded-xl border border-line bg-page/70 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-soft">
+          <div className="mx-auto flex w-full max-w-[900px] items-center gap-2 rounded-xl border border-line bg-page/70 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-soft">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}

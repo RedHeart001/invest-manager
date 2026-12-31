@@ -1,20 +1,27 @@
 import Link from "next/link";
 
 import { listDigests, type DigestRow } from "@/lib/hotspots";
-import { beijingStamp } from "@/lib/time";
+import { compareHotspotMessageTime } from "@/lib/hotspot-window";
+import { beijingStamp, beijingToday } from "@/lib/time";
 
 // 首页只做紧凑热点摘要；完整卡片、SSE、刷新与抓取集中在 /hotspots。
 export const dynamic = "force-dynamic";
 
 const HOME_LIMIT = 6;
 
-function compactTime(iso: string): string {
+function hhmm(iso: string | null): string | null {
+  if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : beijingStamp(d).slice(5, 16);
+  return Number.isNaN(d.getTime()) ? null : beijingStamp(d).slice(11, 16);
 }
 
 function DigestCard({ row }: { row: DigestRow }) {
   const funds = (row.related ?? []).filter((p) => p.type === "fund");
+  const messageTime = hhmm(row.publishedAt);
+  const summaryTime = hhmm(row.createdAt) ?? "";
+  const timeLabel = messageTime
+    ? `消息 ${messageTime} / 汇总 ${summaryTime}`
+    : `消息时间未知 / 汇总 ${summaryTime}`;
   return (
     <Link
       href={`/hotspots#hotspot-${row.id}`}
@@ -26,7 +33,7 @@ function DigestCard({ row }: { row: DigestRow }) {
             <span key={tag} className="ui-chip-brand">{tag}</span>
           ))}
         </div>
-        <time dateTime={row.createdAt} className="shrink-0 text-xs text-muted/80">{compactTime(row.createdAt)}</time>
+        <time dateTime={messageTime && row.publishedAt ? row.publishedAt : row.createdAt} className="shrink-0 text-xs text-muted/80">{timeLabel}</time>
       </div>
       <h3 className="mt-3 line-clamp-2 text-base font-semibold leading-6 text-ink transition-colors group-hover:text-brand">
         {row.title}
@@ -45,10 +52,13 @@ function DigestCard({ row }: { row: DigestRow }) {
 export default async function Home() {
   let rows: DigestRow[] = [];
   let error: string | null = null;
+  const today = beijingToday();
   try {
-    const digest = await listDigests({ limit: 30 });
+    const digest = await listDigests({ date: today, limit: HOME_LIMIT, order: "message" });
     if (!digest || !Array.isArray(digest.rows)) throw new Error("热点加载失败");
-    rows = digest.rows;
+    rows = digest.rows
+      .filter((row) => row.date === today)
+      .sort(compareHotspotMessageTime);
   } catch (e) {
     error = e instanceof Error ? e.message : "热点加载失败";
   }
@@ -65,7 +75,7 @@ export default async function Home() {
               今天市场在关心什么？
             </h1>
             <p className="ui-subtitle max-w-2xl">
-              首页只保留热点摘要；点击卡片可查看完整解读与关联基金。热点仅作研究线索，不代表成分、持仓或推荐。
+              首页只展示今天的热点摘要；点击卡片可查看完整解读与关联基金。热点仅作研究线索，不代表成分、持仓或推荐。
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
@@ -78,13 +88,15 @@ export default async function Home() {
       <section className="mt-7" aria-labelledby="home-hotspots-title">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="home-hotspots-title" className="ui-section-title">近期热点</h2>
-            <p className="mt-1 text-xs text-muted">每次展示最新 6 条摘要，完整信息请进入热点页查看。</p>
+            <h2 id="home-hotspots-title" className="ui-section-title">今日热点</h2>
+            <p className="mt-1 text-xs text-muted">
+              只展示北京时间今天的最新 6 条热点，按消息时间排序；点击卡片查看完整解读与关联基金。
+            </p>
           </div>
           <Link href="/hotspots" className="ui-link text-sm">查看全部热点 →</Link>
         </div>
         {error ? (
-          <div role="alert" className="ui-alert-warn mt-4">近期热点读取失败：{error}</div>
+          <div role="alert" className="ui-alert-warn mt-4">今日热点读取失败：{error}</div>
         ) : visible.length === 0 ? (
           <div className="ui-card mt-4 p-10 text-center">
             <p className="font-medium text-ink">今日暂时没有热点数据</p>

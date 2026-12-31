@@ -19,7 +19,7 @@ import re
 import time
 from typing import Any
 from zoneinfo import ZoneInfo
-from datetime import datetime
+from datetime import datetime, timezone
 
 import requests
 
@@ -35,6 +35,31 @@ load_env()  # 读取 data-service/.env 与 ../web/.env（TAVILY_API_KEY 别名�
 
 # CR4（P3）：与 scheduler 一致使用北京时间（此前 finishedAt 用裸 datetime.now()）
 TZ = ZoneInfo("Asia/Shanghai")
+
+_NEWS_TIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?$"
+)
+
+
+def parse_news_time(raw: Any) -> str | None:
+    """把新闻源的消息时间规范为 UTC ISO 字符串；仅日期/非法/空一律 None。
+
+    带时区的 ISO 按其偏移换算；无时区的 `YYYY-MM-DD HH:MM[:SS]`（及同形态 T 分隔）
+    按北京时间理解。绝不拿入库时间或仅日期字符串冒充消息时间。
+    """
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or not _NEWS_TIME_RE.fullmatch(s):
+        return None
+    try:
+        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TZ)
+        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    except (ValueError, OverflowError):
+        return None
 
 def _ak_guarded(fn, seconds: float = 45.0, name: str = "akshare"):
     """akshare 调用统一看门狗（C7，2026-09-13 code review 补）。
@@ -997,6 +1022,35 @@ def _bigrams(text: str) -> set[str]:
     return {t[i : i + 2] for i in range(len(t) - 1)}
 
 
+def _topic_scored_news(topic: dict, news_items: list[dict]) -> list[tuple[int, dict]]:
+    """按 topic 标题+板块名与新闻 title+summary 的二元组重叠打分（降序）。"""
+    key = " ".join([str(topic.get("title", "")), *[str(b) for b in topic.get("boards", [])]])
+    grams = _bigrams(key)
+    scored: list[tuple[int, dict]] = []
+    for n in news_items:
+        text = f"{n.get('title', '')} {n.get('summary', '')}"
+        score = len(grams & _bigrams(text))
+        if score > 0:
+            scored.append((score, n))
+    scored.sort(key=lambda x: -x[0])
+    return scored
+
+
+def _topic_published_at(topic: dict, news_items: list[dict]) -> str | None:
+    """主题消息时间 = 匹配新闻（score>0）中最新的有效消息时间；无匹配/全无效为 None。"""
+    latest_dt = None
+    latest_iso: str | None = None
+    for _, n in _topic_scored_news(topic, news_items):
+        iso = parse_news_time(n.get("time"))
+        if not iso:
+            continue
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        if latest_dt is None or dt > latest_dt:
+            latest_dt = dt
+            latest_iso = iso
+    return latest_iso
+
+
 def _topic_urls(topic: dict, news_items: list[dict], limit: int = 3) -> list[dict]:
     """CR4（P3）：按 topic 相关性挑选来源链接——此前所有 topic 都取相同的前 3 条
     新闻 URL（与各自 topic 无关联）。用 topic 标题+板块名的字二元组与新闻
@@ -1007,18 +1061,14 @@ def _topic_urls(topic: dict, news_items: list[dict], limit: int = 3) -> list[dic
     标题在链路上任何一处都再也拿不回来。财联社电报条目写死 `url=""`，被 `if` 滤掉
     （所以 cls 批次的「相关文章」仍为空，这是来源本身没有链接，不是本层的缺陷）。
     """
-    key = " ".join([str(topic.get("title", "")), *[str(b) for b in topic.get("boards", [])]])
-    grams = _bigrams(key)
-    scored: list[tuple[int, dict]] = []
-    for n in news_items:
-        text = f"{n.get('title', '')} {n.get('summary', '')}"
-        score = len(grams & _bigrams(text))
-        if score > 0:
-            scored.append((score, n))
-    scored.sort(key=lambda x: -x[0])
+    scored = _topic_scored_news(topic, news_items)
     picked = scored[:limit] if scored else [(0, n) for n in news_items[:limit]]
     return [
-        {"url": str(n["url"]), "title": str(n.get("title", ""))[:120]}
+        {
+            "url": str(n["url"]),
+            "title": str(n.get("title", ""))[:120],
+            "publishedAt": parse_news_time(n.get("time")),
+        }
         for _, n in picked
         if n.get("url")
     ]
@@ -1070,6 +1120,7 @@ def build_items(
                 "summary": t.get("summary", ""),
                 "boardTags": t.get("boards", []),
                 "sourceUrls": _topic_urls(t, news_meta["items"]),
+                "publishedAt": _topic_published_at(t, news_meta["items"]),
                 "relatedCodes": related[:12],
             }
         )

@@ -3,7 +3,7 @@
 // WP4：聊天会话列表／历史／删除的加载与失败反馈。
 // 关键竞态用可控 Promise 验证，不做源码字符串断言。
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-markdown", () => ({
@@ -609,7 +609,7 @@ describe("批3：结构化摘要卡", () => {
     expect(screen.getByText("正在生成结构化摘要…")).toBeTruthy();
   });
 
-  it("summary{ok:true} 渲染九分区，并与正文同时存在", async () => {
+  it("summary{ok:true} 渲染决策要点九分区，并与正文同时存在", async () => {
     const s = mountStreaming();
     render(<ChatUI />);
     fireEvent.click(await screen.findByTitle("会话一"));
@@ -622,11 +622,24 @@ describe("批3：结构化摘要卡", () => {
       s.get().push(`event: summary\ndata: ${JSON.stringify({ ok: true, kind: "decision", summary: ENVELOPE })}\n\n`);
     });
 
-    expect(screen.getByLabelText("结构化摘要")).toBeTruthy();
-    expect(screen.getByText("结论")).toBeTruthy();
-    expect(screen.getByText("下一步")).toBeTruthy();
-    expect(screen.getByText("不建议现在满仓买入")).toBeTruthy();
-    expect(screen.getByText("补齐仓位后再评估")).toBeTruthy();
+    const card = screen.getByLabelText("决策要点");
+    expect(screen.getByText("决策要点")).toBeTruthy();
+    // 核心项直接展示
+    expect(within(card).getByText("结论")).toBeTruthy();
+    expect(within(card).getByText("用户适配")).toBeTruthy();
+    expect(within(card).getByText("主要风险")).toBeTruthy();
+    expect(within(card).getByText("下一步")).toBeTruthy();
+    expect(within(card).getByText("不建议现在满仓买入")).toBeTruthy();
+    expect(within(card).getByText("补齐仓位后再评估")).toBeTruthy();
+    // 其余依据默认折叠在「更多依据」里，但九分区内容都在
+    const more = within(card).getByText("更多依据").closest("details") as HTMLDetailsElement;
+    expect(more).toBeTruthy();
+    expect(more.open).toBe(false);
+    for (const label of ["已知信息", "缺失信息", "关键证据", "备选方案", "失效条件"]) {
+      expect(within(more).getByText(label)).toBeTruthy();
+    }
+    expect(within(more).getByText("成本 1500 元")).toBeTruthy();
+    expect(within(card).getByText("白酒需求下滑")).toBeTruthy();
     // 正文不能因为卡片出现而消失
     expect(screen.getByText("这是完整正文。")).toBeTruthy();
     expect(screen.queryByText("正在生成结构化摘要…")).toBeNull();
@@ -673,7 +686,7 @@ describe("批3：结构化摘要卡", () => {
     expect(screen.getByText(/结构化摘要卡未生成（模型未配置或返回空）/)).toBeTruthy();
     expect(screen.getByText(/上方正文为完整回答/)).toBeTruthy();
     expect(screen.getByText("这是完整正文。")).toBeTruthy();
-    expect(screen.queryByLabelText("结构化摘要")).toBeNull();
+    expect(screen.queryByLabelText("决策要点")).toBeNull();
   });
 
   it("打开历史会话时重放卡片（落库的 summaryJson 生效）", async () => {
@@ -684,7 +697,7 @@ describe("批3：结构化摘要卡", () => {
     fireEvent.click(await screen.findByTitle("会话一"));
 
     expect(await screen.findByText("历史回答正文")).toBeTruthy();
-    expect(screen.getByLabelText("结构化摘要")).toBeTruthy();
+    expect(screen.getByLabelText("决策要点")).toBeTruthy();
     expect(screen.getByText("不建议现在满仓买入")).toBeTruthy();
   });
 
@@ -700,8 +713,102 @@ describe("批3：结构化摘要卡", () => {
     expect(await screen.findByText("A 回答")).toBeTruthy();
     expect(screen.getByText("B 回答")).toBeTruthy();
     expect(screen.getByText("C 回答")).toBeTruthy();
-    expect(screen.queryByLabelText("结构化摘要")).toBeNull();
+    expect(screen.queryByLabelText("决策要点")).toBeNull();
     expect(screen.queryByText(/摘要卡/)).toBeNull();
+  });
+});
+
+describe("task-4：对话降噪——取数过程与决策要点", () => {
+  function mountChat(history: unknown[] = []) {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+        if (url === "/api/chat/sessions/s1") return Promise.resolve(response({ messages: history }));
+        stream = controlledStream(init);
+        return Promise.resolve(stream.response);
+      }),
+    );
+    return { get: () => stream! };
+  }
+
+  async function openSessionAndSend(text = "帮我查一下行情和走势") {
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: text },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  it("流式期间多步工具合并且默认折叠，失败计数与当前一步可见", async () => {
+    const s = mountChat();
+    await openSessionAndSend();
+
+    await act(async () => {
+      s.get().push('event: status\ndata: {"name":"get_quote"}\n\n');
+      s.get().push('event: status\ndata: {"name":"get_kline"}\n\n');
+    });
+
+    const summary = screen.getByText("查看取数过程（2 步）");
+    const details = summary.closest("details");
+    expect(details).toBeTruthy();
+    expect(details?.open).toBe(false);
+    // 流式期间保留当前一步状态与进行中指示
+    expect(screen.getByText("正在调用「查询走势」…")).toBeTruthy();
+    expect(screen.getByText("进行中…")).toBeTruthy();
+    expect(screen.getByText("调用 查询走势")).toBeTruthy();
+
+    await act(async () => {
+      s.get().push('event: tool_result\ndata: {"name":"get_quote","ok":true,"summary":"现价 1500 元"}\n\n');
+      s.get().push('event: tool_result\ndata: {"name":"get_kline","ok":false,"summary":"数据源超时"}\n\n');
+    });
+
+    expect(screen.queryByText("进行中…")).toBeNull();
+    expect(screen.queryByText(/正在调用/)).toBeNull();
+    expect(screen.getByText("查询行情 完成：现价 1500 元")).toBeTruthy();
+    expect(screen.getByText("查询走势 失败：数据源超时")).toBeTruthy();
+    // 折叠时失败不吞掉：摘要显示失败计数
+    expect(screen.getByText("1 个查询失败")).toBeTruthy();
+    expect(screen.getByText("查看取数过程（2 步）").closest("details")?.open).toBe(false);
+  });
+
+  it("历史回放：跳过空 assistant 占位，连续 tool 合并并保留失败信息", async () => {
+    mountChat([
+      { role: "user", content: "看行情和走势" },
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "get_quote" }] },
+      { role: "tool", name: "get_quote", content: JSON.stringify({ ok: false, summary: "上游超时" }) },
+      { role: "tool", name: "get_kline", content: JSON.stringify({ ok: true, summary: "ok" }) },
+      { role: "assistant", content: "最终回答" },
+    ]);
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+
+    expect(await screen.findByText("最终回答")).toBeTruthy();
+    const summary = screen.getByText("查看取数过程（2 步）");
+    expect(summary.closest("details")?.open).toBe(false);
+    expect(screen.getByText("1 个查询失败")).toBeTruthy();
+    expect(screen.getByText("查询行情 失败：上游超时")).toBeTruthy();
+    expect(screen.getByText("查询走势 完成")).toBeTruthy();
+    expect(screen.queryByText("…")).toBeNull();
+  });
+
+  it("被 assistant 正文隔开的 tool 不合并到同一过程组", async () => {
+    mountChat([
+      { role: "tool", name: "get_quote", content: JSON.stringify({ ok: true, summary: "ok" }) },
+      { role: "assistant", content: "中间回答" },
+      { role: "tool", name: "get_kline", content: JSON.stringify({ ok: true, summary: "ok" }) },
+    ]);
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+
+    expect(await screen.findByText("中间回答")).toBeTruthy();
+    expect(screen.getAllByText("查看取数过程（1 步）")).toHaveLength(2);
   });
 });
 

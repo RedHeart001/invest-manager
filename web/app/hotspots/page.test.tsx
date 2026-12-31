@@ -11,26 +11,15 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("../HotspotFeed", () => ({
-  default: ({
-    initialDate,
-    initialRows,
-    maxVisible,
-  }: {
-    initialDate: string | null;
-    initialRows: unknown[];
-    maxVisible?: number;
-  }) => (
-    <div
-      data-hotspot-feed="true"
-      data-date={initialDate ?? ""}
-      data-rows={String(initialRows.length)}
-      data-max={String(maxVisible ?? "")}
-    />
+  default: ({ initialRows }: { initialRows: unknown[] }) => (
+    <div data-hotspot-feed="true" data-rows={String(initialRows.length)} />
   ),
 }));
 vi.mock("@/lib/hotspots", () => ({ listDigests: mocks.listDigests }));
 
 import HotspotsPage, { dynamic as routeDynamic } from "./page";
+
+const COPY = "从最近 7 天（含今天，最多展示最近 200 条）的市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。";
 
 async function html(): Promise<string> {
   return renderToStaticMarkup(await HotspotsPage());
@@ -41,26 +30,24 @@ beforeEach(() => {
 });
 
 describe("近期热点完整页 /hotspots", () => {
-  it("纯读请求 limit=30，完整透传 30 条且不设渲染上限，带口径与返回入口", async () => {
-    const rows = Array.from({ length: 30 }, (_, i) => ({ id: `row-${i + 1}` }));
-    mocks.listDigests.mockResolvedValue({ date: "2026-11-13", rows });
+  it("读取近 7 天最多 200 条并完整透传给信息流，带新口径与返回入口", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i + 1}` }));
+    mocks.listDigests.mockResolvedValue({ date: "2026-12-31", rows });
 
     const out = await html();
 
     expect(routeDynamic).toBe("force-dynamic");
     expect(mocks.listDigests).toHaveBeenCalledTimes(1);
-    expect(mocks.listDigests).toHaveBeenCalledWith({ limit: 30 });
+    expect(mocks.listDigests).toHaveBeenCalledWith({ days: 7, limit: 200 });
     expect(out).toContain("<h1");
     expect(out).toContain("近期热点");
     expect(out).toContain('href="/"');
     expect(out).toContain("返回首页");
-    expect(out).toContain(
-      "从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。",
-    );
+    expect(out).toContain(COPY);
     expect(out).toContain('data-hotspot-feed="true"');
-    expect(out).toContain('data-date="2026-11-13"');
-    expect(out).toContain('data-rows="30"');
-    expect(out).toContain('data-max=""'); // 未传 maxVisible：30 条全部渲染
+    expect(out).toContain('data-rows="200"');
+    expect(out).not.toContain("data-date");
+    expect(out).not.toContain("data-max");
     expect(out).not.toContain('role="alert"');
   });
 
@@ -72,9 +59,7 @@ describe("近期热点完整页 /hotspots", () => {
     expect(out).toContain("近期热点");
     expect(out).toContain("仅作研究线索，不代表成分、持仓或推荐。");
     expect(out).toContain('data-hotspot-feed="true"');
-    expect(out).toContain('data-date=""');
     expect(out).toContain('data-rows="0"');
-    expect(out).toContain('data-max=""');
     expect(out).not.toContain('role="alert"');
   });
 
@@ -86,7 +71,7 @@ describe("近期热点完整页 /hotspots", () => {
     expect(out).toContain('role="alert"');
     expect(out).toContain("近期热点读取失败：db down");
     expect(out).not.toContain("data-hotspot-feed");
-    expect(out).toContain("从市场热点找基金研究线索；关联基金按基金名称关键词匹配，仅作研究线索，不代表成分、持仓或推荐。");
+    expect(out).toContain(COPY);
     expect(out).toContain("返回首页");
   });
 

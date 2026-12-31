@@ -342,6 +342,86 @@ describe("sourceUrls（CR8-3：{url,title} 透传与存量兼容）", () => {
   });
 });
 
+describe("publishedAt（消息时间：来源时间与 topic 最新时间落库/读侧）", () => {
+  const storedUrls = () =>
+    JSON.parse(create.mock.calls[0][0].data.sourceUrls) as Array<Record<string, unknown>>;
+  const readUrls = (raw: string) =>
+    toDigestRow(dbRow({ sourceUrls: raw }) as Parameters<typeof toDigestRow>[0]).sourceUrls;
+
+  it("写侧：来源合法 publishedAt 归一化为 ISO，非法/空值不落该字段", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    await ingestDigests({
+      date: "2026-12-31",
+      items: [
+        {
+          title: "消息时间来源",
+          sourceUrls: [
+            { url: "https://a.com/1", title: "A", publishedAt: "2026-12-31T10:30:00+08:00" },
+            { url: "https://a.com/2", title: "B", publishedAt: "not-a-time" },
+            { url: "https://a.com/3", title: "C", publishedAt: "" },
+            { url: "https://a.com/4", title: "D", publishedAt: null },
+          ],
+        },
+      ],
+    });
+    expect(storedUrls()).toEqual([
+      { url: "https://a.com/1", title: "A", publishedAt: "2026-12-31T02:30:00.000Z" },
+      { url: "https://a.com/2", title: "B" },
+      { url: "https://a.com/3", title: "C" },
+      { url: "https://a.com/4", title: "D" },
+    ]);
+  });
+
+  it("读侧：来源 publishedAt 合法归一化，非法忽略；旧行无该字段不受影响", () => {
+    expect(
+      readUrls(
+        JSON.stringify([
+          { url: "https://a.com/1", title: "A", publishedAt: "2026-12-31T02:30:00.000Z" },
+          { url: "https://a.com/2", title: "B", publishedAt: "bad" },
+          { url: "https://a.com/3", title: "C" },
+          "https://a.com/4",
+        ]),
+      ),
+    ).toEqual([
+      { url: "https://a.com/1", title: "A", publishedAt: "2026-12-31T02:30:00.000Z" },
+      { url: "https://a.com/2", title: "B" },
+      { url: "https://a.com/3", title: "C" },
+      { url: "https://a.com/4", title: "" },
+    ]);
+  });
+
+  it("写侧：item.publishedAt 带时区时间归一化为 UTC Date，非法/缺失写 null", async () => {
+    findMany.mockResolvedValue([]);
+    create.mockResolvedValue(dbRow());
+    await ingestDigests({
+      date: "2026-12-31",
+      items: [
+        { title: "有效时间", publishedAt: "2026-12-31T10:30:00+08:00" },
+        { title: "非法时间", publishedAt: "2026-12-31 25:99" },
+        { title: "无时间" },
+      ],
+    });
+    expect(create.mock.calls[0][0].data.publishedAt).toEqual(
+      new Date("2026-12-31T02:30:00.000Z"),
+    );
+    expect(create.mock.calls[1][0].data.publishedAt).toBeNull();
+    expect(create.mock.calls[2][0].data.publishedAt).toBeNull();
+  });
+
+  it("读侧：DigestRow.publishedAt 从 Date 映射为 ISO，旧行缺失/null 保持 null", () => {
+    const withTime = toDigestRow(
+      dbRow({ publishedAt: new Date("2026-12-31T02:30:00.000Z") }) as Parameters<
+        typeof toDigestRow
+      >[0],
+    );
+    expect(withTime.publishedAt).toBe("2026-12-31T02:30:00.000Z");
+    expect(
+      toDigestRow(dbRow() as Parameters<typeof toDigestRow>[0]).publishedAt,
+    ).toBeNull();
+  });
+});
+
 // OPT-2 刀 1 的契约面：`newsSource` 单值 → `newsSources` 数组。
 // 这一列仍是 `String?`（不动 schema、无 migration）⇒ 新行落 JSON 文本，
 // 而**存量裸字符串行必须照样读得出来**（CR8-8 那条教训：只改写侧会留存量缺口）。

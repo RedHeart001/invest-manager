@@ -8,7 +8,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DigestRow } from "@/lib/hotspots";
 import { buildHotspotChatHref } from "@/lib/hotspot-prompt";
-import { beijingStamp } from "@/lib/time";
+import {
+  HOTSPOT_WINDOW_DAYS,
+  groupHotspotRows,
+  isHotspotInWindow,
+  mergeHotspotRows,
+} from "@/lib/hotspot-window";
+import { beijingStamp, beijingToday } from "@/lib/time";
 
 // 北京时间 HH:mm（代码审查修复）：此前直接 slice(11,16) 解析 ISO（UTC），
 // 显示比北京时间早 8 小时。
@@ -55,12 +61,6 @@ function sourceText(list?: string[] | null): string {
   return names.length ? names.join(" ＋ ") : "-";
 }
 
-const ENGINE_LABEL: Record<string, string> = {
-  llm: "LLM 结构化",
-  keyword: "关键词规则",
-  none: "未结构化",
-};
-
 // 单卡基金关联最多 8 只（`lib/hotspot-funds.ts` 的 MAX_FUNDS_PER_CARD）；
 // 默认只出前 6 个、其余收进「+N 更多」⇒ 信息不丢（可展开）但密度可控。
 const RELATED_SHOWN = 6;
@@ -74,7 +74,9 @@ function RelatedChips({ related }: { related: DigestRow["related"] }) {
   return (
     <div className="mt-3">
       <p className="text-[11px] text-muted/80">相关基金（按基金名称关键词匹配，仅作研究线索）</p>
-      {funds.length > 0 && (
+      {funds.length === 0 ? (
+        <p className="mt-1.5 text-xs text-muted">暂未匹配到相关基金，仅展示热点内容。</p>
+      ) : (
         <div className="mt-1.5 flex flex-wrap gap-2">
           {shown.map((p) => (
             <Link
@@ -102,17 +104,11 @@ function RelatedChips({ related }: { related: DigestRow["related"] }) {
 }
 
 export default function HotspotFeed({
-  initialDate,
   initialRows,
-  maxVisible,
 }: {
-  initialDate: string | null;
   initialRows: DigestRow[];
-  /** 只限制渲染条数（首页预览）；数据仍按 30 条读取并保留在状态里。 */
-  maxVisible?: number;
 }) {
   const [rows, setRows] = useState<DigestRow[]>(initialRows);
-  const [date, setDate] = useState<string | null>(initialDate);
   const [connected, setConnected] = useState(false);
   const [pending, setPending] = useState(false);
   const [triggering, setTriggering] = useState(false);
@@ -124,8 +120,6 @@ export default function HotspotFeed({
   const [elapsedSec, setElapsedSec] = useState(0);
   const esRef = useRef<EventSource | null>(null);
   const mountedRef = useRef(false);
-  const dateRef = useRef(date);
-  dateRef.current = date;
 
   // CR10-29：每次刷新独占一个代次。新刷新或新 digest 会使旧请求失效并中止，
   // 旧响应即使更晚返回也不能覆盖新状态；finally 也只能收尾自己的代次。
@@ -156,14 +150,14 @@ export default function HotspotFeed({
     setPending(true);
     setError(null);
     try {
-      const res = await fetch("/api/hotspots?limit=30", {
+      const res = await fetch(`/api/hotspots?days=${HOTSPOT_WINDOW_DAYS}&limit=200`, {
         signal: controller.signal,
       });
       const body = await res.json();
       if (!alive()) return;
       if (!res.ok) throw new Error(body.error ?? res.statusText);
-      setRows((body.rows ?? []) as DigestRow[]);
-      setDate((body.date ?? null) as string | null);
+      const incoming = (Array.isArray(body.rows) ? body.rows : []) as DigestRow[];
+      setRows(mergeHotspotRows([], incoming, { today: beijingToday() }));
     } catch (e) {
       if (!alive() || controller.signal.aborted) return;
       setError(e instanceof Error ? e.message : "刷新失败");
@@ -184,29 +178,20 @@ export default function HotspotFeed({
     es.addEventListener("digest", (ev) => {
       try {
         const data = JSON.parse((ev as MessageEvent).data) as {
-          date: string;
-          rows: DigestRow[];
+          rows?: DigestRow[];
         };
         // digest 是服务端新事实：作废此前的整表刷新，避免旧快照随后覆盖它。
         refreshSeqRef.current += 1;
         refreshAbortRef.current?.abort();
         refreshAbortRef.current = null;
         setPending(false);
-        // CR10-41：在 updater 外固定本事件是否跨日，避免连续事件共用一个事后 ref。
-        const dateChanged = data.date !== dateRef.current;
-        dateRef.current = data.date;
-        setRows((prev) => {
-          // 跨日即使 rows 为空或 id 全重复也整表替换；同日才按 id 去重增量插入。
-          if (dateChanged) return data.rows ?? [];
-          const seen = new Set(prev.map((r) => r.id));
-          const fresh = (data.rows ?? []).filter((r) => !seen.has(r.id));
-          if (fresh.length === 0) return prev;
-          return [...fresh, ...prev];
-        });
-        // 副作用移出 state updater（代码审查修复）：updater 必须纯，
-        // StrictMode 双调用会触发重复的 flash / 日期抖动
-        setDate(data.date);
-        setFlash("收到新热点");
+        const incoming = Array.isArray(data.rows) ? data.rows : [];
+        const today = beijingToday();
+        // 滚动窗口：按 id 合并，保留窗口内历史，裁剪窗口外；不因跨日整表替换。
+        setRows((prev) => mergeHotspotRows(prev, incoming, { today }));
+        if (incoming.some((r) => isHotspotInWindow(r.date, today))) {
+          setFlash("收到新热点");
+        }
       } catch {
         // 忽略坏消息
       }
@@ -351,10 +336,7 @@ export default function HotspotFeed({
     null,
   );
   const latestStamp = latestCreatedAt ? beijingStampOf(latestCreatedAt) : null;
-  const visibleRows =
-    maxVisible === undefined
-      ? rows
-      : rows.slice(0, Math.max(0, Math.floor(maxVisible)));
+  const groups = groupHotspotRows(rows);
 
   return (
     <div>
@@ -419,108 +401,106 @@ export default function HotspotFeed({
 
       {rows.length === 0 ? (
         <div className="mt-6 rounded-xl border border-dashed border-line bg-white/50 p-10 text-center">
-          <p className="text-sm text-muted">今日暂无热点数据</p>
+          <p className="text-sm text-muted">近 7 天暂无热点数据</p>
           <p className="mt-2 text-xs text-muted/80">
             点击「立即抓取热点」手动触发（自动任务：工作日盘前 08:30 / 盘后 16:30）
           </p>
         </div>
       ) : (
-        <ul className="mt-4 space-y-4">
-          {visibleRows.map((r) => {
-            // 读侧已只返回基金；前端再兜底一层，任何非基金条目都不渲染成基金链接。
-            const funds = (r.related ?? []).filter((p) => p.type === "fund");
-            return (
-            <li
-              key={r.id}
-              className="rounded-xl border border-line bg-white p-5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <h2 className="text-base font-semibold tracking-tight text-ink">
-                  {r.title}
-                </h2>
-                <div className="shrink-0 text-right text-[11px] text-muted/80">
-                  <div>{beijingTimeOf(r.createdAt)}</div>
-                  <div>
-                    {sourceText(r.newsSources)} ·{" "}
-                    {ENGINE_LABEL[r.engine ?? ""] ?? r.engine ?? "-"}
-                  </div>
-                </div>
+        <div className="mt-5 space-y-6">
+          {groups.map((group) => (
+            <section key={group.date} aria-label={`${group.date} 热点`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink">{group.date}</h2>
+                <span className="text-xs text-muted">{group.rows.length} 条</span>
               </div>
+              <ul className="mt-3 space-y-4">
+                {group.rows.map((r) => {
+                  // 读侧已只返回基金；前端再兜底一层，任何非基金条目都不渲染成基金链接。
+                  const funds = (r.related ?? []).filter((p) => p.type === "fund");
+                  const msgStamp = r.publishedAt ? beijingStampOf(r.publishedAt) : null;
+                  const safeSources = r.sourceUrls.filter((s) => isSafeUrl(s.url));
+                  return (
+                    <li key={r.id} id={`hotspot-${r.id}`} className="rounded-xl border border-line bg-white p-5">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                        <h3 className="text-base font-semibold tracking-tight text-ink">
+                          {r.title}
+                        </h3>
+                        <div className="shrink-0 text-[11px] text-muted/80 sm:text-right">
+                          <div>
+                            消息 {msgStamp ? msgStamp.slice(5, 16) : "时间未知"} / 汇总{" "}
+                            {beijingTimeOf(r.createdAt)}
+                          </div>
+                        </div>
+                      </div>
 
-              {r.summary && (
-                <p className="mt-2 text-sm leading-relaxed text-muted">{r.summary}</p>
-              )}
+                      {r.summary && (
+                        <p className="mt-2 text-sm leading-relaxed text-muted">{r.summary}</p>
+                      )}
 
-              {r.boardTags.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {r.boardTags.map((t) => (
-                    <Link
-                      key={t}
-                      href={`/search?q=${encodeURIComponent(t)}`}
-                      className="rounded bg-brand-soft px-2 py-0.5 text-xs text-brand hover:bg-brand-soft"
-                    >
-                      {t}
-                    </Link>
-                  ))}
-                </div>
-              )}
+                      {r.boardTags.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {r.boardTags.map((t) => (
+                            <Link
+                              key={t}
+                              href={`/search?q=${encodeURIComponent(t)}`}
+                              className="rounded bg-brand-soft px-2 py-0.5 text-xs text-brand hover:bg-brand-soft"
+                            >
+                              {t}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
 
-              <RelatedChips related={funds} />
+                      <RelatedChips related={funds} />
 
-              <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
-                {funds.length > 0 ? (
-                  <Link
-                    href={buildHotspotChatHref(r)}
-                    className="rounded bg-brand px-3 py-1 font-medium text-white hover:bg-brand-hover"
-                  >
-                    {/* CR8-2（2026-09-30）曾定档「只改名、接口与跳转一律不动」；2026-11-02
-                        主人新字（PLAN R19）推翻其中跳转半句：改跳 /chat?prompt=（热点标题＋摘要），
-                        chat 页只预填输入框、不自动发送。按钮字面「去分析 <标的>」维持不变。 */}
-                    去分析 {funds[0].name}
-                  </Link>
-                ) : (
-                  <button
-                    disabled
-                    title="暂未匹配到相关基金"
-                    className="rounded bg-page px-3 py-1 text-muted/80"
-                  >
-                    暂未匹配到相关基金
-                  </button>
-                )}
-                {/* CR8-1：逐卡「降级产出」横幅已删。旧契约把三类不相干成因 OR 成一条
-                    note 并复制到每张卡（同批次互相重复），③ 板块名未命中这类纯噪声
-                    因此满屏可见。现在 ①② 收进页头小字显示一次、③ 不再进落库契约。 */}
-              </div>
-
-              {/* CR8-3：来源链接独立成行，用标题而不是三个无差别的「原文」。
-                  存量行没有标题（老契约只存 URL）⇒ 回退显示「原文」，不是回归。 */}
-              {r.sourceUrls.filter((s) => isSafeUrl(s.url)).length > 0 && (
-                <div className="mt-3">
-                  <p className="text-[11px] text-muted/80">相关文章</p>
-                  <ul className="mt-1.5 space-y-1">
-                    {r.sourceUrls
-                      .filter((s) => isSafeUrl(s.url))
-                      .slice(0, 3)
-                      .map((s) => (
-                        <li key={s.url} className="min-w-0">
-                          <a
-                            href={s.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={s.title || s.url}
-                            className="block truncate text-xs text-brand hover:underline"
+                      {funds.length > 0 && (
+                        <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
+                          <Link
+                            href={buildHotspotChatHref(r)}
+                            className="rounded bg-brand px-3 py-1 font-medium text-white hover:bg-brand-hover"
                           >
-                            {s.title || "原文"}
-                          </a>
-                        </li>
-                      ))}
-                  </ul>
-                </div>
-              )}
-            </li>
-            );
-          })}
-        </ul>
+                            {/* 跳转 /chat?prompt=（热点标题＋摘要），只预填输入框不自动发送。 */}
+                            去分析 {funds[0].name}
+                          </Link>
+                        </div>
+                      )}
+
+                      {safeSources.length > 0 && (
+                        <details className="mt-3">
+                          <summary className="cursor-pointer text-[11px] text-muted/80">
+                            相关报道（{safeSources.length}）
+                          </summary>
+                          <ul className="mt-1.5 space-y-1">
+                            {safeSources.slice(0, 3).map((s) => {
+                              const stamp = s.publishedAt ? beijingStampOf(s.publishedAt) : null;
+                              return (
+                                <li key={s.url} className="flex min-w-0 items-baseline gap-2">
+                                  <a
+                                    href={s.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={s.title || s.url}
+                                    className="min-w-0 flex-1 truncate text-xs text-brand hover:underline"
+                                  >
+                                    {s.title || "原文"}
+                                  </a>
+                                  {stamp && (
+                                    <span className="shrink-0 text-[11px] text-muted/70">{stamp.slice(5, 16)}</span>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   );

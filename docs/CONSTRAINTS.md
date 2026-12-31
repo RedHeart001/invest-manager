@@ -16,12 +16,16 @@
 > ⚠️ **12-29 晚间计数追加（只增这一行；上面「现值读 C1–C44」保留为当轮记录）**＝同日晚间基金体验修复新增 **C45**（独立成批，不改前 44 条正文与编号），**现值读 C1–C45**。
 
 > ⚠️ **12-30 计数追加（只增这一行；上面「现值读 C1–C45」保留为当轮记录）**＝智能搜索基金专用收口新增 **C46**（独立成批，不改前 45 条正文与编号），**现值读 C1–C46**。
+>
+> ⚠️ **12-31 计数追加（只增这一行）**＝热点时间窗、智能助手自适应与基金详情信息架构新增 **C47**；C47 同时更正 C13／C46 中已过时的热点跨日整表替换与首页“近期热点摘要”口径（旧文原句不回改），**现值读 C1–C47**。
 
+> **12-31 速览现值**：C1–C34 按来源审查轮次分五批，另加跨层的 C35–C47。
+>
 > **速览**：改代码前必查本文件。§A 是不得回退的工程约束（C1–C34 按来源审查轮次分五批，另加跨层的 C35–C46）；§B 是跨服务/跨语言契约坑（两侧各自解析的参数最易静默出错）；§C 是数据源与外部依赖的实测事实（转债 C-1 / 依赖定版 C-2 / 港股 C-3 / 主备源矩阵 C-4 / 请求扇出 C-5）；§D 是部署与容器化约束。
 
 > **2026-12-29 当前主线**：基金决策只评价 C44 所列场外基金范围；其余历史全资产、股票、五角色研报与旧资讯条目继续约束仍保留的兼容代码，**不代表当前一级入口或基金聊天工具**。通用工程、跨服务契约与部署约束同样适用于基金主线。
 
-## A. 工程约束（C1–C46，不得回退）
+## A. 工程约束（C1–C47，不得回退；C13／C46 热点口径以 C47 为准）
 
 ### 第一批（C1–C17，来自 CR1 / CR2 / 缺陷修复）
 
@@ -229,6 +233,20 @@
 > **守护位置 / 测试**：`web/lib/search-api.ts`、`web/app/api/search/route.ts`、`web/app/api/funds/search/route.ts`、`web/app/search/search-client.tsx`、`web/app/search/page.tsx`、`web/app/search/loading.tsx`；`web/lib/hotspot-funds.ts`、`web/lib/hotspots.ts`、`web/app/HotspotFeed.tsx`、`web/app/hotspots/page.tsx`。
 >
 > **首页与模块重构守护**：`web/app/page.tsx`、`web/app/layout.tsx`、`web/app/globals.css`、`web/app/watchlist/page.tsx`、`web/app/watchlist/FundWatchlistClient.tsx`、`web/app/evaluations/page.tsx`、`web/lib/fund-watchlist.ts`、`web/lib/fund-evaluation-groups.ts`、`web/app/funds/[code]/page.tsx`、`web/app/components/FundDecisionClient.tsx`、`web/app/components/WatchButton.tsx`、`web/app/components/Nav.tsx`；`web/app/api/search/route.test.ts`、`web/app/api/funds/search/route.test.ts`、`web/app/search/search-client.test.tsx`、`web/lib/hotspot-funds.test.ts`、`web/lib/hotspots-ingest.test.ts`、`web/app/HotspotFeed.test.tsx`、`web/app/hotspots/page.test.tsx`、`web/app/page.test.tsx`、`web/app/watchlist/*.test.tsx`、`web/app/evaluations/page.test.tsx`、`web/lib/fund-watchlist.test.ts`、`web/lib/fund-evaluation-groups.test.ts`、`web/app/components/WatchButton.test.tsx`、`web/app/funds/[code]/page.test.tsx`、`web/app/components/Nav.test.tsx`。
+
+### 第十一批（C47，热点时间窗、助手自适应与详情信息架构，2026-12-31）
+
+> **C47 热点按消息时间分窗、助手自适应屏幕、详情页信息层级清晰（2026-12-31 立；更正 C13／C46 已过时口径）**
+>
+> **约束**：首页只展示北京时间（`Asia/Shanghai`）今天最多 6 条热点，按 `publishedAt`（消息时间）倒序，未知时间排后并显式标注「消息时间未知」，不得把更早日期的热点混入首页；首页仍不渲染 `HotspotFeed`／SSE／抓取。`/hotspots` 展示含今天在内滚动 7 个北京时间自然日，按 digest 日期分组；刷新与 SSE 均按 id 合并入窗口（同 id 以最新内容为准）并裁剪窗口外记录，不再跨日整表替换；窗口外的新事件不提示“收到新热点”。`GET /api/hotspots` 支持 `days=1–30`，`date` 与 `days` 同时传入或 days 非法返回 400；不传参数保留兼容行为。C13 原「热点 digest 跨日期必须整表替换，同日才按 id 去重增量」与 C46 原首页「近期热点摘要（最多 6 条）」的日期范围现由本条更正，C13 其余界面约束与 C46 其余搜索／入口约束继续有效。
+>
+> **消息时间**：`HotspotDigest.publishedAt` 可空，旧行保持 NULL、不得回填或推测；data-service 解析原始新闻时间，带时区按偏移、无时区按北京时间、转 UTC ISO 存储，仅日期／空／非法为 NULL；topic 时间取匹配新闻的最新有效时间，各来源各自携带 `publishedAt`；无有效时间时前端显示未知，不伪造时间，汇总时间另列。
+>
+> **智能助手与详情**：`/chat` 随视口弹性撑满（内部消息／输入约 900px 居中阅读宽），桌面双栏、移动上下排列；连续工具步骤默认折叠进「查看取数过程（N 步）」，失败必须可见；摘要卡「决策要点」只留核心，其余进「更多依据」；系统提示必须保留数据口径（快照 ID／asOf／证据链接）、反证、缺口、不可信网页边界与免责声明，正文不得泄露工具 JSON／内部字段名。基金详情首屏同时呈现「资料是否够用」「与我的条件是否匹配」两结论、当前区间四指标（区间收益／年化收益／最大回撤／年化波动）与风险一行；六项页内导航（结论／与我的条件／历史表现／持仓与公告／资料与费用／数据与来源）且页底保留我的持仓；披露用重仓股／行业配置／定期报告／公告四页签并默认首个有数据页签；既有空态、历史快照、旧方法警示、档案失败隔离、持仓异常、行业混期占比保护、公告白名单、不构成投资建议全部保留；不改取数、评估与适配计算。
+>
+> **为什么**：用户要求首页看“当天最新”，热点页看“最近一段时间”而不是全库或单日；消息时间缺失必须明示，不能用 digest 生成时间冒充事件时间。旧跨日整表替换在滚动窗口下会丢掉窗口内其它日期；对话与详情文字生硬、信息层级混乱，需要稳定排版契约而非改动事实或结论。
+>
+> **守护位置 / 测试**：`web/lib/hotspots.ts`、`web/lib/hotspot-window.ts`、`web/app/api/hotspots/route.ts`、`web/app/page.tsx`、`web/app/hotspots/page.tsx`、`web/app/HotspotFeed.tsx`、`web/app/chat/page.tsx`、`web/app/chat/ChatUI.tsx`、`web/app/layout.tsx`、`web/lib/gateway.ts`、`web/app/components/FundDecisionClient.tsx`、`web/prisma/schema.prisma`、迁移 `20261231190000_hotspot_digest_published_at`、`data-service/app/hotspot/pipeline.py`；`web/lib/hotspot-window.test.ts`、`web/lib/hotspots-list.test.ts`、`web/lib/hotspots-ingest.test.ts`、`web/app/api/hotspots/route.test.ts`、`web/app/page.test.tsx`、`web/app/hotspots/page.test.tsx`、`web/app/HotspotFeed.test.tsx`、`web/app/chat/ChatUI.test.tsx`、`web/lib/quality-cases.test.ts`、`web/app/components/FundDecisionClient.test.tsx`、`data-service/tests/test_hotspot_published_at.py`。
 
 > **C28 现值更正（2026-10-30，只增这一段；上面 C26–C33 表里 C28 那行原句不回改）**＝C28 正文那句
 > 「头部缺口补齐分支与尾部增量分支**都必须同时判断** `lastFailed` 与 `lastChecked`」按现行代码应读成
