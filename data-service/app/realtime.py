@@ -91,6 +91,20 @@ _INFLIGHT_MAX_SEEN = 0
 _cache_lock = threading.Lock()
 
 
+class _Flight:
+    """同键单飞的一发：发起方跑 fetch，其余等这一发的结果。"""
+
+    __slots__ = ("done", "payload", "error")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.payload: dict | None = None
+        self.error: BaseException | None = None
+
+
+_FLIGHTS: dict[str, _Flight] = {}
+
+
 def _ttl_s(kind: str) -> float:
     """这一档的 TTL；`REALTIME_TTL_S` 可整族覆盖（`=0` ⇒ 关缓存）。
 
@@ -113,43 +127,81 @@ def _clear_cache() -> None:
     with _cache_lock:
         _CACHE.clear()
         _INFLIGHT.clear()
+        _FLIGHTS.clear()
         _INFLIGHT_MAX_SEEN = 0
+
+
+def _release_inflight_locked(key: str, flight: "_Flight") -> None:
+    """归还一个调用方占用的在飞计数；最后一个离开时把这一发的登记摘掉。"""
+    left = _INFLIGHT.get(key, 1) - 1
+    if left > 0:
+        _INFLIGHT[key] = left
+    else:
+        _INFLIGHT.pop(key, None)
+    if _FLIGHTS.get(key) is flight:
+        _FLIGHTS.pop(key, None)
 
 
 def _part_get(kind: str, type_: str, code: str, fetch) -> tuple[dict, bool, float]:
     """取一条 part 的载荷：命中交旧的、没命中才真跑腿。返回 `(载荷, 是否命中, 年龄秒)`。
 
-    同键重叠的第二发**不放大成第二发上游**：拿过期但年龄有界（≤ 腿数 × `LEG_TIMEOUT_S`）的
-    旧值，并在 `cache.inflightMaxSeen` 上记一笔——那一枚就是"并发 N 到底有多大"的读数来源。
+    同键重叠**不放大成第二发上游**：读取、判定与占位在同一个临界区完成。新鲜命中直接返回；
+    过期时有同键刷新在飞，仅当该 part 有腿且年龄有界（≤ 腿数 × `LEG_TIMEOUT_S`）才交旧值；
+    超龄／无旧值则等待在飞结果（不重复出网）。无腿的类型不得回旧值。
+    所有非新鲜命中的调用方都在出口归还 `_INFLIGHT`；`cache.inflightMaxSeen` 记重叠峰值——
+    那一枚就是"并发 N 到底有多大"的读数来源。
     """
     global _INFLIGHT_MAX_SEEN
     key = f"{kind}:{type_}:{code}"
     ttl = _ttl_s(kind)
-    now = time.monotonic()
     with _cache_lock:
+        now = time.monotonic()
         ent = _CACHE.get(key)
-        overlapping = _INFLIGHT.get(key, 0) + 1
+        active = _INFLIGHT.get(key, 0)
+        overlapping = active + 1
         if overlapping > _INFLIGHT_MAX_SEEN:
             _INFLIGHT_MAX_SEEN = overlapping
-    if ent is not None and ttl > 0.0:
-        age = now - ent[0]
-        # 两种命中：还在 TTL 内 ／ 已过期但同键有一发在飞（拿旧值，不放大成第二发上游）
-        if age < ttl or overlapping > 1:
-            return ent[1], True, round(age, 1)
-    with _cache_lock:
-        _INFLIGHT[key] = _INFLIGHT.get(key, 0) + 1
+        if ent is not None and ttl > 0.0:
+            age = now - ent[0]
+            # 新鲜命中：无阻塞直接返回
+            if age < ttl:
+                return ent[1], True, round(age, 1)
+            # 过期且同键有刷新在飞：只在该 part 有腿且旧值年龄有界时交旧值
+            if active > 0:
+                legs_count = len(SOURCE_LEGS.get(type_, {}).get(kind, ()))
+                if legs_count > 0 and age <= legs_count * LEG_TIMEOUT_S:
+                    return ent[1], True, round(age, 1)
+        flight = _FLIGHTS.get(key)
+        _INFLIGHT[key] = active + 1
+        if active > 0 and flight is not None:
+            leader = False
+        else:
+            leader = True
+            flight = _Flight()
+            _FLIGHTS[key] = flight
+    if not leader:
+        try:
+            flight.done.wait()
+        finally:
+            with _cache_lock:
+                _release_inflight_locked(key, flight)
+        if flight.error is not None:
+            raise flight.error
+        return flight.payload, False, 0.0
     try:
         payload = fetch()
-    finally:
+    except BaseException as e:
+        flight.error = e
         with _cache_lock:
-            left = _INFLIGHT.get(key, 1) - 1
-            if left > 0:
-                _INFLIGHT[key] = left
-            else:
-                _INFLIGHT.pop(key, None)
-    if ttl > 0.0:
-        with _cache_lock:
+            _release_inflight_locked(key, flight)
+        flight.done.set()
+        raise
+    with _cache_lock:
+        flight.payload = payload
+        if ttl > 0.0:
             _CACHE[key] = (time.monotonic(), payload)
+        _release_inflight_locked(key, flight)
+    flight.done.set()
     return payload, False, 0.0
 
 

@@ -323,3 +323,31 @@
 **证据与判别力**：新建 `web/lib/browse.test.ts` 3 例（hk 页不串 stock 失败、全量页仍报 failed、本类 0 行仍报 unavailable）；`sync-state.test.ts` 增 2 例 scope 断言。定向 **57/57**、全量 Web **777/777**（77 文件）、`tsc --noEmit` 0；完整离线门禁 `gate1-165-1208-1529.out` 六步全绿。负向验证：临时移除 `browse.ts` 第 4 个实参，`browse.test.ts` 精确红出 `stock unavailable, reason="boom", since=""`；恢复后转绿。
 
 **边界与装载复探**：该修复只证展示层。12-08 15:34 构建 `invest-manager-web:cr1055-1208-cand`（`d2e2de1d3bfb`），15:35:29 Web-only 装载；DS 容器与启动时刻未动，Web `healthy`、`RestartCount=0`。15:36 复探：`/api/search?type=hk` 只剩本类 `hk:degraded`（`since=2026-12-08`），他类 `unavailable` 消失；`/api/search?type=stock` 只剩本类 `stock:failed`（`since=2026-11-30`）；`/api/search?type=all` 仍报 stock `failed`＋bond `failed`（`since=2026-12-06`）；冒烟 **8/8**。两条判据均过，但该复探不替代四包生产自然轮。完整记录见 [12-08 记录](history/2026-12-08-W4单类页误报修复与B2上传加固.md)。
+
+#### 追加一百一十三 · 01-02 00:30（**以功能不回退为前提的项目 Code Review：17 项确定缺陷与边界加固**）
+
+> **范围**：审查对象为 `dev@fd16371` 干净工作树，四路只读静态审查（热点与共享契约、基金详情与助手界面、Web API 与安全边界、data-service 运行时），复核后共 17 项（高 1／中 6／低 10）。审查阶段未改文件、未启动服务、未触网、未写库。本节编号为 `P1-1`～`P3-10`，不占用 CR10 编号；修复状态与最终验证读数唯一记在 [FIX-LEDGER.md](FIX-LEDGER.md)。用户要求（m05331）与澄清（m05555）：只修已确认缺陷，保证现有功能不回退；批准计划（m05559）。
+
+| 编号 | 级别 | 发现与静态证据（基线行号） | 性质与最小修复方向 |
+|---|---|---|---|
+| **P1-1** | 高 | `web/lib/request-origin.ts:18-48` 把“来源头缺失”与“来源头存在但无法解析”都归为 `sourceHost=null` 并放行；`Origin: null` 或畸形 Origin 可绕过跨站写保护，`Origin` 非法时还会回退 `Referer`。 | 确定安全缺陷。区分缺失与非法：`Origin` 存在但为 `null`／畸形／非 http(s)／带凭据等直接拒绝；仅在 `Origin` 缺失时校验 `Referer`；双缺失保持原兼容；更新原断言畸形 Origin 放行的测试。 |
+| **P2-1** | 中 | `web/app/api/chat/route.ts:123-127` 只把基金工具、档案工具与可选 `load_skill` 交给模型，`:252-255` 却对响应中的任意工具名直接 `executeAgentTool`；`web/lib/gateway.ts:69-83` 对 `mcp_` 前缀调用 MCP、对股票／通用工具也能执行。 | 确定安全边界缺陷（提示注入可触发未开放工具）。按本轮实际 `tools` 名单白名单校验；未开放工具不触达执行器／MCP／技能加载器；`load_skill` 仅在已提供时可用；补拒绝用例并保留已开放工具成功路径。 |
+| **P2-2** | 中 | `data-service/app/providers/akshare_provider.py:1094` 的 `get_fund_report` 把报告清单与行业配置失败共用一个错误位，且任一步失败仍写 6 小时缓存；`get_fund_dossier` 只识别 `industryNote`，清单失败可被当成成功空报告并复用。 | 确定数据正确性缺陷。拆分两类错误与 note；任一失败不写缓存；档案同时识别两类失败并保留成功腿，显式记入 gaps／failures；合法空清单仍可缓存并标记 ok。 |
+| **P2-3** | 中 | `data-service/app/hotspot/pipeline.py:1271` 的总预算只限制主流程等待，各上游调用、看门狗与限速 acquire 仍按各自默认超时，构建后也无条件落库／简报／留存；预算可被多阶段串行突破。 | 确定预算缺陷。用剩余预算截断所有等待与请求；到期不再启动新阶段并跳过后续落库／简报／留存，结果显式 `budgetExhausted`／`skippedStages`／`note`；已到货新闻仍按原规则合并，调度 `running` 必须释放。 |
+| **P2-4** | 中 | `data-service/app/hotspot/pipeline.py:44-62` 只接受 ISO 时间，`:126` 直接取 Tavily `published_date`；Tavily 返回 RFC-2822，解析恒为 None，`:308` 起的 `merge_news` 择优取候选时又可能用无效时间覆盖已有有效时间。 | 确定数据丢失缺陷。Tavily 请求加 `include_published_date`；解析增加 RFC-2822 回退（naive 按 UTC）并保留 ISO 原规则；合并择优时若候选无有效时间则保留 incumbent 有效时间。 |
+| **P2-5** | 中 | `web/app/search/search-client.tsx:193-242` 的请求控制器在防抖计时器内才创建，cleanup 只 abort 不清引用；旧请求被 abort 后的微任务可在新请求防抖期内通过 `abortRef.current===controller` 检查并提前 `setLoading(false)`，新查询时残留旧结果且无加载态。 | 确定竞态。abort 后清空归属或统一用 signal 守卫；请求创建移到防抖外并在所有回调校验当前归属；补中止后立即再查询的 loading／结果／错误回归。 |
+| **P2-6** | 中 | `web/app/chat/ChatUI.tsx:646-655` 的流式 delta 合并到最后一条 assistant 消息，而 `:711-714` 的 remember、`:441-495` 的研报状态与 `:753-758` 的 warn 也追加 assistant 消息；交错事件把正文拼进告警／研报气泡，`⚠️` 前缀还可能让整条正文渲染成告警样式。 | 确定界面状态缺陷。为本次流固定专属正文气泡 id，delta 只合并自己的气泡；告警／记忆／研报状态改为不落的独立 notice 项；补交错事件与正文 `⚠️` 开头用例。 |
+| **P3-1** | 低 | `web/lib/llm.ts:244-248` 的错误消息含上游 URL、模型与响应体片段，`web/app/api/chat/route.ts:347-369` 经 SSE 回传 `e.message`；多个 API catch 也把内部异常原文装进 500 JSON。 | 确定信息外泄面。客户端统一固定中文文案；完整错误脱敏后仅服务端日志；保留已知状态码与输入校验语义；补原内部细节不外传测试。 |
+| **P3-2** | 低 | `web/app/api/hotspots/route.ts:23-24` 的 `limit` 只做 `Number`／`isFinite` 不取整，`web/lib/hotspots.ts:163` 直接传 Prisma；`date` 只匹配 `YYYY-MM-DD`，非法日历日期可生成 Invalid Date 并触发 500 原文。 | 确定输入校验缺陷。limit 限定 1–200 整数，date 校验真实日历日期，非法均 400；库内辅助函数同步钳制容错；500 用固定文案；保留 `date`／`days` 冲突与合法调用。 |
+| **P3-3** | 低 | `web/app/funds/[code]/page.tsx:41-46` 把最新评估读取失败吞成 `latestSnapshotId=null`；`web/app/components/FundDecisionClient.tsx:458` 的 `isHistorical` 因此为 false，旧快照被当最新且无警示。 | 确定状态混淆。页面读取区分 `ok`／`missing`／`error` 并传入；error 时显式显示“无法确认是否最新”警示与刷新入口；成功路径与历史快照行为不变。 |
+| **P3-4** | 低 | `web/app/components/WatchButton.tsx:25-43` 探测失败执行 `setWatched(false)`；`:74-78` 因初始未知与未关注都走同按钮，已关注基金会被误显“加自选”且无错误提示。 | 确定失败误报。探测失败保持 `watched=null` 并显示可重试错误，不提供会误翻转的“加自选”；区分真实未关注、已关注、读取失败三态并补测试。 |
+| **P3-5** | 低 | `web/app/page.tsx:12-24` 首页消息／汇总时间统一截 `HH:mm`，只按 `digest.date` 筛今日；跨日事件（如昨日 22:00 归属今日 digest）显示成今日时间，误导用户。 | 确定展示缺陷。按北京时间日期与 `digest.date` 比较：同日显示 `HH:mm`，跨日显示 `MM-DD HH:mm`；不改取数、排序与日期口径；补跨日用例。 |
+| **P3-6** | 低 | `web/app/HotspotFeed.tsx:471-475` 标题计数用全部安全来源数，列表只渲染 `safeSources.slice(0, 3)`；4–5 条来源时数量与实际条目不一致且隐藏来源。 | 确定展示不一致。按实际渲染全部安全来源（上限本为 5），保留外链安全过滤与计数逻辑；补 4 条安全来源用例。 |
+| **P3-7** | 低 | `web/app/search/search-client.tsx:89` 的页码解析只用数值转数后逻辑或回退 1，保留负数、小数及超大页码；浏览接口端把非法页回退到 1，但界面显示“第 -5/5 页”等，越界空列表还误报“暂无可浏览的基金数据”。 | 确定页码状态缺陷。初始化／URL 同步统一取有限正整数；响应后按总页数钳制并回址，越界重取期间保持 loading；真实空库（`pages=1, items=[]`）仍显示无数据提示。 |
+| **P3-8** | 低 | `data-service/app/realtime.py:119-153` 在锁内读缓存与计算重叠数后放锁，再在另一把锁递增在飞计数；并发未命中可重复上游，且过期缓存只要看到在飞请求就无上限回旧值，即使超过新鲜度可容忍年龄。 | 确定缓存并发缺陷。同一锁内完成判定与占位；并发未命中共享一次在飞结果；过期且已有在飞仅在有腿且年龄不超过腿超时×腿数时回旧值，超龄等待结果；无腿不回旧值；计数可靠归零并暴露 inflight 峰值。 |
+| **P3-9** | 低 | `data-service/app/hotspot/pipeline.py:95-151` 的 `_tavily` 在 `finally` 关闭 `overseas_session()` 的共享 `requests.Session`，下次调用使用已关闭连接池，且并发调用会互相影响。 | 确定的生命周期缺陷。共享会话不在单次调用内关闭，仅 `reset_overseas_session` 显式关闭／重建；Tavily 复用共享会话并补关闭／重建测试。 |
+| **P3-10** | 低 | `data-service/app/utils/limiter.py:270` 的 flush 先推进族游标再写盘；写失败后本批增量丢失不再落盘，且写盘期间新增计数与提交存在窗口。 | 确定持久化缺陷。先快照增量并在写盘成功后提交游标；全程串行 flush；无增量不写盘；写盘期间新增留待下次；补模拟 `os.replace` 失败后重试不丢计数用例。 |
+
+**修复原则与验收**：每项只做最小缺陷修复并补“失败复现＋成功路径”回归；成功响应结构、数据库 schema／迁移、开放工具清单、调度节奏、LLM 配置、热点 digest 日期口径及 C44／C45／C46 不变。定向验证后运行 `node scripts/gate.mjs --offline` 全绿。`POST /api/search/click` 的类型／代码白名单与限频不属上述 17 项，作为后续加固，不在本轮加入。
+
+**非发现（不重复立案）**：热点 7 日窗口与 merge 排序、API `date`+`days` 冲突及 `days` 校验、`publishedAt` 兼容归一化、外链仅 http/https 且 `rel=noreferrer`、基金搜索服务端锁 fund、持仓脱敏、评估单飞与发布事务、同步防重入、SSE 关闭清理均经复核保持原状。

@@ -4,10 +4,10 @@ import {
   DataServiceError,
   dsGet,
   QUOTE_TIMEOUT_MS,
-  unreachableMessage,
   type Quote,
 } from "@/lib/data-service";
 import { CODE_SET, QUOTE_TYPES } from "@/lib/validate";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // BFF 代理行情查询：浏览器 → /api/quote → data-service /quote
 export async function GET(req: NextRequest) {
@@ -30,15 +30,22 @@ export async function GET(req: NextRequest) {
       await dsGet<Quote>("/quote", { type, code }, QUOTE_TIMEOUT_MS),
     );
   } catch (e) {
+    logApiError("quote", e);
     if (e instanceof DataServiceError && typeof e.status === "number") {
       // CR5-P2：400（非法 type）／501（不支持）透传，其余非 2xx 统一 502。
       const status = e.status === 400 || e.status === 501 ? e.status : 502;
-      return NextResponse.json({ error: e.message }, { status });
+      const error =
+        status === 400
+          ? "行情查询参数不合法"
+          : status === 501
+            ? "行情查询暂不支持"
+            : "行情查询失败，请稍后重试";
+      return NextResponse.json({ error }, { status });
     }
-    // 超时／连不上：dsGet 已用 `unreachableMessage` 生成同源文案；非
-    // DataServiceError（如 200 但响应体不是 JSON）也走同一分档，保持 503 语义。
-    const error =
-      e instanceof DataServiceError ? e.message : unreachableMessage(e, QUOTE_TIMEOUT_MS);
-    return NextResponse.json({ error }, { status: 503 });
+    // 超时／连不上（含非 DataServiceError 的异常响应体）：统一 503 安全文案。
+    return NextResponse.json(
+      { error: "行情查询失败，请稍后重试" },
+      { status: 503 },
+    );
   }
 }

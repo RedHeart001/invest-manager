@@ -1109,7 +1109,7 @@ class AkshareProvider(BaseProvider):
             return cached[1]
 
         reports: list[dict] = []
-        last_err = None
+        reports_err: Exception | None = None
         try:
             df = _em_announcement_request(
                 lambda: ak.fund_announcement_report_em(symbol=code),
@@ -1139,9 +1139,10 @@ class AkshareProvider(BaseProvider):
                     )
         except Exception as e:  # noqa: BLE001 —— 报告清单不可用不阻塞行业配置
             reports = []
-            last_err = e
+            reports_err = e
 
         industry: dict | None = None
+        industry_err: Exception | None = None
 
         def _industry_allocation(year: str):
             try:
@@ -1165,7 +1166,7 @@ class AkshareProvider(BaseProvider):
                     "ak.fund_portfolio_industry_allocation_em",
                 )
             except Exception as e:  # noqa: BLE001
-                last_err = e
+                industry_err = e
                 continue
             if df2 is None or len(df2) == 0:
                 continue
@@ -1201,17 +1202,36 @@ class AkshareProvider(BaseProvider):
 
         # 明确答空的基金（新品尚无定期报告和行业配置）不是取数失败；只有至少一次
         # 真实异常且什么也没取得时，才把整条报告腿判为失败。
-        if not reports and industry is None and last_err is not None:
+        if (
+            not reports
+            and industry is None
+            and (reports_err is not None or industry_err is not None)
+        ):
+            detail = "；".join(
+                part
+                for part in (
+                    f"报告清单获取失败：{reports_err}" if reports_err is not None else "",
+                    f"行业配置获取失败：{industry_err}" if industry_err is not None else "",
+                )
+                if part
+            )
             raise ProviderError(
-                f"fund report failed: {code} ({last_err or 'no data'})"
+                f"fund report failed: {code} ({detail or 'no data'})"
             )
 
         # CR10-56：报告清单成功、行业配置这一腿失败时，不能把"这一轮取不到"说成"未披露"。
         # 整条响应不算失败（清单是真的），原因只挂在 `industryNote` 上交给消费侧判三态。
         industry_note = None
-        if industry is None and last_err is not None:
-            industry_note = str(last_err)
-            logger.warning("fund report industry unavailable: %s (%s)", code, last_err)
+        if industry is None and industry_err is not None:
+            industry_note = str(industry_err)
+            logger.warning("fund report industry unavailable: %s (%s)", code, industry_err)
+
+        # P2-2：报告清单失败与行业配置失败分开记录；行业成功时仍保留行业部分，
+        # 只把清单故障挂到 `reportsNote`（新增可选键，不改既有字段语义）。
+        reports_note = None
+        if reports_err is not None:
+            reports_note = str(reports_err)
+            logger.warning("fund report list unavailable: %s (%s)", code, reports_err)
 
         result = {
             "code": code,
@@ -1221,8 +1241,10 @@ class AkshareProvider(BaseProvider):
         }
         if industry_note is not None:
             result["industryNote"] = industry_note
+        if reports_note is not None:
+            result["reportsNote"] = reports_note
         # 部分失败不写 6 小时缓存：否则一次冷却会被放大成 6 小时的"未披露"。
-        if industry_note is None:
+        if industry_note is None and reports_note is None:
             self._fund_cache_put(self._fund_report_cache, code, result)
         return result
 
@@ -1474,10 +1496,19 @@ class AkshareProvider(BaseProvider):
                 return
             if leg == "report":
                 if exc is None:
-                    note = value.get("industryNote")
-                    if note:
-                        reason = f"行业配置获取失败（get_fund_report）：{note}"
-                        fallback = fallback_outcome("report", reason)
+                    notes: list[str] = []
+                    reports_note = value.get("reportsNote")
+                    if reports_note:
+                        notes.append(
+                            f"定期报告清单获取失败（get_fund_report）：{reports_note}"
+                        )
+                    industry_note = value.get("industryNote")
+                    if industry_note:
+                        notes.append(
+                            f"行业配置获取失败（get_fund_report）：{industry_note}"
+                        )
+                    if notes:
+                        fallback = fallback_outcome("report", "；".join(notes))
                         outcomes["report"] = (
                             fallback
                             if fallback["state"] == "fallback"
@@ -1626,22 +1657,28 @@ class AkshareProvider(BaseProvider):
         rep_out = outcomes["report"]
         if rep_out["state"] in ("ok", "fallback"):
             rep = rep_out["value"]
-            reports_ok = True
-            reports_part = rep.get("reports", [])
             if rep_out["state"] == "fallback":
                 fail(cache_note(rep_out))
+                reports_ok = True
+                reports_part = rep.get("reports", [])
                 industry_part = rep.get("industry")
                 if reports_part:
                     sources.append("cache:ak.fund_announcement_report_em")
                 if industry_part is not None:
                     sources.append("cache:ak.fund_portfolio_industry_allocation_em")
             else:
+                reports_note = rep.get("reportsNote")
+                if reports_note:
+                    fail(f"定期报告清单获取失败（get_fund_report）：{reports_note}")
+                else:
+                    reports_ok = True
+                    reports_part = rep.get("reports", [])
                 note = rep.get("industryNote")
                 if note:
                     fail(f"行业配置获取失败（get_fund_report）：{note}")
                 else:
                     industry_part = rep.get("industry")
-                if reports_part:
+                if reports_ok and reports_part:
                     sources.append("ak.fund_announcement_report_em")
                 if industry_part is not None:
                     sources.append("ak.fund_portfolio_industry_allocation_em")
@@ -1663,7 +1700,12 @@ class AkshareProvider(BaseProvider):
             fail(ann_out["reason"])
 
         disclosure = None
-        if holdings_ok or reports_ok or announcements_ok:
+        if (
+            holdings_ok
+            or reports_ok
+            or industry_part is not None
+            or announcements_ok
+        ):
             disclosure = {
                 "holdings": holdings_part,
                 "industry": industry_part,

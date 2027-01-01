@@ -8,6 +8,7 @@ import {
   ingestDigests,
   type IngestPayload,
 } from "@/lib/hotspots";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 热点 digest 落库回调（data-service → BFF，PLAN「产出落库的统一模式」）
 // POST：落库 + SSE 广播；GET：按日期计数（供 data-service 启动补跑判断）
@@ -42,8 +43,15 @@ export async function POST(req: NextRequest) {
       count: await countDigests(payload.date),
     });
   } catch (e) {
+    logApiError("hotspots-ingest", e);
+    const invalidDate =
+      e instanceof Error && e.message === "invalid date (expect YYYY-MM-DD)";
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "ingest failed" },
+      {
+        error: invalidDate
+          ? "invalid date (expect YYYY-MM-DD)"
+          : "热点入库失败",
+      },
       { status: 400 },
     );
   }

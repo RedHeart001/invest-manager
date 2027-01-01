@@ -1,11 +1,12 @@
 # 修复账本（FIX-LEDGER）
 
-> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为 2026-12-31 晚热点时间窗、智能助手自适应与呈现契约、基金详情信息架构／文案重构及双服务重建验收；12-30 晚首页与全站重设计、智能搜索基金专用收口保留为历史证据。
+> 本文件是逐项状态、有效判据与验证门槛的唯一来源；短摘要见 [README](README.md)，里程碑见 [PROGRESS](PROGRESS.md)。本轮为 2027-01-02 凌晨以功能不回退为前提的 Code Review 缺陷修复（17 项）；2026-12-31 晚热点时间窗、智能助手自适应与呈现契约、基金详情信息架构／文案重构及双服务重建验收，12-30 晚首页与全站重设计、智能搜索基金专用收口保留为历史证据。
 
 ## 当前状态
 
-- **日期与基线**：2026-12-31 晚 +08；分支 `dev`，本轮基于 `4f250de` 实施（12-30 晚重构交付），提交见 `git log`；更早历史提交保留。
+- **日期与基线**：2027-01-02 凌晨 +08；分支 `dev`，本轮基于 `fd16371`（12-31 晚热点／助手／详情重构，干净工作树）做只读 code review 与缺陷修复；提交见 `git log`，更早历史提交保留。
 - **主功能**：个人基金研究／决策辅助主链路已交付并装载；首期支持场外开放式股票型／混合型／指数型（含 ETF 联接）／债券型评价，货币基金仅展示，事实评估与个人适配分开、缺数据显式缺口、手动持仓不自动同步或交易。2026-12-30 完成智能搜索基金专用、取消工作台默认首页、独立 `/watchlist`／`/evaluations` 与全站 B 站风格；2026-12-31 完成：首页只展示北京时间今天最新 6 条热点并按消息时间倒序，`/hotspots` 展示含今天滚动 7 天、最多 200 条，支持 SSE 与手动抓取；`/chat` 自适应视口（最大 1680）、连续工具步骤默认折叠、摘要分层并加入呈现契约；基金详情首屏双结论卡＋当前区间四指标与风险一行、六导航、披露四页签。旧 `/news`、旧资产页与共享 `/api/search` 保留，非基金自选保留库不展示。真实费率／税费与账号鉴权仍是未实施范围而非待修缺陷。
+- **2027-01-02 Code Review 修复**：基于 `fd16371` 只读审查并复核确认 17 项（高 1／中 6／低 10），完成源码／测试修复与文档记录；不改现有功能、schema／迁移（仍 18）、依赖、工具开放清单、调度、LLM 配置或成功响应结构，C44／C45／C46／C47 保持。本轮未重建或重启 Docker、未写正式库、未发真实网络或 LLM 请求、未推送；修复明细见本轮章节。
 - **数据库**：Prisma 迁移 **18** 个；本轮新增迁移 `20261231190000_hotspot_digest_published_at`：`HotspotDigest.publishedAt` 可空 DATETIME（消息时间，旧行 NULL 不回填、不推断）与 `(date, publishedAt)` 索引；沿用 `FundEvaluation.verifiedAt` 等既有结构，未改评估、持仓、自选表。正式库迁移 18 已成功应用且 `integrity_check=ok`。
 - **正式运行（2026-12-31 晚现查）**：Docker Compose 仅 Web 与 data-service 两个容器，均 running／healthy；Web 最终重建含热点页上限 200（启于 2026-12-31T11:07:22Z，ID `a37adf3b6392724bd60cd54898ed516b000f2a072379b678662b3a13c64263c9`），DS 同日重建（启于 2026-12-31T11:01:46Z，ID `5dfb411484514b7ecbfcb24df03376946270acec008b0d2ca7393f529e9fa2eb`）；镜像标签沿用 Web=`hotspot-1219-cand`、DS=`catchup-1226-cand`，**标签不代表代码日期**。迁移 18、无待应用迁移；真实 `/api/health` 200、status ok、db ok。DS 启动自然触发的 startup-catchup 结果见本轮章节。
 - **历史回滚镜像（`pre-fund-fix-1229`）**：Web `b9f53c88acc1349038d241b94ed3eb6ddb6a62438be7c64f219838250c4c3c53`、DS `edb3f9a8592694262d4826423dae4f6163657c872d11647c88e883b36244ace4`（旧库结构为迁移 16；当前正式库已迁移 18，回退时须按运维手册同时恢复匹配备份，不能直接配旧 schema）。
@@ -13,7 +14,38 @@
 - **正式数据现值（2026-12-31 19:09 +08 只读查询）**：`FundEvaluation` **7 行**（真实 110022 历史：`ok` 1、`partial` 6）；`FundPosition` **0 行**；`UserProfile` 1 条；`Watchlist` 2 行（018392、009051）；`SearchClickLog` 10 行；`HotspotDigest` **353 行／39 个日期**；`integrity_check=ok`。
 - **近 7 天热点窗口（北京时间 12-25 至 12-31）**：实际 **110 行／6 个有数据日期**（12-31 20 且 `publishedAt` 非空 5、12-30 30、12-29 25、12-28 20、12-27 5、12-26 10）；12-25、12-24 无行属正常空日。全库仅新增 5 条补跑摘要带消息时间，旧行均 NULL。DS 重启自然补跑真实抓取并写入 5 条降级摘要；浏览器验收只读，未手工触发抓取／评估／LLM／搜索点击，未改写评估、持仓、档案或自选。
 - **备份状态（时间点，操作规则以 [backup-runbook](backup-runbook.md) 为准）**：本轮升级前 `docker compose exec -T data-service python -m scripts.backup_db` 成功，生成 `dev-20261231-190013.db`（85,135,360 bytes，容器 `/backup/` 对应宿主机 `backups/`，gitignored），只读核查 `integrity_check=ok`、迁移 17、`HotspotDigest` 348 行，为升级前快照。早先备份与定时任务保留；恢复旧镜像时不能把已迁移 18 的库直接配旧 schema，需同时恢复匹配备份。
-- **本轮验证**：最终离线门禁 `gate1-256`（2026-12-31 19:13 +08，97s）全绿：`tsc --noEmit` 0 错误、Vitest **1514/1514（135 文件）**、DS 离线 **50 套 1975/1975**、docs NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-256-1231-1913.out`。只读验收读数见本轮章节；此前 `gate1-255` 是热点页上限 200 修改前的中间读数，不冒充最终状态。
+- **本轮验证**：最终离线门禁 `gate1-261`（2027-01-02 01:01 +08，97s）全绿：`tsc --noEmit` 0 错误、Vitest **1577/1577（136 文件）**、DS 离线 **52 套 2023/2023**、docs NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-261-0102-0101.out`。上一轮 `gate1-256`（1514／1975）历史读数保留在 12-31 章节；`gate1-258`／`gate1-259` 是本轮中间红项读数，不冒充最终状态。
+
+## 2027-01-02 凌晨 Code Review 缺陷修复与边界加固（源码／测试／文档，未装载）
+
+用户要求（m05331）对项目做 code review；澄清（m05555）要求在不影响现有功能的前提下优化代码与使用体验；批准计划（m05559）。基线为 `dev@fd16371` 干净工作树，四路只读静态审查并复核后确认 17 项（高 1／中 6／低 10），仅修已确认缺陷与边界，不重写、不新增功能；未改数据库 schema／迁移、依赖、开放工具清单、调度节奏、LLM 配置、成功路径响应结构，保留 C44／C45／C46／C47。
+
+### 修复清单（17 项）
+
+1. **P1-1（高）跨站写保护**：`web/lib/request-origin.ts` 区分“来源头缺失”与“来源头存在但非法”。`Origin: null`、畸形、非 http(s)、带凭据、带路径／查询等一律拒绝；非法 Origin 不再回退 Referer；仅 Origin 缺失时校验 Referer（非法同样拒绝），两者都缺失保持原兼容放行；`ALLOWED_ORIGINS` 解析转小写并与 self host 比较。`web/lib/request-origin.test.ts` 更新原“畸形 Origin 放行”断言并补合法同源／缺失／非法 Referer 用例。
+2. **P2-1（中）聊天工具白名单**：`web/app/api/chat/route.ts` 以本轮实际交给模型的 `tools` 名称建立集合，`tool_call` 仅允许执行已提供工具；未开放的 `mcp_*`／股票／通用工具不触达执行器、MCP 或技能加载器，`load_skill` 仅在已提供时执行。`route.test.ts` 覆盖拒绝路径与已开放工具、`load_skill` 成功路径。
+3. **P2-5（中）搜索 loading 竞态**：`web/app/search/search-client.tsx` 在防抖外创建请求控制器并固定归属，cleanup 中止并清空引用，所有响应和 finally 按当前归属与 signal 守卫；中止旧查询后立即输入新查询保持新请求 loading，不残留旧结果／错误。
+4. **P2-6（中）聊天气泡串流**：`web/app/chat/ChatUI.tsx` 为本次流固定专属正文气泡 id，delta 只合并自己的 assistant 气泡；warn／remember／研报状态改为不落库的 `notice` 项，告警样式只按 `notice` 类型判断而不再看 `⚠️` 前缀，模型正文以 `⚠️` 开头正常渲染。新增交错事件与正文前缀用例。
+5. **P2-2（中）基金报告清单失败降级**：`data-service/app/providers/akshare_provider.py` 把报告清单与行业配置错误分开记录（新增 `reportsNote`，保留 `industryNote`），任一步失败不写 6 小时缓存；`get_fund_dossier` 同时识别两类 note，保留已成功腿，把清单失败写入 gaps／failures／note，不把失败伪装成成功空列表；明确返回的合法空报告清单仍算成功并缓存。新增 `data-service/tests/test_review_fund_report.py`。
+6. **P2-3（中）热点硬预算**：`data-service/app/hotspot/pipeline.py` 用总 deadline 剩余预算截断所有出网请求、看门狗与限速 `acquire` 等待；到期不再启动新阶段，跳过后续落库／简报／留存，结果显式返回 `budgetExhausted`、`skippedStages`、`note`；到货新闻仍按原规则合并，调度层 `finally` 仍释放 `running`。已完成的 brief 不再被误标 skipped；`data-service/app/utils/timeout.py` 对非正预算不再执行目标函数。新增 `data-service/tests/test_review_hotspot.py`。
+7. **P2-4（中）Tavily 消息时间与合并**：热点 Tavily 查询请求 `include_published_date`；`parse_news_time` 保留 ISO 规则并增加 RFC-2822 回退（无时区按 UTC）；`merge_news` 择优替换时若候选无有效时间则保留 incumbent 的有效时间，避免已解析的财联社／东财时间被覆盖为 NULL。
+8. **P3-1（低）内部错误不外传**：新增 `web/app/api/_lib/safe-error.ts` 做日志脱敏（密钥、Bearer、URL 凭据、token 等）；`web/lib/llm.ts` 非 2xx 仅服务端记录脱敏后的 base／model／body 摘要并抛固定状态文案；相关 API catch 改为服务端 `logApiError`＋客户端固定中文文案（已知 400／501／502／503／逻辑错误分类与状态码保留），聊天 SSE 错误为固定 `chat_failed` 文案。
+9. **P3-2（低）热点查询校验**：`GET /api/hotspots` 的 `limit` 限定 1–200 整数，`date` 校验真实日历日期，非法返回 400；`web/lib/hotspots.ts` 辅助函数同步对 limit 取整钳制、对非法 date 返回空，库层异常 500 用固定文案；保留 date／days 冲突 400 与合法调用。
+10. **P3-3（低）基金详情最新快照状态**：`web/app/funds/[code]/page.tsx` 与 `FundDecisionClient.tsx` 将最新评估读取区分 `ok`／`missing`／`error`；error 时显式显示“无法确认是否最新”警示与刷新入口，只有确认最新时才做历史快照判定；旧快照与旧方法警示行为不变。
+11. **P3-4（低）自选按钮探测失败**：`web/app/components/WatchButton.tsx` 探测失败保持未知状态并显示可重试错误，不误显成“加自选”或翻转状态；区分已关注、真实未关注、读取失败三态。
+12. **P3-5／P3-6（低）首页时间与来源呈现**：`web/app/page.tsx` 按北京时间日期与 `digest.date` 比较，同日显示 `HH:mm`、跨日显示 `MM-DD HH:mm`；`web/app/HotspotFeed.tsx` 渲染全部安全来源（上限 5），使计数与列表一致；取数、排序、日期口径、安全过滤与外链 `rel=noreferrer` 不变。
+13. **P3-7（低）搜索页码规范化**：`web/app/search/search-client.tsx` 初始化／URL 同步统一为有限正整数，响应后按总页数钳制并回址，越界重取期间保持 loading；真实空库（`pages=1, items=[]`）仍显示“暂无可浏览的基金数据”，不把空库误判成加载态或越界错误。
+14. **P3-8（低）实时缓存 single-flight**：`data-service/app/realtime.py` 在同一把锁内完成新鲜度判定与在飞占位；并发未命中共享一个 leader 的结果或异常，过期缓存仅在存在行情腿且年龄不超过腿数×`LEG_TIMEOUT_S` 时回旧值，超龄等待在飞结果，无腿不回旧值；在飞计数可靠归零并记录峰值。`test_cr9_92_realtime.py` 修正既有跨年日期夹具并新增并发、超龄、无腿、异常共享用例；`test_p2_m8.py` 补限速 flush 用例。
+15. **P3-9（低）Tavily 共享 session 生命周期**：`data-service/app/hotspot/pipeline.py` 的 `_tavily` 不再在单次调用 `finally` 关闭共享 `overseas_session()`；会话仅由 `reset_overseas_session` 显式关闭／重建，并发调用互不破坏；`data-service/app/utils/http.py` 仅同步注释。
+16. **P3-10（低）限速器 flush 持久化**：`data-service/app/utils/limiter.py` 用 `snapshot_delta` 取增量快照、`commit_snapshot` 仅在写盘成功后推进游标，全程串行 flush；写失败不丢增量，写盘期间新增计数留待下次，无增量不写盘；保留旧 `take_delta` 兼容但 flush 改用快照提交。
+17. **P3-1～P3-10 收尾**：`docs/CODE-REVIEW.md` 仅追加本轮发现（不改旧章节）；状态与验证只记本账本；既有 `docs/CONSTRAINTS.md` 正文未发现与修复后契约不一致，未改约束编号或正文。
+
+### 验证与边界
+
+- **最终离线门禁**：`gate1-261`（2027-01-02 01:01 +08，97s）全绿：`tsc --noEmit` 0 错误、Vitest **1577/1577（136 文件）**、DS 离线 **52 套 2023/2023**、docs NEW=0／KNOWN=0/0、selftest PASS（46 判据）、断链 0；回执 `data-service/runtime/gate1-261-0102-0101.out`。此前 `gate1-258`／`gate1-259` 为本轮中间红项读数（新套件直跑入口未输出可解析汇总／UTF-8 编码），修复后不冒充最终状态。
+- **新增与定向测试**：本轮每条修复至少补一项回归断言并保留成功路径用例；新增 `data-service/tests/test_review_hotspot.py` 12/12（可直跑并打印 gate 可解析汇总）、`data-service/tests/test_review_fund_report.py` 27/27；Web 新增／更新 request-origin、chat route、各 API route、ChatUI、FundDecisionClient、funds/[code] page、WatchButton、search-client、page、HotspotFeed、llm-stream、hotspots-list 等测试，全量 Vitest 1577 项通过。
+- **未改与未执行**：本轮仅改源码、测试与文档；未改 Prisma schema／migration（仍为迁移 18）、依赖、工具开放清单、调度、LLM 配置、成功响应结构；未重建或重启 Docker 容器、未写正式库、未发真实网络或 LLM 请求、未推送。`POST /api/search/click` 的 type／code 白名单与限频属计划中的后置加固，不计入这 17 项，仍保持现状。
+
 
 ## 2026-12-31 晚 热点时间窗、智能助手自适应与基金详情重构（已装载）
 

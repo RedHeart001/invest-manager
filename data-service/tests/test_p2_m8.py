@@ -618,6 +618,129 @@ def test_limiter_counters_survive_a_restart() -> None:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def test_limiter_flush_failure_retries_without_losing_delta() -> None:
+    """os.replace 失败不得推进游标：重试仍落盘、写盘期间新增留给下一发、盘上/读数一致不双计。"""
+    import shutil
+
+    import app.utils.limiter as lim
+
+    tmpdir = tempfile.mkdtemp()
+    path = os.path.join(tmpdir, "limiter-state.json")
+    prev_env = os.environ.get("LIMITER_STATE_FILE")
+    FAMILY = "cr9-69-flush-retry"
+    today = lim.beijing_today()
+    inst = lim.FamilyLimiter(FAMILY, failure_threshold=10**9)
+    real_os = lim.os
+    hook_state = {"on_replace": None}
+
+    class FlakyOs:
+        def __getattr__(self, name):
+            return getattr(real_os, name)
+
+        def replace(self, src, dst):
+            if hook_state["on_replace"] is not None:
+                hook_state["on_replace"]()
+            return real_os.replace(src, dst)
+
+    flaky_os = FlakyOs()
+
+    def bump(granted: int = 0, denied: int = 0, seen: dict | None = None) -> None:
+        with inst._lock:
+            inst._granted += granted
+            inst._denied += denied
+            for k, v in (seen or {}).items():
+                inst._seen[k] = inst._seen.get(k, 0) + v
+
+    def bucket() -> dict:
+        return ((lim.read_state() or {}).get("days") or {}).get(today, {}).get(FAMILY, {})
+
+    try:
+        os.environ["LIMITER_STATE_FILE"] = path
+        # 先收掉前序用例可能遗留的未落盘增量，并清空临时文件，让本用例只观察自己这一族。
+        lim.flush(force=True)
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        base_failures = lim._flush_failures
+        lim.os = flaky_os
+        with lim._REGISTRY_LOCK:
+            lim._LIMITERS[FAMILY] = inst
+        bump(granted=2, denied=1, seen={"ak.before": 3})
+
+        def fail_once() -> None:
+            bump(granted=1, denied=1, seen={"ak.during-fail": 2})
+            raise OSError("injected os.replace failure")
+
+        hook_state["on_replace"] = fail_once
+        failed = lim.flush(force=True)
+        view_failed = lim.durable_today()
+        fam_failed = view_failed["families"].get(FAMILY, {})
+        check(
+            "CR9-69🔁：os.replace 失败 ⇒ flush False、不留临时文件、不推进游标（盘上无文件而读数仍含全部增量，含写盘期间新增）",
+            failed is False and not os.path.exists(path) and not os.path.exists(path + ".tmp")
+            and lim._flush_failures == base_failures + 1
+            and fam_failed.get("granted") == 3 and fam_failed.get("denied") == 2
+            and fam_failed.get("seenTotal") == 5
+            and fam_failed.get("seen") == {"ak.before": 3, "ak.during-fail": 2}
+            and view_failed.get("fromDisk") is False,
+            f"failed={failed} view={view_failed} fam={fam_failed}",
+        )
+
+        def bump_during_retry() -> None:
+            bump(granted=4, seen={"ak.during-ok": 1})
+
+        hook_state["on_replace"] = bump_during_retry
+        retried = lim.flush(force=True)
+        disk_after_retry = bucket()
+        view_retry = lim.durable_today()
+        fam_retry = view_retry["families"].get(FAMILY, {})
+        check(
+            "CR9-69🔁：失败后重试成功 ⇒ 上一发快照原样落盘（失败期间新增也在内），写盘期间新增只留在内存等下一发",
+            retried is True
+            and disk_after_retry.get("granted") == 3
+            and disk_after_retry.get("denied") == 2
+            and disk_after_retry.get("seenTotal") == 5
+            and disk_after_retry.get("seen") == {"ak.before": 3, "ak.during-fail": 2}
+            and inst.outstanding() == {"granted": 4, "denied": 0, "seen": {"ak.during-ok": 1}}
+            and fam_retry.get("granted") == 7 and fam_retry.get("denied") == 2
+            and fam_retry.get("seenTotal") == 6
+            and view_retry.get("fromDisk") is False,
+            f"retried={retried} disk={disk_after_retry} out={inst.outstanding()} fam={fam_retry}",
+        )
+
+        hook_state["on_replace"] = None
+        third = lim.flush(force=True)
+        disk_third = bucket()
+        view_third = lim.durable_today()
+        fam_third = view_third["families"].get(FAMILY, {})
+        out_after_third = inst.outstanding()
+        fourth = lim.flush(force=True)
+        check(
+            "CR9-69🔁：提交游标后下一发只并写盘期间新增；盘上/读数一致、不双计，且此后无增量不写盘",
+            third is True
+            and disk_third.get("granted") == 7 and disk_third.get("denied") == 2
+            and disk_third.get("seenTotal") == 6
+            and disk_third.get("seen") == {"ak.before": 3, "ak.during-fail": 2, "ak.during-ok": 1}
+            and out_after_third == {"granted": 0, "denied": 0, "seen": {}}
+            and fam_third.get("granted") == 7 and fam_third.get("denied") == 2
+            and fam_third.get("seenTotal") == 6
+            and fam_third.get("seen") == {"ak.before": 3, "ak.during-fail": 2, "ak.during-ok": 1}
+            and view_third.get("fromDisk") is True and fourth is False,
+            f"third={third} fourth={fourth} disk={disk_third} out={out_after_third} fam={fam_third}",
+        )
+    finally:
+        hook_state["on_replace"] = None
+        lim.os = real_os
+        with lim._REGISTRY_LOCK:
+            lim._LIMITERS.pop(FAMILY, None)
+        if prev_env is None:
+            os.environ.pop("LIMITER_STATE_FILE", None)
+        else:
+            os.environ["LIMITER_STATE_FILE"] = prev_env
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 # ---------- #41 甲（CR9-69）的接线：落盘是不是**事件自己**触发的 ----------
 
 
@@ -1758,6 +1881,7 @@ if __name__ == "__main__":
         test_akshare_out_of_bucket_observation()
         test_akshare_family_gate_cr9_97()
         test_limiter_counters_survive_a_restart()
+        test_limiter_flush_failure_retries_without_losing_delta()
         test_limiter_dumps_from_the_event_path()
         test_limiter_flushes_pending_deltas_at_exit()
         test_limiter_window_rolls_up_the_days()

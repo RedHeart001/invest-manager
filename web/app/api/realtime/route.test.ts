@@ -119,19 +119,27 @@ describe("/api/realtime 入参守卫（C5/C7-6，零出网）", () => {
 
 describe("/api/realtime 失败语义", () => {
   it("ds 的 400（没登记腿的类型／写了不存在的腿）保持 400，不许压成 502", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     spyTimeout();
-    stubFetch(400, { detail: "unsupported parts" });
-    const res = await GET(req("?type=nope&code=600519&parts=price,intraday"));
+    const seen = stubFetch(400, { detail: "unsupported parts" });
+    const res = await GET(req("?type=stock&code=600519&parts=bogus"));
+    const body = (await res.json()) as { error: string };
+    expect(seen).toHaveLength(1);
     expect(res.status).toBe(400);
+    expect(body.error).toBe("实时行情参数不合法");
+    expect(body.error).not.toContain("unsupported parts");
   });
 
-  it("ds 500/连不上 → 502，body 里带那句原因（R16：失败原因如实）", async () => {
+  it("ds 500/连不上 → 502，返回固定安全文案，不泄露传输层细节", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     spyTimeout();
     globalThis.fetch = vi.fn(() => Promise.reject(new TypeError("fetch failed"))) as unknown as typeof fetch;
     const res = await GET(req("?type=stock&code=600519"));
     const body = (await res.json()) as { error: string };
     expect(res.status).toBe(502);
-    expect(body.error).toMatch(/unreachable/);
+    expect(body.error).toBe("实时行情加载失败，请稍后重试");
+    expect(body.error).not.toMatch(/unreachable|fetch failed|127.0.0.1/);
+    expect(log).toHaveBeenCalled();
   });
 
   it("ds 正常响应整份透传（`hasTodayData` 的三态不许在这一层被归一成布尔）", async () => {

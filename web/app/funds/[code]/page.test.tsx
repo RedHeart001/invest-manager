@@ -51,7 +51,7 @@ describe("基金评估页服务端加载", () => {
     mocks.viewSnapshot.mockResolvedValue(view);
     const props = await loadProps();
     expect(mocks.getLatestFundEvaluation).toHaveBeenCalledWith("110022");
-    expect(props).toMatchObject({ code: "110022", initialView: view, latestSnapshotId: "snap-1", positions, snapshotError: null, positionsError: null });
+    expect(props).toMatchObject({ code: "110022", initialView: view, latestSnapshotId: "snap-1", latestSnapshotState: "ok", positions, snapshotError: null, positionsError: null });
     expect(mocks.notFound).not.toHaveBeenCalled();
   });
 
@@ -61,14 +61,21 @@ describe("基金评估页服务端加载", () => {
     const props = await loadProps("110022", "snap-1");
     expect(mocks.getFundEvaluationById).toHaveBeenCalledWith("snap-1");
     expect(mocks.getLatestFundEvaluation).toHaveBeenCalledWith("110022");
-    expect(props).toMatchObject({ initialView: view, latestSnapshotId: "snap-2", snapshotError: null });
+    expect(props).toMatchObject({ initialView: view, latestSnapshotId: "snap-2", latestSnapshotState: "ok", snapshotError: null });
   });
 
-  it("深链展示快照时读取最新记录失败不遮挡已加载证据", async () => {
+  it("深链展示快照时读取最新记录失败不遮挡已加载证据，但标记为无法确认最新（error）", async () => {
     mocks.getFundEvaluationById.mockResolvedValue(view);
     mocks.getLatestFundEvaluation.mockRejectedValue(new Error("数据库暂不可用"));
     const props = await loadProps("110022", "snap-1");
-    expect(props).toMatchObject({ initialView: view, latestSnapshotId: null, snapshotError: null, positions });
+    expect(props).toMatchObject({ initialView: view, latestSnapshotId: null, latestSnapshotState: "error", snapshotError: null, positions });
+  });
+
+  it("深链展示快照但最新记录为空时标记为 missing，不误报无法确认或历史记录", async () => {
+    mocks.getFundEvaluationById.mockResolvedValue(view);
+    mocks.getLatestFundEvaluation.mockResolvedValue(null);
+    const props = await loadProps("110022", "snap-1");
+    expect(props).toMatchObject({ initialView: view, latestSnapshotId: null, latestSnapshotState: "missing", snapshotError: null, positions });
   });
 
   it("深链快照不存在或属于其他基金时不展示该证据，仍可重新取数", async () => {
@@ -94,6 +101,19 @@ describe("基金评估页服务端加载", () => {
     const props = await loadProps();
     expect(props).toMatchObject({ initialView: null, positions });
     expect(props.snapshotError).toContain("最近评估快照读取或校验失败：输入不完整");
+  });
+
+  it("无快照参数时读取最近记录失败，标记 error 并显式提示", async () => {
+    mocks.getLatestFundEvaluation.mockRejectedValue(new Error("数据库暂不可用"));
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialView: null, latestSnapshotId: null, latestSnapshotState: "error", positions });
+    expect(props.snapshotError).toContain("最近评估快照读取或校验失败：数据库暂不可用");
+  });
+
+  it("没有评估记录时标记 missing 且不报错", async () => {
+    mocks.getLatestFundEvaluation.mockResolvedValue(null);
+    const props = await loadProps();
+    expect(props).toMatchObject({ initialView: null, latestSnapshotId: null, latestSnapshotState: "missing", snapshotError: null });
   });
 
   it("持仓读取失败时保留已加载的评估并给出异常提示", async () => {

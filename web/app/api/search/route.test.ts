@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   browseProducts: vi.fn(),
@@ -28,6 +28,10 @@ beforeEach(() => {
   mocks.searchProducts.mockReset().mockResolvedValue([]);
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("/api/search 旧接口兼容契约", () => {
   it("浏览未带 type 时仍查全部类型", async () => {
     const res = await GET(request("/api/search?browse-sort=changePct&order=desc"));
@@ -43,5 +47,25 @@ describe("/api/search 旧接口兼容契约", () => {
     expect(res.status).toBe(200);
     expect(mocks.searchProducts).toHaveBeenCalledWith({ q: "样例", type: "stock", limit: 8 });
     expect((await res.json()).type).toBe("stock");
+  });
+
+  it("查询与浏览失败均返回固定安全文案，不泄露内部异常与密钥", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.searchProducts.mockRejectedValue(new Error("FTS5 error sk-secret123456"));
+    const res = await GET(request("/api/search?q=样例"));
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: "搜索失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("FTS5");
+    expect(JSON.stringify(body)).not.toContain("sk-secret123456");
+
+    mocks.browseProducts.mockRejectedValue(new Error("SQLITE_BUSY database locked"));
+    const resBrowse = await GET(request("/api/search?type=fund"));
+    const bodyBrowse = await resBrowse.json();
+    expect(resBrowse.status).toBe(500);
+    expect(bodyBrowse).toEqual({ error: "搜索失败，请稍后重试" });
+    expect(JSON.stringify(bodyBrowse)).not.toContain("SQLITE_BUSY");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).not.toContain("sk-secret123456");
   });
 });

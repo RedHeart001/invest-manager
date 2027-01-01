@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { requireIngestToken } from "@/lib/guard";
 import { cleanupNewsRetention } from "@/lib/news-retention";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B7：90 天清理演练／运维入口。带 ingest token，不在浏览器里暴露。
 export const dynamic = "force-dynamic";
@@ -24,8 +25,9 @@ export async function POST(req: NextRequest) {
   try {
     return NextResponse.json(await cleanupNewsRetention(new Date(), days));
   } catch (e) {
+    logApiError("news-retention", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "retention cleanup failed" },
+      { error: "清理任务失败" },
       { status: 500 },
     );
   }

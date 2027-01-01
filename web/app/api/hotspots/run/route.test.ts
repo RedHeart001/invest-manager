@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.ALLOWED_ORIGINS;
+  vi.restoreAllMocks();
 });
 
 describe("POST /api/hotspots/run 抓取前回填基金关联", () => {
@@ -99,23 +100,33 @@ describe("POST /api/hotspots/run 抓取前回填基金关联", () => {
     expect((await res.json()).error).toContain("cross-site request blocked");
   });
 
-  it("回填抛错时不发起抓取，显式返回 502 与错误信息", async () => {
-    mocks.backfillHotspotFundRelations.mockRejectedValue(new Error("db locked"));
+  it("回填抛错时不发起抓取，显式返回 502 与固定安全文案，日志脱敏", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.backfillHotspotFundRelations.mockRejectedValue(
+      new Error("db locked sk-secret123456 http://user:pass@db.test/x"),
+    );
 
     const res = await POST(req());
 
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: "db locked" });
+    const body = await res.json();
+    expect(body).toEqual({ error: "热点抓取失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("db locked");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[hotspots-run]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
     expect(mocks.dsPost).not.toHaveBeenCalled();
   });
 
-  it("dsPost 失败保留原错误状态码与错误信息（回填仍已执行）", async () => {
+  it("dsPost 失败保留原错误状态码，但返回固定安全文案（回填仍已执行）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.dsPost.mockRejectedValue(new DataServiceError("upstream busy", 503));
 
     const res = await POST(req());
 
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: "upstream busy" });
+    expect(await res.json()).toEqual({ error: "热点抓取失败，请稍后重试" });
     expect(mocks.backfillHotspotFundRelations).toHaveBeenCalledTimes(1);
   });
 });

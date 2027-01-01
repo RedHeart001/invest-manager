@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getNewsLatest = vi.fn();
 
@@ -36,6 +36,10 @@ beforeEach(() => {
     hasMore: false,
     retentionDays: 90,
   });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("参数校验", () => {
@@ -81,18 +85,26 @@ describe("参数校验", () => {
 });
 
 describe("错误透出", () => {
-  it("读取层抛错 ⇒ 500 + 可读 error", async () => {
-    getNewsLatest.mockRejectedValue(new Error("db down"));
+  it("读取层抛错 ⇒ 500 + 固定安全文案，不泄露内部错误", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    getNewsLatest.mockRejectedValue(new Error("db down sk-secret123456"));
     const res = await GET(req());
+    const body = await res.json();
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "db down" });
+    expect(body).toEqual({ error: "资讯加载失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("db down");
+    expect(JSON.stringify(body)).not.toContain("sk-secret123456");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[news-latest]");
+    expect(logged).not.toContain("sk-secret123456");
   });
 
-  it("读取层抛非 Error ⇒ 500 + 兜底文案", async () => {
+  it("读取层抛非 Error ⇒ 500 + 同一安全文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     getNewsLatest.mockRejectedValue("boom");
     const res = await GET(req());
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "news latest failed" });
+    expect(await res.json()).toEqual({ error: "资讯加载失败，请稍后重试" });
   });
 });
 

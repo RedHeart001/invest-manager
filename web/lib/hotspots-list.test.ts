@@ -77,6 +77,31 @@ describe("listDigests（默认按时间取最近 N 条，跨日）", () => {
     findMany.mockResolvedValue([]);
     await listDigests({ limit: 0 });
     expect(findMany.mock.calls[0][0].take).toBe(1);
+    findMany.mockReset();
+    findMany.mockResolvedValue([]);
+    await listDigests({ limit: 1.5 });
+    expect(findMany.mock.calls[0][0].take).toBe(1);
+    findMany.mockReset();
+    findMany.mockResolvedValue([]);
+    await listDigests({ limit: Number.NaN });
+    expect(findMany.mock.calls[0][0].take).toBe(30);
+    findMany.mockReset();
+    findMany.mockResolvedValue([]);
+    await listDigests({ limit: Number.POSITIVE_INFINITY });
+    expect(findMany.mock.calls[0][0].take).toBe(30);
+  });
+
+  it("非法日历 date 视为未传，不按进位后的日期查询", async () => {
+    findMany.mockResolvedValue([]);
+    const res = await listDigests({ date: "2026-02-31", limit: 10 });
+    expect(findMany.mock.calls[0][0].where).toBeUndefined();
+    expect(res.date).toBeNull();
+  });
+
+  it("合法 date 正常按当日过滤", async () => {
+    findMany.mockResolvedValue([]);
+    await listDigests({ date: "2024-02-29", limit: 10 });
+    expect(findMany.mock.calls[0][0].where).toEqual({ date: new Date("2024-02-29T00:00:00.000Z") });
   });
 
   it("days=7：按北京时间今天起算 7 个自然日闭区间过滤，并保留 limit 截取", async () => {

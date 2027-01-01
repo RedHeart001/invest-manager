@@ -89,6 +89,9 @@ def run_with_timeout(
     在飞已达上限时返回 (None, WatchdogOpenError) 且**不发起 fn**（不发外部请求）。
     """
     global _abandoned, _inflight, _gate_warned
+    if seconds <= 0:
+        # P2-3：预算已尽时连守护线程也不启动，避免"等待 0 秒仍发起外部调用"。
+        return None, TimeoutError(f"{name} 超时（>{seconds}s），已放弃等待并降级")
     box: dict[str, Any] = {}
 
     def _runner() -> None:

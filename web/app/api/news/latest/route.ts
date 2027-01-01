@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { DEFAULT_LIMIT, MAX_LIMIT, getNewsLatest } from "@/lib/news-latest";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R24 / 批1：最新资讯流读取。非法入参 400，不静默兜底。
 export const dynamic = "force-dynamic";
@@ -32,8 +33,9 @@ export async function GET(req: NextRequest) {
   try {
     return NextResponse.json(await getNewsLatest({ page, limit }));
   } catch (e) {
+    logApiError("news-latest", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "news latest failed" },
+      { error: "资讯加载失败，请稍后重试" },
       { status: 500 },
     );
   }

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dsPost, DataServiceError } from "@/lib/data-service";
 import { backfillHotspotFundRelations } from "@/lib/hotspots";
 import { checkRequestOrigin } from "@/lib/request-origin";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 手动触发热点抓取（代码审查修复）：
 // 此前 Dashboard 由**浏览器直连** `${NEXT_PUBLIC_DATA_SERVICE_URL ?? localhost:8000}`，
@@ -28,9 +29,10 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json(data);
   } catch (e) {
+    logApiError("hotspots-run", e);
     const status = e instanceof DataServiceError ? e.status ?? 502 : 502;
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "hotspots run failed" },
+      { error: "热点抓取失败，请稍后重试" },
       { status },
     );
   }

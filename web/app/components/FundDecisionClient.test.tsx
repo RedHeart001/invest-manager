@@ -178,6 +178,7 @@ function renderClient(props: {
   code?: string;
   initialView?: FundEvaluationView | null;
   latestSnapshotId?: string | null;
+  latestSnapshotState?: "ok" | "missing" | "error";
   positions?: [];
   snapshotError?: string | null;
   positionsError?: string | null;
@@ -188,6 +189,7 @@ function renderClient(props: {
       code={props.code ?? "110022"}
       initialView={props.initialView ?? null}
       latestSnapshotId={props.latestSnapshotId ?? null}
+      latestSnapshotState={props.latestSnapshotState}
       positions={props.positions ?? []}
       snapshotError={props.snapshotError ?? null}
       positionsError={props.positionsError ?? null}
@@ -353,10 +355,64 @@ describe("基金评估交互", () => {
   });
 
   it("历史快照提示不是最新并给出最新入口", () => {
-    renderClient({ initialView: makeView({ id: "snap-old" }), latestSnapshotId: "snap-new" });
+    renderClient({ initialView: makeView({ id: "snap-old" }), latestSnapshotId: "snap-new", latestSnapshotState: "ok" });
     expect(screen.getByText("历史评估记录")).toBeTruthy();
     expect(screen.getByText(/创建于/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "查看最新评估 →" }).getAttribute("href")).toBe("/funds/110022");
+    expect(screen.queryByText(/无法确认是否最新/)).toBe(null);
+  });
+
+  it("读取最新快照失败时显式提示无法确认是否最新，不冒充最新也不误报历史记录", () => {
+    renderClient({
+      initialView: makeView({ id: "snap-old" }),
+      latestSnapshotId: null,
+      latestSnapshotState: "error",
+    });
+    expect(screen.queryByText("历史评估记录")).toBe(null);
+    expect(screen.queryByText(/不是这只基金的最新结果/)).toBe(null);
+    const alerts = screen.getAllByRole("alert").map((el) => el.textContent ?? "");
+    expect(alerts.some((t) => t.includes("无法确认是否最新"))).toBe(true);
+    expect(screen.getByText(/最新评估记录读取失败，无法确认这份评估/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看最新评估 →" }).getAttribute("href")).toBe("/funds/110022");
+  });
+
+  it("最新读取失败时仍保留旧评估口径警示", () => {
+    renderClient({
+      initialView: makeView({ id: "snap-old", methodologyVersion: "fund-facts-v0" }),
+      latestSnapshotId: null,
+      latestSnapshotState: "error",
+    });
+    const alerts = screen.getAllByRole("alert").map((el) => el.textContent ?? "");
+    expect(alerts.some((t) => t.includes("旧评估口径"))).toBe(true);
+    expect(alerts.some((t) => t.includes("无法确认是否最新"))).toBe(true);
+  });
+
+  it("最新记录标记 missing 时不显示历史横幅也不报无法确认", () => {
+    renderClient({ initialView: makeView({ id: "snap-old" }), latestSnapshotId: null, latestSnapshotState: "missing" });
+    expect(screen.queryByText("历史评估记录")).toBe(null);
+    expect(screen.queryByText(/无法确认是否最新/)).toBe(null);
+    expect(screen.queryByRole("alert")).toBe(null);
+  });
+
+  it("快照即最新时既不显示历史横幅也不显示无法确认", () => {
+    renderClient({ initialView: makeView({ id: "snap-1" }), latestSnapshotId: "snap-1", latestSnapshotState: "ok" });
+    expect(screen.queryByText("历史评估记录")).toBe(null);
+    expect(screen.queryByText(/无法确认是否最新/)).toBe(null);
+  });
+
+  it("重新取数得到新快照后立即撤下历史横幅，不误报当前结果为历史", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(okResponse(makeView({ id: "snap-3" }), { outcome: "created" })));
+    vi.stubGlobal("fetch", fetchMock);
+    renderClient({
+      initialView: makeView({ id: "snap-old" }),
+      latestSnapshotId: "snap-new",
+      latestSnapshotState: "ok",
+    });
+    expect(screen.getByText("历史评估记录")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重新取数" }));
+    await screen.findByText(/已获取公开数据并保存为一份新的评估记录/);
+    expect(screen.queryByText("历史评估记录")).toBe(null);
+    expect(nav.replace).toHaveBeenCalledWith("/funds/110022?snapshot=snap-3");
   });
 
   it("首屏先给两栏结论与后续依据入口，长元数据收进折叠区", () => {

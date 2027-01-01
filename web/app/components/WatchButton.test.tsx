@@ -66,4 +66,51 @@ describe("WatchButton 基金自选", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("写入失败");
     expect(screen.getByRole("button", { name: "☆ 加自选" })).toBeTruthy();
   });
+
+  it("探测失败保持未知态，不显示确定性文案并提供重试入口", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse({ error: "boom" }, 503)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<WatchButton type="fund" code="110022" name="易方达消费" />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("关注状态读取失败");
+    expect(alert.textContent).toContain("HTTP 503");
+    expect(screen.queryByRole("button", { name: /加自选|已自选/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "重试读取关注状态" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/watchlist");
+  });
+
+  it("探测失败后重试成功恢复确定状态并清除错误", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("网络中断"))
+      .mockResolvedValueOnce(jsonResponse({ items: [{ type: "fund", code: "110022" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<WatchButton type="fund" code="110022" name="易方达消费" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("关注状态读取失败");
+    expect(screen.queryByRole("button", { name: /加自选|已自选/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试读取关注状态" }));
+    const btn = await screen.findByRole("button", { name: "★ 已自选" });
+    expect(btn.hasAttribute("disabled")).toBe(false);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/watchlist");
+  });
+
+  it("探测失败后重试确认未关注，才显示可用的加自选", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({}, 500))
+      .mockResolvedValueOnce(jsonResponse({ items: [{ type: "stock", code: "110022" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<WatchButton type="fund" code="110022" name="易方达消费" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("HTTP 500");
+    expect(screen.queryByRole("button", { name: /加自选|已自选/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试读取关注状态" }));
+    const btn = await screen.findByRole("button", { name: "☆ 加自选" });
+    expect(btn.hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

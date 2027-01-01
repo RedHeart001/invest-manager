@@ -17,9 +17,12 @@ import math
 import os
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
-from datetime import datetime, timezone
 
 import requests
 
@@ -44,22 +47,67 @@ _NEWS_TIME_RE = re.compile(
 def parse_news_time(raw: Any) -> str | None:
     """把新闻源的消息时间规范为 UTC ISO 字符串；仅日期/非法/空一律 None。
 
-    带时区的 ISO 按其偏移换算；无时区的 `YYYY-MM-DD HH:MM[:SS]`（及同形态 T 分隔）
-    按北京时间理解。绝不拿入库时间或仅日期字符串冒充消息时间。
+    优先按 ISO 解析：带时区的按其偏移换算；无时区的 `YYYY-MM-DD HH:MM[:SS]`（及
+    同形态 T 分隔）按北京时间理解。ISO 解析失败后回退 RFC-2822（如 `Wed, 31 Dec
+    2026 10:00:00 +0800`）；回退得到的 naive 时间按 UTC 理解。绝不拿入库时间或
+    仅日期字符串冒充消息时间。
     """
     if not isinstance(raw, str):
         return None
     s = raw.strip()
-    if not s or not _NEWS_TIME_RE.fullmatch(s):
+    if not s:
         return None
-    try:
-        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
-        dt = datetime.fromisoformat(iso)
+    dt: datetime | None = None
+    if _NEWS_TIME_RE.fullmatch(s):
+        try:
+            iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=TZ)
+        except (ValueError, OverflowError):
+            dt = None
+    if dt is None:
+        try:
+            dt = parsedate_to_datetime(s)
+        except (TypeError, ValueError, OverflowError, IndexError):
+            return None
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=TZ)
+            dt = dt.replace(tzinfo=timezone.utc)
+    try:
         return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     except (ValueError, OverflowError):
         return None
+
+
+_DEADLINE: ContextVar[float | None] = ContextVar("hotspot_pipeline_deadline", default=None)
+
+
+@contextmanager
+def _deadline_scope(deadline: float | None):
+    """在作用域内传播 pipeline 硬预算，供未显式接收 deadline 的旧签名内部函数读取。"""
+    token = _DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+def _budget_remaining(deadline: float | None = None) -> float | None:
+    dl = deadline if deadline is not None else _DEADLINE.get()
+    if dl is None:
+        return None
+    return max(0.0, dl - time.monotonic())
+
+
+def _budget_exhausted(deadline: float | None = None) -> bool:
+    remaining = _budget_remaining(deadline)
+    return remaining is not None and remaining <= 0.0
+
+
+def _budget_timeout(default: float, deadline: float | None = None) -> float:
+    remaining = _budget_remaining(deadline)
+    return default if remaining is None else min(default, remaining)
+
 
 def _ak_guarded(fn, seconds: float = 45.0, name: str = "akshare"):
     """akshare 调用统一看门狗（C7，2026-09-13 code review 补）。
@@ -67,11 +115,26 @@ def _ak_guarded(fn, seconds: float = 45.0, name: str = "akshare"):
     akshare 内部 requests 无 timeout：上游节点挂死会让调用永久阻塞。在 hotspot
     pipeline 中的后果是 run_pipeline 不返回 → scheduler 的 _state["running"] 永久
     True → 后续定时/手动/启动补跑全部被拒（热点功能静默失效）。
+
+    P2-3：等待上限按 pipeline 剩余预算截断为 min(seconds, max(0, deadline-now))；
+    预算已尽时不再启动看门狗线程，直接按超时失败返回。
     """
-    value, err = run_with_timeout(fn, seconds, name)
+    wait = _budget_timeout(seconds)
+    if wait <= 0:
+        err = TimeoutError("pipeline 预算已尽")
+        raise RuntimeError(f"{name} failed: {err}") from err
+    value, err = run_with_timeout(fn, wait, name)
     if err is not None:
         raise RuntimeError(f"{name} failed: {err}") from err
     return value
+
+
+def _acquire_em(default_timeout: float = 15.0) -> bool | None:
+    """按剩余预算截断东财限速器 acquire 等待；预算已尽返回 None（不调用 acquire）。"""
+    wait = _budget_timeout(default_timeout)
+    if wait <= 0:
+        return None
+    return _EM.acquire(timeout=wait)
 
 
 log = logging.getLogger("hotspot")
@@ -98,57 +161,61 @@ def _tavily(limit: int) -> list[dict]:
         raise RuntimeError("no search key")
     # 海外源：W1 起统一由 `utils/http.py` 声明代理（未配置返回 None ⇒ 与改造前一致）
     proxies = overseas_proxies()
+    # P3-9：`overseas_session()` 是进程共享会话，生产路径不在这里关闭；
+    # 只在 `reset_overseas_session()` 显式重建时关闭。Tavily 每次调用复用同一会话。
     s = overseas_session()
-    try:
 
-        def _query(query: str, days: int) -> list[dict]:
-            r = s.post(
-                "https://api.tavily.com/search",
-                json={
-                    "api_key": key,
-                    "query": query,
-                    "topic": "news",
-                    "days": days,
-                    "max_results": limit,
-                },
-                proxies=proxies,
-                timeout=25,
+    def _query(query: str, days: int) -> list[dict]:
+        remaining = _budget_remaining()
+        if remaining is not None and remaining <= 0:
+            raise TimeoutError("pipeline 预算已尽")
+        timeout = 25.0 if remaining is None else min(25.0, remaining)
+        r = s.post(
+            "https://api.tavily.com/search",
+            json={
+                "api_key": key,
+                "query": query,
+                "topic": "news",
+                "days": days,
+                "max_results": limit,
+                # P2-4：显式要求返回 published_date，否则结果没有消息时间可用
+                "include_published_date": True,
+            },
+            proxies=proxies,
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        out = []
+        for it in (r.json() or {}).get("results", []):
+            url = str(it.get("url", ""))
+            out.append(
+                {
+                    "title": str(it.get("title", "")).strip(),
+                    "summary": str(it.get("content", "")).strip()[:200],
+                    "url": url,
+                    "time": str(it.get("published_date", "")),
+                }
             )
-            r.raise_for_status()
-            out = []
-            for it in (r.json() or {}).get("results", []):
-                url = str(it.get("url", ""))
-                out.append(
-                    {
-                        "title": str(it.get("title", "")).strip(),
-                        "summary": str(it.get("content", "")).strip()[:200],
-                        "url": url,
-                        "time": str(it.get("published_date", "")),
-                    }
-                )
-            return out
-
-        # 扩大检索面：3 天窗口 + 两条查询合并去重（单查询常仅 3 条）
-        merged: dict[str, dict] = {}
-        for q, days in (
-            ("今日 A股 市场热点 板块 政策", 1),
-            ("股市 板块 领涨 热点", 3),
-        ):
-            try:
-                for it in _query(q, days):
-                    if it["title"] and it["url"] not in merged:
-                        merged[it["url"]] = it
-            except Exception as e:  # noqa: BLE001
-                if not merged:
-                    raise
-                log.warning("tavily query %r failed: %s", q, e)
-        out = list(merged.values())[:limit]
-        if not out:
-            raise RuntimeError("tavily empty")
         return out
-    finally:
-        # CR4（2026-09-15 review）：低频调用也显式关闭，避免连接句柄滞留
-        s.close()
+
+    # 扩大检索面：3 天窗口 + 两条查询合并去重（单查询常仅 3 条）
+    merged: dict[str, dict] = {}
+    for q, days in (
+        ("今日 A股 市场热点 板块 政策", 1),
+        ("股市 板块 领涨 热点", 3),
+    ):
+        try:
+            for it in _query(q, days):
+                if it["title"] and it["url"] not in merged:
+                    merged[it["url"]] = it
+        except Exception as e:  # noqa: BLE001
+            if not merged:
+                raise
+            log.warning("tavily query %r failed: %s", q, e)
+    out = list(merged.values())[:limit]
+    if not out:
+        raise RuntimeError("tavily empty")
+    return out
 
 
 def _cls_telegraph(limit: int) -> list[dict]:
@@ -181,7 +248,10 @@ def _em_global_news(limit: int) -> list[dict]:
     """东财全球财经快讯（东财域名族，经限速器）。"""
     import akshare as ak
 
-    if not _EM.acquire(timeout=15):
+    granted = _acquire_em()
+    if granted is None:
+        raise TimeoutError("pipeline 预算已尽")
+    if not granted:
         raise RuntimeError("eastmoney cooling down")
     try:
         df = _ak_guarded(ak.stock_info_global_em, 45.0, "ak.stock_info_global_em")
@@ -417,7 +487,15 @@ def merge_news(attempts: list[dict], limit: int = NEWS_LIMIT) -> dict:
                 group["via"].append(name)
             take = _news_better(cand, group)  # 择优：换掉代表条目，但 `via` 要累计
             if take:
-                kept[hit] = {**cand, "via": list(group["via"]), "_grams": grams}
+                # P2-4：整条择优替换时，候选 time 无效而 incumbent 有效 ⇒ 沿用有效时间
+                merged_time = cand["time"]
+                if (
+                    group["time"]
+                    and parse_news_time(group["time"])
+                    and not parse_news_time(merged_time)
+                ):
+                    merged_time = group["time"]
+                kept[hit] = {**cand, "time": merged_time, "via": list(group["via"]), "_grams": grams}
             merged_pairs.append({
                 "incumbent": incumbent_title,
                 "incoming": cand["title"],
@@ -503,20 +581,27 @@ def fetch_news(limit: int = NEWS_LIMIT, deadline: float | None = None) -> dict:
     """
     fns = {"eastmoney-news": _em_global_news, "cls": _cls_telegraph, "tavily": _tavily}
     attempts: list[dict] = []
-    for name in NEWS_SOURCE_ORDER:
-        if deadline is not None and time.monotonic() > deadline:
-            attempts.append({"source": name, "items": None, "error": "pipeline 预算已尽，未尝试"})
-            continue
-        if name == "tavily" and not search_api_key():
-            # 没配 key 不是"上游挂了"，写成人看得懂的一句（旧实现把它当降级说明拼进 note）
-            attempts.append({"source": name, "items": None, "error": "未配置 SEARCH_API_KEY"})
-            continue
-        try:
-            items = _ak_guarded(lambda f=fns[name]: f(limit), 45.0, "news-source")
-        except Exception as e:  # noqa: BLE001 单源失败不许拖垮整批（R10）
-            attempts.append({"source": name, "items": None, "error": f"{type(e).__name__}: {str(e)[:80]}"})
-            continue
-        attempts.append({"source": name, "items": items, "error": None})
+    with _deadline_scope(deadline):
+        for name in NEWS_SOURCE_ORDER:
+            if _budget_exhausted(deadline):
+                attempts.append({"source": name, "items": None, "error": "pipeline 预算已尽，未尝试"})
+                continue
+            if name == "tavily" and not search_api_key():
+                # 没配 key 不是"上游挂了"，写成人看得懂的一句（旧实现把它当降级说明拼进 note）
+                attempts.append({"source": name, "items": None, "error": "未配置 SEARCH_API_KEY"})
+                continue
+
+            def _call(f=fns[name]):
+                # 看门狗在工作线程里执行，ContextVar 不会自动继承 ⇒ 在源函数内重新绑定同一预算
+                with _deadline_scope(deadline):
+                    return f(limit)
+
+            try:
+                items = _ak_guarded(_call, 45.0, "news-source")
+            except Exception as e:  # noqa: BLE001 单源失败不许拖垮整批（R10）
+                attempts.append({"source": name, "items": None, "error": f"{type(e).__name__}: {str(e)[:80]}"})
+                continue
+            attempts.append({"source": name, "items": items, "error": None})
     return merge_news(attempts, limit=limit)
 
 
@@ -563,7 +648,7 @@ def _board_names() -> list[tuple[str, str]]:
     codes: dict[str, dict[str, str]] = {}
     import akshare as ak
 
-    if _EM.acquire(timeout=15):
+    if _acquire_em():
         try:
             for fn, tag in (
                 (ak.stock_board_concept_name_em, "em-concept"),
@@ -587,11 +672,11 @@ def _board_names() -> list[tuple[str, str]]:
             _EM.on_failure()
             log.warning("em board names failed: %s", e)
 
-    if not boards:
+    if not boards and not _budget_exhausted():
         sina_map = _sina_sector_map()
         boards.extend((name, "sina") for name in sina_map.keys())
 
-    if not boards:
+    if not boards and not _budget_exhausted():
         try:
             df = _ak_guarded(ak.stock_board_concept_name_ths, 45.0, "ak.stock_board_concept_name_ths")
             series = _pick_col(df, "概念名称", "name")
@@ -714,16 +799,18 @@ def structure_topics(news_items: list[dict], deadline: float | None = None) -> d
         if topics:
             return {"topics": topics, "engine": "llm", "note": None}
 
-    # 关键词规则回退：用板块名单在标题/摘要中匹配
-    topics = _keyword_topics(news_items)
+    # 关键词规则回退：用板块名单在标题/摘要中匹配（预算由 context 传播到名单/新浪调用）
+    with _deadline_scope(deadline):
+        topics = _keyword_topics(news_items)
     note = (
         "LLM 未配置或不可用，已使用关键词规则结构化（板块名匹配）"
         if topics
         else "LLM 不可用且关键词未命中板块"
     )
     # 兜底：关键词命中不足时，用当日涨幅居前板块补位（新浪源，仍走成分映射，保证不空白）
-    if len(topics) < 2:
-        hot = _sina_hot_topics(3)
+    if len(topics) < 2 and not _budget_exhausted(deadline):
+        with _deadline_scope(deadline):
+            hot = _sina_hot_topics(3)
         existing = {b for t in topics for b in t["boards"]}
         hot = [h for h in hot if h["boards"][0] not in existing]
         if hot:
@@ -777,6 +864,8 @@ def _sina_sector_map() -> dict[str, tuple[str, float | None]]:
 
     mapping: dict[str, tuple[str, float | None]] = {}
     for indicator in ("行业", "概念"):
+        if _budget_exhausted():
+            break
         try:
             df = _ak_guarded(lambda: ak.stock_sector_spot(indicator=indicator), 45.0, "ak.stock_sector_spot")
             label_series = _pick_col(df, "label")
@@ -805,6 +894,9 @@ def _sina_sector_map() -> dict[str, tuple[str, float | None]]:
 def _sina_board_products(board: str, limit: int) -> dict:
     """新浪板块成分（名称精确 → 包含匹配）。"""
     import akshare as ak
+
+    if _budget_exhausted():
+        return {"stocks": [], "source": "none", "note": f"pipeline 预算已尽，未映射新浪板块「{board}」"}
 
     mapping = _sina_sector_map()
     if not mapping:
@@ -956,7 +1048,7 @@ def map_board_products(board: str, limit: int = BOARD_STOCKS_PER_TOPIC) -> dict:
     forms: list[str] = []
     rep: list[str] = []  # 这一枚逻辑请求的最终回报（至多一枚），由 `_board_flush` 在出口落
     legs: list[str] = []  # 刀 2（CR9-112）：每条腿实际落了什么，见 `_board_leg_stats`
-    if _EM.acquire(timeout=15):
+    if _acquire_em():
         for fn, tag in (
             (ak.stock_board_concept_cons_em, "em-concept"),
             (ak.stock_board_industry_cons_em, "em-industry"),
@@ -1001,6 +1093,15 @@ def map_board_products(board: str, limit: int = BOARD_STOCKS_PER_TOPIC) -> dict:
                     break  # 超时／看门狗／未知形态：这一族此刻不可信
 
         _board_flush(rep)  # 两腿都试完（或中途 break）＝这一枚逻辑请求唯一的回报点
+
+    if _budget_exhausted():
+        return {
+            "stocks": [],
+            "source": "none",
+            "note": f"pipeline 预算已尽，板块「{board}」未完成成分映射",
+            "pathForms": forms,
+            "legOutcomes": legs,
+        }
 
     sina = _sina_board_products(board, limit)
     if sina["stocks"]:
@@ -1095,14 +1196,18 @@ def build_items(
         board_notes: list[str] = []
         for board in t.get("boards", [])[:2]:
             # 已超时：不再调用外部映射（这是唯一的重活），该 topic related 留空
-            if deadline is not None and time.monotonic() > deadline:
+            if _budget_exhausted(deadline):
                 timed_out = True
                 break
             cached = board in mapped_cache
             if cached:
                 mapped = mapped_cache[board]
             else:
-                mapped = map_board_products(board)
+                token = _DEADLINE.set(deadline)
+                try:
+                    mapped = map_board_products(board)
+                finally:
+                    _DEADLINE.reset(token)
                 mapped_cache[board] = mapped
                 forms.extend(mapped["pathForms"])
                 legs.extend(mapped["legOutcomes"])
@@ -1155,6 +1260,7 @@ def _emit_news_stage(
     window_end: str,
     source_failures: list[dict] | None = None,
     started_at: str | None = None,
+    deadline: float | None = None,
 ) -> dict:
     """事件投影 → Web 落库 → 共享简报。任何失败都只写进 `news` 状态，不改热点结局。
 
@@ -1162,9 +1268,15 @@ def _emit_news_stage(
     采集账：`source_failures` 让「来源失败」能上屏，`started_at` 让账本的耗时算的是**采集区间**
     而不是「Web 处理这笔回调的几十毫秒」。两者缺省都不影响落库（老调用点零改动）。
     """
+    dl = deadline if deadline is not None else _DEADLINE.get()
     out: dict = {"ingested": 0, "brief": None, "error": None}
     if not items:
         out["error"] = "no-events"
+        return out
+    if dl is not None and _budget_exhausted(dl):
+        out["error"] = "pipeline 预算已尽，未执行新闻落库"
+        out["budgetExhausted"] = True
+        out["skippedStages"] = ["news-ingest", "brief"]
         return out
     body: dict = {"items": items, "trigger": trigger, "windowEnd": window_end}
     if source_failures:
@@ -1176,7 +1288,7 @@ def _emit_news_stage(
             f"{WEB_BASE_URL}/api/news/ingest",
             json=body,
             headers=_ingest_headers(),
-            timeout=30,
+            timeout=_budget_timeout(30, dl),
             proxies=direct_proxies(),
         )
         r.raise_for_status()
@@ -1187,12 +1299,18 @@ def _emit_news_stage(
     except Exception as e:  # noqa: BLE001
         out["error"] = f"{type(e).__name__}: {str(e)[:120]}"
         return out
+    if dl is not None and _budget_exhausted(dl):
+        out["brief"] = {"skipped": True, "reason": "budget-exhausted"}
+        out["briefError"] = "pipeline 预算已尽，已跳过简报"
+        out["budgetExhausted"] = True
+        out["skippedStages"] = ["brief"]
+        return out
     try:
         r = requests.post(
             f"{WEB_BASE_URL}/api/news/brief",
             json={"windowEnd": window_end, "trigger": trigger},
             headers=_ingest_headers(),
-            timeout=120,
+            timeout=_budget_timeout(120, dl),
             proxies=direct_proxies(),
         )
         r.raise_for_status()
@@ -1202,7 +1320,9 @@ def _emit_news_stage(
     return out
 
 
-def _emit_retention_stage(trigger: str, timeout_s: float = 30.0) -> dict:
+def _emit_retention_stage(
+    trigger: str, timeout_s: float = 30.0, deadline: float | None = None
+) -> dict:
     """90 天留存清理（R23 / B7 的自动触发，批2 决策 0 选 A）。
 
     挂在这里而不是另立调度：清理需要的两样东西（ingest token、直连代理）在这个进程里
@@ -1216,14 +1336,17 @@ def _emit_retention_stage(trigger: str, timeout_s: float = 30.0) -> dict:
 
     失败只写进 `retention.error`，不改热点结局（与 `_emit_news_stage` 同一条纪律）。
     """
+    dl = deadline if deadline is not None else _DEADLINE.get()
     if trigger != "post-market":
         return {"skipped": True, "reason": "not-post-market"}
+    if dl is not None and _budget_exhausted(dl):
+        return {"skipped": True, "reason": "budget-exhausted"}
     try:
         r = requests.post(
             f"{WEB_BASE_URL}/api/news/retention",
             json={},
             headers=_ingest_headers(),
-            timeout=timeout_s,
+            timeout=_budget_timeout(timeout_s, dl),
             proxies=direct_proxies(),
         )
         r.raise_for_status()
@@ -1248,11 +1371,14 @@ def emit_ingest(payload: dict) -> dict:
         for k, v in payload.items()
         if k not in ("newsEvents", "newsWindowEnd", "newsSourceFailures", "newsStartedAt")
     }
+    deadline = _DEADLINE.get()
+    if deadline is not None and _budget_exhausted(deadline):
+        raise TimeoutError("pipeline 预算已尽，未执行热点落库")
     r = requests.post(
         f"{WEB_BASE_URL}/api/hotspots/ingest",
         json=hotspot_payload,
         headers=_ingest_headers(),
-        timeout=30,
+        timeout=_budget_timeout(30, deadline),
         proxies=direct_proxies(),
     )
     r.raise_for_status()
@@ -1264,6 +1390,7 @@ def emit_ingest(payload: dict) -> dict:
             news_window,
             source_failures=news_failures,
             started_at=str(news_started) if news_started else None,
+            deadline=deadline,
         )
     return body
 
@@ -1277,11 +1404,34 @@ def run_pipeline(trigger: str = "manual") -> dict:
     except ValueError:
         timeout_s = 300.0
     deadline = time.monotonic() + timeout_s
+    skipped_stages: list[str] = []
+    budget_exhausted = False
+
+    def _skip(*stages: str) -> None:
+        for stage in stages:
+            if stage not in skipped_stages:
+                skipped_stages.append(stage)
+
     news = fetch_news(deadline=deadline)
     # R23 / B4：在 TOPIC_LIMIT 之前留一份有界事件投影；不改变现有热点 `items` 契约。
     projected = project_news_events(news)
-    struct = structure_topics(news["items"], deadline=deadline)
-    items, board_notes, board_paths = build_items(struct["topics"], news, deadline=deadline)
+    if _budget_exhausted(deadline):
+        budget_exhausted = True
+        _skip("structure", "build")
+        struct = {"topics": [], "engine": "none", "note": None}
+        items, board_notes = [], []
+        board_paths = {**_board_path_stats([]), "legs": _board_leg_stats([])}
+    else:
+        struct = structure_topics(news["items"], deadline=deadline)
+        if _budget_exhausted(deadline):
+            budget_exhausted = True
+            _skip("build")
+            items, board_notes = [], []
+            board_paths = {**_board_path_stats([]), "legs": _board_leg_stats([])}
+        else:
+            items, board_notes, board_paths = build_items(struct["topics"], news, deadline=deadline)
+            if _budget_exhausted(deadline):
+                budget_exhausted = True
     # CR8-1：旧实现把三件不相干的事 OR 成一个 `degraded`、再把三类 note 拼成一条
     # ≤500 字串，`web` 侧于是逐卡渲染「降级产出」横幅（一张卡一条、同批互相重复）。
     # 现在按成因分类，只有 ①② 进入落库契约：
@@ -1299,6 +1449,17 @@ def run_pipeline(trigger: str = "manual") -> dict:
     for n in board_notes:
         reasons.append({"kind": "board", "text": str(n)})
     shown = [r["text"] for r in reasons if r["kind"] != "board"]
+    budget_note_added = False
+
+    def _budget_note() -> str:
+        if skipped_stages:
+            return f"pipeline 预算耗尽，已跳过：{'、'.join(skipped_stages)}"
+        return "pipeline 预算耗尽"
+
+    if budget_exhausted:
+        _skip("ingest", "news-ingest", "brief", "retention")
+        shown.append(_budget_note())
+        budget_note_added = True
     payload = {
         # CR-06：digest 日期统一北京时间（与 web 侧 dayStart/beijingToday 同口径）
         "date": beijing_today(),
@@ -1345,22 +1506,65 @@ def run_pipeline(trigger: str = "manual") -> dict:
         "tookMs": int((time.time() - started) * 1000),
     }
     if items or projected:
-        try:
-            resp = emit_ingest(payload)
-            result["ingested"] = resp.get("inserted", 0)
-            if resp.get("news"):
-                result["news"] = resp["news"]
-        except Exception as e:  # noqa: BLE001
+        if budget_exhausted or _budget_exhausted(deadline):
+            budget_exhausted = True
+            _skip("ingest", "news-ingest", "brief")
             result["ingested"] = 0
-            result["note"] = ((result["note"] + "；") if result["note"] else "") + (
-                f"回调落库失败：{type(e).__name__}: {str(e)[:100]}"
-            )
+        else:
+            try:
+                with _deadline_scope(deadline):
+                    resp = emit_ingest(payload)
+                result["ingested"] = resp.get("inserted", 0)
+                news_out = resp.get("news")
+                if news_out:
+                    result["news"] = news_out
+                    if isinstance(news_out, dict):
+                        if news_out.get("budgetExhausted"):
+                            budget_exhausted = True
+                        stages = news_out.get("skippedStages")
+                        if isinstance(stages, list):
+                            _skip(*[str(s) for s in stages if s])
+                if _budget_exhausted(deadline):
+                    budget_exhausted = True
+            except TimeoutError as e:
+                if _budget_exhausted(deadline):
+                    budget_exhausted = True
+                    _skip("ingest", "news-ingest", "brief")
+                    result["ingested"] = 0
+                else:
+                    result["ingested"] = 0
+                    result["note"] = ((result["note"] + "；") if result["note"] else "") + (
+                        f"回调落库失败：TimeoutError: {str(e)[:100]}"
+                    )
+            except Exception as e:  # noqa: BLE001
+                result["ingested"] = 0
+                result["note"] = ((result["note"] + "；") if result["note"] else "") + (
+                    f"回调落库失败：{type(e).__name__}: {str(e)[:100]}"
+                )
     else:
         result["ingested"] = 0
     # R23 / B7 自动触发（批2 决策 0 选 A）：90 天清理挂在 post-market 轮收尾。
     # 放在热点落库之后、`newsEvents` 计数之前无所谓顺序，但**必须在 finally 之前**——
     # 它自己全程 try/catch，不会把热点结局带崩。
-    result["retention"] = _emit_retention_stage(trigger)
+    if budget_exhausted or _budget_exhausted(deadline):
+        budget_exhausted = True
+        _skip("retention")
+        result["retention"] = {"skipped": True, "reason": "budget-exhausted"}
+    else:
+        with _deadline_scope(deadline):
+            result["retention"] = _emit_retention_stage(trigger)
+        ret = result.get("retention")
+        if isinstance(ret, dict) and ret.get("reason") == "budget-exhausted":
+            budget_exhausted = True
+            _skip("retention")
+        elif _budget_exhausted(deadline):
+            budget_exhausted = True
+    if budget_exhausted and not budget_note_added:
+        msg = _budget_note()
+        result["note"] = ((result["note"] + "；") if result["note"] else "") + msg
+        budget_note_added = True
+    result["budgetExhausted"] = budget_exhausted
+    result["skippedStages"] = list(skipped_stages)
     result["newsEvents"] = len(projected)
     result["finishedAt"] = datetime.now(TZ).isoformat(timespec="seconds")
     return result

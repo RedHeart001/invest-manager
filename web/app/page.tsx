@@ -9,16 +9,19 @@ export const dynamic = "force-dynamic";
 
 const HOME_LIMIT = 6;
 
-function hhmm(iso: string | null): string | null {
+// 消息可能早于 digest 日期（Tavily 覆盖近几天），跨日时必须带月日，避免误读成今天。
+function displayTime(iso: string | null, digestDate: string): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : beijingStamp(d).slice(11, 16);
+  if (Number.isNaN(d.getTime())) return null;
+  const stamp = beijingStamp(d);
+  return stamp.slice(0, 10) === digestDate ? stamp.slice(11, 16) : stamp.slice(5, 16);
 }
 
 function DigestCard({ row }: { row: DigestRow }) {
   const funds = (row.related ?? []).filter((p) => p.type === "fund");
-  const messageTime = hhmm(row.publishedAt);
-  const summaryTime = hhmm(row.createdAt) ?? "";
+  const messageTime = displayTime(row.publishedAt, row.date);
+  const summaryTime = displayTime(row.createdAt, row.date) ?? "";
   const timeLabel = messageTime
     ? `消息 ${messageTime} / 汇总 ${summaryTime}`
     : `消息时间未知 / 汇总 ${summaryTime}`;

@@ -17,14 +17,21 @@ export default function WatchButton({
   const [watched, setWatched] = useState<boolean | null>(initialWatched);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // P3-4：探测失败保持未知态（watched 仍为 null），另存探测错误与重试序号。
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeSeq, setProbeSeq] = useState(0);
 
   useEffect(() => {
     setWatched(initialWatched);
+    setProbeError(null);
+    setError(null);
   }, [initialWatched]);
 
   useEffect(() => {
     if (initialWatched !== null) return;
     let alive = true;
+    setProbeError(null);
+    setError(null);
     fetch("/api/watchlist")
       .then((r) => {
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -33,14 +40,17 @@ export default function WatchButton({
       .then((b: { items?: { type: string; code: string }[] }) => {
         if (!alive) return;
         setWatched(Boolean(b.items?.some((x) => x.type === type && x.code === code)));
+        setProbeError(null);
       })
-      .catch(() => {
-        if (alive) setWatched(false);
+      .catch((e: unknown) => {
+        if (!alive) return;
+        // 探测失败不能当成“未关注”：保持 watched 未知，如实报错并让用户重试。
+        setProbeError(`关注状态读取失败${e instanceof Error && e.message ? `（${e.message}）` : ""}，请重试`);
       });
     return () => {
       alive = false;
     };
-  }, [type, code, initialWatched]);
+  }, [type, code, initialWatched, probeSeq]);
 
   const toggle = async () => {
     if (pending || watched === null) return;
@@ -66,18 +76,35 @@ export default function WatchButton({
     }
   };
 
+  const probeFailed = watched === null && probeError !== null;
+
   return (
-    <span className="inline-flex items-center gap-2">
-      <button
-        type="button"
-        onClick={() => void toggle()}
-        disabled={pending || watched === null}
-        className={"ui-btn ui-btn-sm " + (watched ? "ui-btn-rose" : "ui-btn-secondary")}
-        aria-pressed={watched ?? undefined}
-      >
-        {pending ? "处理中…" : watched ? "★ 已自选" : "☆ 加自选"}
-      </button>
-      {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {probeFailed ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setProbeSeq((n) => n + 1)}
+            className="ui-btn ui-btn-sm ui-btn-secondary"
+          >
+            重试读取关注状态
+          </button>
+          <span role="alert" className="text-xs text-red-600">{probeError}</span>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() => void toggle()}
+            disabled={pending || watched === null}
+            className={"ui-btn ui-btn-sm " + (watched ? "ui-btn-rose" : "ui-btn-secondary")}
+            aria-pressed={watched ?? undefined}
+          >
+            {pending ? "处理中…" : watched ? "★ 已自选" : "☆ 加自选"}
+          </button>
+          {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
+        </>
+      )}
     </span>
   );
 }

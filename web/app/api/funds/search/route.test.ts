@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   browseProducts: vi.fn(),
@@ -39,6 +39,10 @@ beforeEach(() => {
   ]);
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("/api/funds/search 固定基金契约", () => {
   it("浏览忽略请求里的其他类型，只按 fund 取数", async () => {
     const res = await GET(request("/api/funds/search?type=stock&browse-sort=name&order=asc&page=2&pageSize=5"));
@@ -70,10 +74,14 @@ describe("/api/funds/search 固定基金契约", () => {
     expect(body.results.map((item: { code: string }) => item.code)).toEqual(["110022", "000001"]);
   });
 
-  it("查询失败仍返回原来的 500 JSON 错误", async () => {
-    mocks.searchProducts.mockRejectedValue(new Error("查询失败示例"));
+  it("查询失败返回固定 500 文案且不泄露内部错误", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.searchProducts.mockRejectedValue(new Error("SQLITE_ERROR: no such table: secret"));
     const res = await GET(request("/api/funds/search?q=基金"));
     expect(res.status).toBe(500);
-    await expect(res.json()).resolves.toEqual({ error: "查询失败示例" });
+    const body = await res.json();
+    expect(body).toEqual({ error: "搜索失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("SQLITE_ERROR");
+    expect(log).toHaveBeenCalled();
   });
 });

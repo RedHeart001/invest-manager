@@ -65,9 +65,49 @@ describe("/api/hotspots 时间窗参数", () => {
   });
 
   it("listDigests 抛错时返回 500 错误信息", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.listDigests.mockRejectedValueOnce(new Error("db down"));
     const res = await GET(request("/api/hotspots?days=7"));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "db down" });
+    const body = (await res.json()) as { error: string };
+    expect(body).toEqual({ error: "热点列表加载失败，请稍后重试" });
+    expect(body.error).not.toContain("db down");
+    errSpy.mockRestore();
+  });
+
+  it.each(["0", "201", "1.5", "abc", "-1", ""]) (
+    "非法 limit=%s 返回 400 且不查库",
+    async (bad) => {
+      const res = await GET(request(`/api/hotspots?limit=${bad}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "limit 必须是 1–200 的整数" });
+      expect(mocks.listDigests).not.toHaveBeenCalled();
+    },
+  );
+
+  it("limit 边界 1 与 200 可接受", async () => {
+    expect((await GET(request("/api/hotspots?limit=1"))).status).toBe(200);
+    expect((await GET(request("/api/hotspots?limit=200"))).status).toBe(200);
+    expect(mocks.listDigests).toHaveBeenNthCalledWith(1, { limit: 1 });
+    expect(mocks.listDigests).toHaveBeenNthCalledWith(2, { limit: 200 });
+  });
+
+  it.each(["2026-02-31", "2026-13-01", "2026-1-1", "abc", ""]) (
+    "非法 date=%s 返回 400 且不查库",
+    async (bad) => {
+      const res = await GET(request(`/api/hotspots?date=${bad}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "date 必须是合法日期（YYYY-MM-DD）" });
+      expect(mocks.listDigests).not.toHaveBeenCalled();
+    },
+  );
+
+  it("date 存在（含空值）与 days 同时传入即 400", async () => {
+    for (const qs of ["date=2026-12-30&days=7", "date=&days=7"]) {
+      const res = await GET(request(`/api/hotspots?${qs}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "date 与 days 不能同时传入" });
+    }
+    expect(mocks.listDigests).not.toHaveBeenCalled();
   });
 });

@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { NextRequest } from "next/server";
 
-import { QUOTE_TIMEOUT_MS, unreachableMessage } from "@/lib/data-service";
+import { QUOTE_TIMEOUT_MS } from "@/lib/data-service";
 
 import { GET } from "./route";
 
@@ -68,7 +68,8 @@ describe("/api/quote BFF 预算（#63）", () => {
 });
 
 describe("/api/quote BFF 失败语义（#63，R16）", () => {
-  it("超时 → 文案含 timeout，不再谎称 unreachable", async () => {
+  it("超时 → 503 固定安全文案，不向客户端暴露传输层细节", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     spyTimeout();
     globalThis.fetch = vi.fn(() => {
       const e = new Error("The operation was aborted due to timeout");
@@ -80,11 +81,13 @@ describe("/api/quote BFF 失败语义（#63，R16）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(503);
-    expect(body.error).toMatch(/timeout/);
-    expect(body.error).not.toMatch(/unreachable/);
+    expect(body.error).toBe("行情查询失败，请稍后重试");
+    expect(body.error).not.toMatch(/timeout|unreachable/);
+    expect(log).toHaveBeenCalled();
   });
 
-  it("连接被拒 → 文案为 unreachable（与超时可区分）", async () => {
+  it("连接被拒 → 503 同一安全文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     spyTimeout();
     globalThis.fetch = vi.fn(() => Promise.reject(new TypeError("fetch failed"))) as unknown as typeof fetch;
 
@@ -92,19 +95,8 @@ describe("/api/quote BFF 失败语义（#63，R16）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(503);
-    expect(body.error).toMatch(/unreachable/);
-  });
-
-  it("route 的 503 文案与 `unreachableMessage` 同源（不许第二份措辞）", async () => {
-    spyTimeout();
-    const e = new Error("The operation was aborted due to timeout");
-    e.name = "TimeoutError";
-    globalThis.fetch = vi.fn(() => Promise.reject(e)) as unknown as typeof fetch;
-
-    const res = await GET(req("?type=stock&code=600519"));
-    const body = (await res.json()) as { error: string };
-
-    expect(body.error).toBe(unreachableMessage(e, QUOTE_TIMEOUT_MS));
+    expect(body.error).toBe("行情查询失败，请稍后重试");
+    expect(body.error).not.toMatch(/timeout|unreachable|fetch failed/);
   });
 });
 
@@ -119,7 +111,8 @@ describe("/api/quote 复用 dsGet（去重接线）", () => {
 });
 
 describe("/api/quote 上游状态码映射（CR5-P2）", () => {
-  it("上游 400 → 透传 400 与 detail", async () => {
+  it("上游 400 → 保留 400，返回固定校验文案而非上游 detail", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "unsupported type: option" }), { status: 400 }),
     ) as unknown as typeof fetch;
@@ -128,10 +121,13 @@ describe("/api/quote 上游状态码映射（CR5-P2）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(400);
-    expect(body.error).toBe("unsupported type: option");
+    expect(body.error).toBe("行情查询参数不合法");
+    expect(body.error).not.toContain("unsupported type");
+    expect(log).toHaveBeenCalled();
   });
 
-  it("上游 501 → 透传 501 与 detail", async () => {
+  it("上游 501 → 保留 501，返回固定不支持文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "quote not supported" }), { status: 501 }),
     ) as unknown as typeof fetch;
@@ -140,10 +136,12 @@ describe("/api/quote 上游状态码映射（CR5-P2）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(501);
-    expect(body.error).toBe("quote not supported");
+    expect(body.error).toBe("行情查询暂不支持");
+    expect(body.error).not.toContain("quote not supported");
   });
 
-  it("其余非 2xx（如 500）→ 502，detail 透传", async () => {
+  it("其余非 2xx（如 500）→ 502，固定安全文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "provider exploded" }), { status: 500 }),
     ) as unknown as typeof fetch;
@@ -152,17 +150,43 @@ describe("/api/quote 上游状态码映射（CR5-P2）", () => {
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(502);
-    expect(body.error).toBe("provider exploded");
+    expect(body.error).toBe("行情查询失败，请稍后重试");
+    expect(body.error).not.toContain("provider exploded");
   });
 
-  it("上游非 2xx 且响应体不是 JSON → 502 与兜底文案", async () => {
+  it("上游非 2xx 且响应体不是 JSON → 502 与固定安全文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     globalThis.fetch = vi.fn(async () => new Response("oops", { status: 503 })) as unknown as typeof fetch;
 
     const res = await GET(req("?type=stock&code=600519"));
     const body = (await res.json()) as { error: string };
 
     expect(res.status).toBe(502);
-    expect(body.error).toBe("data-service returned 503");
+    expect(body.error).toBe("行情查询失败，请稍后重试");
+    expect(body.error).not.toContain("data-service returned");
+  });
+
+  it("上游错误正文含密钥/凭据时不回显且日志脱敏", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ detail: "upstream exploded key=sk-secret123456 url=http://user:pass@llm.test/x" }),
+        { status: 500 },
+      ),
+    ) as unknown as typeof fetch;
+
+    const res = await GET(req("?type=stock&code=600519"));
+    const body = (await res.json()) as { error: string };
+
+    expect(res.status).toBe(502);
+    expect(body.error).toBe("行情查询失败，请稍后重试");
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("sk-secret123456");
+    expect(serialized).not.toContain("user:pass");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[quote]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
   });
 });
 

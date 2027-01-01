@@ -1,19 +1,42 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ingest = vi.fn(async () => ({ inserted: 1 }));
 const brief = vi.fn(async () => ({ status: "done" }));
 const feed = vi.fn(async (..._args: unknown[]) => ({ subscriptions: [] }));
 const retention = vi.fn(async () => ({ evidenceLinks: 0 }));
+const listSubscriptions = vi.fn(async (..._a: unknown[]) => [] as unknown[]);
+const createSubscription = vi.fn(async (..._a: unknown[]) => ({ ok: true, subscription: { id: "s1" } }));
+const updateSubscription = vi.fn(async (..._a: unknown[]) => ({ ok: true, subscription: { id: "s1" } }));
+const deleteSubscription = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
+const seedFiveDomainSubscriptions = vi.fn(async (..._a: unknown[]) => ({ created: 5 }));
+const tagCount = vi.fn(async (..._a: unknown[]) => 1);
 
 vi.mock("@/lib/news-ingest", () => ({ ingestNewsItems: (...a: unknown[]) => ingest(...(a as [])) }));
 vi.mock("@/lib/news-brief", () => ({ runNewsBriefs: (...a: unknown[]) => brief(...(a as [])) }));
 vi.mock("@/lib/news-feed", () => ({ getNewsFeed: (...a: unknown[]) => feed(...(a as [])) }));
 vi.mock("@/lib/news-retention", () => ({ cleanupNewsRetention: (...a: unknown[]) => retention(...(a as [])) }));
+vi.mock("@/lib/news-subscriptions", () => ({
+  listSubscriptions: (...a: unknown[]) => listSubscriptions(...a),
+  createSubscription: (...a: unknown[]) => createSubscription(...a),
+  updateSubscription: (...a: unknown[]) => updateSubscription(...a),
+  deleteSubscription: (...a: unknown[]) => deleteSubscription(...a),
+  seedFiveDomainSubscriptions: (...a: unknown[]) => seedFiveDomainSubscriptions(...a),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { tag: { count: (...a: unknown[]) => tagCount(...a) } },
+}));
 
 import { POST as ingestPost } from "./ingest/route";
 import { POST as briefPost } from "./brief/route";
 import { GET as feedGet } from "./feed/route";
 import { POST as retentionPost } from "./retention/route";
+import {
+  DELETE as subscriptionsDelete,
+  GET as subscriptionsGet,
+  PATCH as subscriptionsPatch,
+  POST as subscriptionsPost,
+} from "./subscriptions/route";
+import { GET as tagsGet } from "./tags/route";
 
 function req(body: unknown, headers: Record<string, string> = {}, params = "") {
   return {
@@ -32,6 +55,16 @@ beforeEach(() => {
   brief.mockClear();
   feed.mockClear();
   retention.mockClear();
+  listSubscriptions.mockReset().mockResolvedValue([]);
+  createSubscription.mockReset().mockResolvedValue({ ok: true, subscription: { id: "s1" } });
+  updateSubscription.mockReset().mockResolvedValue({ ok: true, subscription: { id: "s1" } });
+  deleteSubscription.mockReset().mockResolvedValue({ ok: true });
+  seedFiveDomainSubscriptions.mockReset().mockResolvedValue({ created: 5 });
+  tagCount.mockReset().mockResolvedValue(1);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("R23 / B4–B7 API 边界", () => {
@@ -153,5 +186,89 @@ describe("R23 批2：采集账诊断字段的裁剪", () => {
     expect(r.status).toBe(200);
     expect(ingest).toHaveBeenCalledTimes(1);
     expect(sent()).not.toHaveProperty("startedAt");
+  });
+});
+
+describe("R23 路由异常统一安全文案（不回显内部错误/密钥）", () => {
+  const SECRET_ERR = () =>
+    new Error("SQLITE_ERROR: db locked sk-secret123456 http://user:pass@db.test/x");
+
+  it("ingest 落库失败 → 500 固定文案，日志脱敏", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    ingest.mockRejectedValueOnce(SECRET_ERR());
+    const res = await ingestPost(req({ items: [{ title: "x" }] }, { "x-ingest-token": "secret" }));
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: "资讯入库失败" });
+    expect(JSON.stringify(body)).not.toContain("sk-secret123456");
+    expect(JSON.stringify(body)).not.toContain("SQLITE_ERROR");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[news-ingest]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
+  });
+
+  it("brief 生成失败 → 500 固定文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    brief.mockRejectedValueOnce(SECRET_ERR());
+    const res = await briefPost(req({}, { "x-ingest-token": "secret" }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "资讯简报生成失败" });
+  });
+
+  it("feed 读取失败 → 500 固定文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    feed.mockRejectedValueOnce(SECRET_ERR());
+    const res = await feedGet(req({}, {}, "date=2026-12-11"));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "资讯加载失败，请稍后重试" });
+  });
+
+  it("retention 清理失败 → 500 固定文案", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    retention.mockRejectedValueOnce(SECRET_ERR());
+    const res = await retentionPost(req({ days: 90 }, { "x-ingest-token": "secret" }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "清理任务失败" });
+  });
+
+  it("subscriptions GET/POST/PATCH/DELETE 异常 → 500 各自固定文案，日志脱敏", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    listSubscriptions.mockRejectedValueOnce(SECRET_ERR());
+    const getRes = await subscriptionsGet();
+    expect(getRes.status).toBe(500);
+    expect(await getRes.json()).toEqual({ error: "订阅列表读取失败，请稍后重试" });
+
+    createSubscription.mockRejectedValueOnce(SECRET_ERR());
+    const postRes = await subscriptionsPost(req({ name: "x" }));
+    expect(postRes.status).toBe(500);
+    expect(await postRes.json()).toEqual({ error: "订阅创建失败，请稍后重试" });
+
+    updateSubscription.mockRejectedValueOnce(SECRET_ERR());
+    const patchRes = await subscriptionsPatch(req({ id: "s1", name: "y" }));
+    expect(patchRes.status).toBe(500);
+    expect(await patchRes.json()).toEqual({ error: "订阅更新失败，请稍后重试" });
+
+    deleteSubscription.mockRejectedValueOnce(SECRET_ERR());
+    const deleteRes = await subscriptionsDelete(req({}, {}, "id=s1"));
+    expect(deleteRes.status).toBe(500);
+    expect(await deleteRes.json()).toEqual({ error: "订阅删除失败，请稍后重试" });
+
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[news-subscriptions-get]");
+    expect(logged).toContain("[news-subscriptions-post]");
+    expect(logged).toContain("[news-subscriptions-patch]");
+    expect(logged).toContain("[news-subscriptions-delete]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
+  });
+
+  it("tags 字典读取失败 → 500 固定文案", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    tagCount.mockRejectedValueOnce(SECRET_ERR());
+    const res = await tagsGet();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "标签字典不可用" });
+    expect(log.mock.calls.flat().join(" ")).toContain("[news-tags]");
   });
 });

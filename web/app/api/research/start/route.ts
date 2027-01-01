@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { startResearch } from "@/lib/research";
 import { checkRequestOrigin } from "@/lib/request-origin";
 import { CODE_SET, QUOTE_TYPES } from "@/lib/validate";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // CR4（P3）：研报支持的类型白名单 + code 字符集约束
 // C5（2026-09-25）：改用 lib/validate.ts 单一来源（原字面量硬写删除）
@@ -45,8 +46,9 @@ export async function POST(req: NextRequest) {
     const result = await startResearch(type, code, body.name, sessionId);
     return NextResponse.json(result);
   } catch (e) {
+    logApiError("research-start", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "start failed" },
+      { error: "研报任务提交失败，请稍后重试" },
       { status: 500 },
     );
   }

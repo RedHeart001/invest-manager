@@ -79,6 +79,12 @@ function normalizedSort(value: string | null, browseMode: boolean): string {
   return browseMode ? DEFAULT_BROWSE_SORT : DEFAULT_QUERY_SORT;
 }
 
+// 页码规范化：负数/小数/非数字一律落到 >=1 的整数。
+function normalizePage(raw: string | null): number {
+  const n = Math.floor(Number(raw ?? "1"));
+  return Math.max(1, Number.isFinite(n) ? n : 1);
+}
+
 export default function SearchClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -86,7 +92,7 @@ export default function SearchClient() {
   // 代码审查修复：从 URL 还原排序与页码（browse 模式会 router.replace 出这些参数，
   // 分享链接 / 刷新进入时此前硬编码回 changePct:desc / 第 1 页）
   const [sortParam, setSortParam] = useState<string | null>(searchParams.get("sort"));
-  const [page, setPage] = useState<number>(Number(searchParams.get("page") ?? "1") || 1);
+  const [page, setPage] = useState<number>(() => normalizePage(searchParams.get("page")));
 
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
@@ -135,8 +141,9 @@ export default function SearchClient() {
     if (browseMode) {
       const [sort, order] = sortSel.split(":");
       const controller = new AbortController();
-      abortRef.current?.abort();
       abortRef.current = controller;
+      const isCurrent = () => !controller.signal.aborted && abortRef.current === controller;
+      let redirecting = false;
       setLoading(true);
       setError(null);
       setSearched(true);
@@ -146,10 +153,21 @@ export default function SearchClient() {
       )
         .then(async (res) => {
           const body = await res.json();
+          if (!isCurrent()) return;
           if (!res.ok) throw new Error(body.error ?? res.statusText);
+          const rawPages = Number(body.pages ?? 1);
+          const totalPages = Number.isFinite(rawPages) && rawPages >= 1 ? Math.floor(rawPages) : 0;
+          // 越界页码（或 pages<=0）：修正到有效页并重新请求，空列表不当作“无数据”。
+          const targetPage = totalPages > 0 ? Math.min(page, totalPages) : 1;
+          if (targetPage !== page) {
+            redirecting = true;
+            setPage(targetPage);
+            router.replace(`/search?sort=${sortSel}&page=${targetPage}`);
+            return;
+          }
           setResults(onlyFunds((body.items ?? []) as Result[]));
           setBrowseTotal(body.total ?? 0);
-          setBrowsePages(body.pages ?? 1);
+          setBrowsePages(totalPages);
           setStale(Array.isArray(body.stale) ? (body.stale as StaleNote[]) : []);
           setStaleMore(Number(body.staleMore) || 0);
           setSnapshot(body.snapshot ?? null);
@@ -158,14 +176,17 @@ export default function SearchClient() {
           );
         })
         .catch((e: Error) => {
-          if (e.name !== "AbortError") setError(e.message);
+          if (e.name !== "AbortError" && isCurrent()) setError(e.message);
         })
         .finally(() => {
           // 代码审查修复：仅当仍是最新请求时才收尾 loading，
-          // 否则旧请求的 finally 会关掉新请求的骨架屏
-          if (abortRef.current === controller) setLoading(false);
+          // 否则旧请求的 finally 会关掉新请求的骨架屏；越界重定向期间保持骨架。
+          if (!redirecting && isCurrent()) setLoading(false);
         });
-      return () => controller.abort();
+      return () => {
+        controller.abort();
+        if (abortRef.current === controller) abortRef.current = null;
+      };
     }
 
     // ---------- 查询模式（P1 逻辑 + 可选排序） ----------
@@ -185,20 +206,23 @@ export default function SearchClient() {
       setResults(cachedFunds);
       setSearched(true);
       setError(null);
+      setLoading(false);
       if (cached.fresh) {
-        setLoading(false);
         return;
       }
     } else {
       setLoading(true);
     }
 
+    // 防抖外创建 controller：旧请求被 cleanup abort 后的拒绝微任务仍会跑
+    // finally，只有归属当前请求的响应/错误/收尾才能落地。
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const isCurrent = () => !controller.signal.aborted && abortRef.current === controller;
+    setError(null);
+
     const timer = setTimeout(
       () => {
-        abortRef.current?.abort();
-        const controller = new AbortController();
-        abortRef.current = controller;
-        setError(null);
         const sortParam =
           sortSel === "changePct:desc"
             ? "&sort=changePct&order=desc"
@@ -213,6 +237,7 @@ export default function SearchClient() {
         )
           .then(async (res) => {
             const body = await res.json();
+            if (!isCurrent()) return;
             if (!res.ok) throw new Error(body.error ?? res.statusText);
             const next = onlyFunds((body.results ?? []) as Result[]);
             setResults(next);
@@ -224,13 +249,13 @@ export default function SearchClient() {
             );
           })
           .catch((e: Error) => {
-            if (e.name !== "AbortError") setError(e.message);
+            if (e.name !== "AbortError" && isCurrent()) setError(e.message);
           })
           .finally(() => {
-          // 代码审查修复：仅当仍是最新请求时才收尾 loading，
-          // 否则旧请求的 finally 会关掉新请求的骨架屏
-          if (abortRef.current === controller) setLoading(false);
-        });
+            // 代码审查修复：仅当仍是最新请求时才收尾 loading，
+            // 否则旧请求的 finally 会关掉新请求的骨架屏
+            if (isCurrent()) setLoading(false);
+          });
       },
       cached ? 0 : 250,
     );
@@ -238,7 +263,8 @@ export default function SearchClient() {
       clearTimeout(timer);
       // CR4（P3）：清理时同步 abort 在途请求——此前只 clearTimeout，已发出的旧
       // fetch 要等下一个 timer 触发才被 abort，窗口内旧响应会瞬态 setResults。
-      abortRef.current?.abort();
+      controller.abort();
+      if (abortRef.current === controller) abortRef.current = null;
     };
   }, [q, sortSel, page, browseMode, query, router]);
 
@@ -345,6 +371,7 @@ export default function SearchClient() {
         {loading && <ResultListSkeleton rows={6} />}
         {error && <p className="text-sm text-red-500">{error}</p>}
 
+        {/* 越界页在重取期间保持 loading；当前页确实为空（含 pages=0/1 与查询无结果）才提示无数据。 */}
         {!loading && !error && searched && results.length === 0 && (
           <p className="text-sm text-muted/80">
             {browseMode ? (

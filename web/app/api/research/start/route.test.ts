@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -50,6 +50,10 @@ function req(
 beforeEach(() => {
   jsonCalls = 0;
   startResearch.mockReset().mockResolvedValue({ id: "r-1", status: "queued" });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("CR10-9：/api/research/start 的来源守卫", () => {
@@ -105,5 +109,21 @@ describe("CR10-9：/api/research/start 的来源守卫", () => {
     expect(res.status).toBe(403);
     expect(jsonCalls).toBe(0);
     expect(startResearch).not.toHaveBeenCalled();
+  });
+
+  it("提交异常 → 500 固定安全文案，日志脱敏不回显内部细节", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    startResearch.mockRejectedValueOnce(
+      new Error("db locked sk-secret123456 http://user:pass@db.test/x"),
+    );
+    const res = await POST(req({ type: "stock", code: "600519" }));
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: "研报任务提交失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("db locked");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[research-start]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
   });
 });

@@ -472,7 +472,7 @@ export default function HotspotFeed({
                             相关报道（{safeSources.length}）
                           </summary>
                           <ul className="mt-1.5 space-y-1">
-                            {safeSources.slice(0, 3).map((s) => {
+                            {safeSources.map((s) => {
                               const stamp = s.publishedAt ? beijingStampOf(s.publishedAt) : null;
                               return (
                                 <li key={s.url} className="flex min-w-0 items-baseline gap-2">

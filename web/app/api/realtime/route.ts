@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { DataServiceError, dsGet } from "@/lib/data-service";
 import { REALTIME_BUDGET_MS, type RealtimeResponse } from "@/lib/realtime";
 import { checkSubject } from "@/lib/validate";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // CR9-92（OPT-3 第一批 1a）：详情页「当日实时行情条」的 BFF。
 export const dynamic = "force-dynamic";
@@ -30,9 +31,15 @@ export async function GET(req: NextRequest) {
     );
     return NextResponse.json(data);
   } catch (e) {
+    logApiError("realtime", e);
     const status = e instanceof DataServiceError && e.status === 400 ? 400 : 502;
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "realtime fetch failed" },
+      {
+        error:
+          status === 400
+            ? "实时行情参数不合法"
+            : "实时行情加载失败，请稍后重试",
+      },
       { status },
     );
   }

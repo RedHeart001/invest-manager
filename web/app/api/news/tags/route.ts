@@ -10,6 +10,7 @@ import {
   seedNewsTags,
   tagsOfCategory,
 } from "@/lib/news-tags";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B2：受控标签字典。首版不开放自由创建，前端只能从这里返回的 slug 里选。
 export const dynamic = "force-dynamic";
@@ -39,8 +40,9 @@ export async function GET() {
       controlled: true,
     });
   } catch (e) {
+    logApiError("news-tags", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "tag dictionary unavailable" },
+      { error: "标签字典不可用" },
       { status: 500 },
     );
   }

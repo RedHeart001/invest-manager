@@ -115,4 +115,34 @@ describe("chatStream（D1：流式解析语义回归）", () => {
     const out = await collect(chatStream({ messages: [{ role: "user", content: "q" }] }));
     expect(out.map((c) => c.content).join("")).toBe("ok");
   });
+
+  it("⑥ 上游非 2xx：抛出错误只含状态码，不泄漏 URL/model/上游 body；诊断日志脱敏", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockFetch.mockResolvedValue(
+      new Response(
+        '{"error":"bad key sk-abcdef123456 Authorization: Bearer test-key http://user:pass@llm.test/x"}',
+        { status: 500 },
+      ),
+    );
+    const { chatStream } = await import("./llm");
+    let caught: Error | null = null;
+    try {
+      for await (const _ of chatStream({ messages: [{ role: "user", content: "q" }] })) {
+        // 不应产出
+      }
+    } catch (e) {
+      caught = e as Error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught?.message).toBe("LLM 请求失败（500）");
+    expect(caught?.message).not.toContain("http://llm.test");
+    expect(caught?.message).not.toContain("test-model");
+    expect(caught?.message).not.toContain("bad key");
+    const logged = errSpy.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+    expect(logged).toContain("[llm] chatStream upstream error status=500");
+    expect(logged).not.toContain("sk-abcdef123456");
+    expect(logged).not.toContain("test-key");
+    expect(logged).not.toContain("user:pass@");
+    errSpy.mockRestore();
+  });
 });

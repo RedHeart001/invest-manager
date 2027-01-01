@@ -74,6 +74,9 @@ def overseas_session() -> requests.Session:
 
     与 `crypto_provider._overseas_session` / `openbb_provider._overseas_session`
     改造前行为一致（那两处原本各自持有一份），现在收敛到这里。
+
+    P3-9：进程内共享复用；业务调用方（如 `hotspot.pipeline._tavily`）不得自行 close，
+    只在显式调用 `reset_overseas_session()` 时关闭并重建。
     """
     global _overseas_session
     if _overseas_session is None:
@@ -87,7 +90,10 @@ def overseas_session() -> requests.Session:
 
 
 def reset_overseas_session() -> None:
-    """丢弃缓存会话（测试与配置变更后重建用；生产路径不调用）。"""
+    """关闭并丢弃缓存会话（仅测试与配置变更后显式重建用；生产路径不调用）。
+
+    P3-9：这是共享会话唯一的关闭点，避免一个调用方关掉其他调用方仍在复用的连接池。
+    """
     global _overseas_session
     if _overseas_session is not None:
         try:

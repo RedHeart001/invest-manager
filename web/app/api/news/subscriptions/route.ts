@@ -8,6 +8,7 @@ import {
   updateSubscription,
 } from "@/lib/news-subscriptions";
 import { checkRequestOrigin } from "@/lib/request-origin";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B3：订阅 CRUD。浏览器只访问 Web BFF；写入带同源守卫。
 export const dynamic = "force-dynamic";
@@ -16,8 +17,9 @@ export async function GET() {
   try {
     return NextResponse.json({ subscriptions: await listSubscriptions() });
   } catch (e) {
+    logApiError("news-subscriptions-get", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "subscription list failed" },
+      { error: "订阅列表读取失败，请稍后重试" },
       { status: 500 },
     );
   }
@@ -55,8 +57,9 @@ export async function POST(req: NextRequest) {
       ? NextResponse.json({ ok: true, subscription: r.subscription })
       : NextResponse.json({ error: r.error }, { status: r.status });
   } catch (e) {
+    logApiError("news-subscriptions-post", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "subscription create failed" },
+      { error: "订阅创建失败，请稍后重试" },
       { status: 500 },
     );
   }
@@ -82,8 +85,9 @@ export async function PATCH(req: NextRequest) {
       ? NextResponse.json({ ok: true, subscription: r.subscription })
       : NextResponse.json({ error: r.error }, { status: r.status });
   } catch (e) {
+    logApiError("news-subscriptions-patch", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "subscription update failed" },
+      { error: "订阅更新失败，请稍后重试" },
       { status: 500 },
     );
   }
@@ -98,8 +102,9 @@ export async function DELETE(req: NextRequest) {
     const r = await deleteSubscription(id);
     return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: r.status });
   } catch (e) {
+    logApiError("news-subscriptions-delete", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "subscription delete failed" },
+      { error: "订阅删除失败，请稍后重试" },
       { status: 500 },
     );
   }

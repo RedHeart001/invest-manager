@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // 刀 2（#22(a)）：研报回调的**语义白名单**——不查 type 枚举（2026-09-14 的决定仍然有效），
 // 查的是"这个标的存在吗"：有既有研报行 **或** 在 Product 里 → 收；两者都无 → 400 且不写库。
@@ -26,6 +26,10 @@ vi.mock("@/lib/sse", () => ({
 }));
 
 import { POST } from "./route";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function req(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
@@ -86,5 +90,22 @@ describe("research ingest 语义白名单（刀 2 / #22(a)）", () => {
       },
     } as unknown as Parameters<typeof POST>[0];
     expect((await POST(bad)).status).toBe(400);
+  });
+
+  it("落库异常 → 500 固定安全文案，不泄露内部错误", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    findFirst.mockResolvedValue({ code: "600519" });
+    ingestResearch.mockRejectedValueOnce(
+      new Error("SQLITE_ERROR: no such table: secret sk-secret123456"),
+    );
+    const res = await POST(req({ type: "stock", code: "600519", status: "done" }));
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: "研报入库失败" });
+    expect(JSON.stringify(body)).not.toContain("SQLITE_ERROR");
+    expect(JSON.stringify(body)).not.toContain("sk-secret123456");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[research-ingest]");
+    expect(logged).not.toContain("sk-secret123456");
   });
 });

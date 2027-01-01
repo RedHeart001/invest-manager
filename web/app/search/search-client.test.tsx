@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SearchResult } from "@/lib/search";
@@ -36,8 +36,8 @@ function stock(code: string): SearchResult {
   return { type: "stock", code, name: `股票-${code}`, exchange: null, tags: [], score: 1, price: 10, changePct: 2 };
 }
 
-function browseBody(items: SearchResult[]) {
-  return { items, total: items.length, pages: 1, stale: [], staleMore: 0, snapshot: null };
+function browseBody(items: SearchResult[], pages = 1, total = items.length) {
+  return { items, total, pages, stale: [], staleMore: 0, snapshot: null };
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -49,7 +49,10 @@ beforeEach(() => {
   nav.params = new URLSearchParams();
   fetchMock = vi.fn((url: string) => {
     if (url === "/api/search/click") return response({ ok: true });
-    if (url.includes("browse-sort=")) return response(browseBody([]));
+    if (url.includes("browse-sort=")) {
+      const page = Number(new URLSearchParams(url.split("?")[1] ?? "").get("page") ?? "1") || 1;
+      return response({ ...browseBody([]), pages: Math.max(1, page) });
+    }
     return response({ results: [] });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -58,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function firstUrl(): string {
@@ -200,5 +204,194 @@ describe("基金搜索结果落点", () => {
       code: "000001",
     });
     expect(nav.push).toHaveBeenCalledWith("/funds/000001");
+  });
+});
+
+describe("查询竞态与加载态", () => {
+  it("旧请求先失败、新查询仍在途时保持 loading，最终只落最新结果", async () => {
+    vi.useFakeTimers();
+    const pending: Array<{
+      url: string;
+      resolve: (res: Response) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    fetchMock = vi.fn(
+      (url: string) =>
+        new Promise<Response>((resolve, reject) => {
+          pending.push({ url, resolve, reject });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    nav.params = new URLSearchParams("q=旧查询");
+    render(<SearchClient />);
+
+    expect(screen.getByLabelText("搜索结果加载中")).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.url).toContain(encodeURIComponent("旧查询"));
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "新查询" } });
+    // 旧请求已被 cleanup abort，但其拒绝微任务仍会在新查询防抖结束前执行
+    await act(async () => {
+      pending[0]!.reject(new Error("旧请求失败"));
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(screen.getByLabelText("搜索结果加载中")).toBeTruthy();
+    expect(screen.queryByText("旧请求失败")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(pending).toHaveLength(2);
+    expect(pending[1]!.url).toContain(encodeURIComponent("新查询"));
+    expect(screen.getByLabelText("搜索结果加载中")).toBeTruthy();
+
+    await act(async () => {
+      pending[1]!.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [fund("330001", "最新基金")] }),
+      } as Response);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(screen.getByText("最新基金")).toBeTruthy();
+    expect(screen.queryByText("旧请求失败")).toBeNull();
+    expect(screen.queryByLabelText("搜索结果加载中")).toBeNull();
+  });
+
+  it("旧请求晚到的成功响应不得覆盖新查询结果", async () => {
+    vi.useFakeTimers();
+    const pending: Array<{ url: string; resolve: (res: Response) => void }> = [];
+    fetchMock = vi.fn((url: string) => new Promise<Response>((resolve) => pending.push({ url, resolve })));
+    vi.stubGlobal("fetch", fetchMock);
+    // 使用与上一用例不同的查询词，避开其写入内存缓存的“新查询”。
+    nav.params = new URLSearchParams("q=旧查询二");
+    render(<SearchClient />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "新查询二" } });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(pending).toHaveLength(2);
+
+    await act(async () => {
+      pending[1]!.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [fund("330002", "新结果")] }),
+      } as Response);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(screen.getByText("新结果")).toBeTruthy();
+
+    await act(async () => {
+      pending[0]!.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [fund("110022", "旧结果")] }),
+      } as Response);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(screen.queryByText("旧结果")).toBeNull();
+    expect(screen.getByText("新结果")).toBeTruthy();
+    expect(screen.queryByLabelText("搜索结果加载中")).toBeNull();
+  });
+});
+
+describe("浏览页码规范化", () => {
+  it("负数页码初始化为 1 并同步 URL", async () => {
+    nav.params = new URLSearchParams("sort=changePct:desc&page=-3");
+    fetchMock = vi.fn(() => response(browseBody([fund("110022")], 3, 60)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchClient />);
+    await waitForSearchCall();
+
+    expect(firstUrl()).toContain("&page=1&pageSize=20");
+    expect(firstUrl()).not.toContain("page=-3");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled());
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe("/search?sort=changePct:desc&page=1");
+  });
+
+  it("小数页码向下取整并同步 URL", async () => {
+    nav.params = new URLSearchParams("sort=changePct:desc&page=2.9");
+    fetchMock = vi.fn(() => response(browseBody([fund("110022")], 5, 100)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchClient />);
+
+    await waitForSearchCall();
+    expect(firstUrl()).toContain("&page=2&pageSize=20");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled());
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe("/search?sort=changePct:desc&page=2");
+  });
+
+  it("超大越界页码自动钳制到有效页并重取，不误报暂无数据", async () => {
+    nav.params = new URLSearchParams("sort=changePct:desc&page=999");
+    const pending: Array<{ url: string; resolve: (res: Response) => void }> = [];
+    fetchMock = vi.fn((url: string) => new Promise<Response>((resolve) => pending.push({ url, resolve })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchClient />);
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.url).toContain("&page=999&pageSize=20");
+
+    await act(async () => {
+      pending[0]!.resolve({
+        ok: true,
+        status: 200,
+        json: async () => browseBody([], 3, 60),
+      } as Response);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1]!.url).toContain("&page=3&pageSize=20");
+    expect(screen.getByLabelText("搜索结果加载中")).toBeTruthy();
+    expect(screen.queryByText(/暂无可浏览的基金数据/)).toBeNull();
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe("/search?sort=changePct:desc&page=3");
+    expect(nav.replace.mock.calls.some(([href]) => String(href).includes("page=999"))).toBe(false);
+
+    await act(async () => {
+      pending[1]!.resolve({
+        ok: true,
+        status: 200,
+        json: async () => browseBody([fund("110022")], 3, 60),
+      } as Response);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    expect(await screen.findByText("基金-110022")).toBeTruthy();
+    expect(screen.queryByText(/暂无可浏览的基金数据/)).toBeNull();
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe("/search?sort=changePct:desc&page=3");
+  });
+
+  it("pages=0 时保持第 1 页并显示无数据提示", async () => {
+    nav.params = new URLSearchParams("sort=changePct:desc&page=7");
+    fetchMock = vi.fn(() => response(browseBody([], 0, 0)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchClient />);
+
+    await waitForSearchCall(2);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("&page=7&pageSize=20");
+    expect(lastUrl()).toContain("&page=1&pageSize=20");
+    expect(await screen.findByText(/暂无可浏览的基金数据/)).toBeTruthy();
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe("/search?sort=changePct:desc&page=1");
+  });
+
+  it("后端空库返回 pages=1/items=[] 时仍显示无数据提示", async () => {
+    nav.params = new URLSearchParams("sort=changePct:desc&page=1");
+    fetchMock = vi.fn(() => response(browseBody([], 1, 0)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchClient />);
+    await waitForSearchCall();
+    expect(await screen.findByText(/暂无可浏览的基金数据/)).toBeTruthy();
+    expect(String(nav.replace.mock.calls.at(-1)?.[0])).toBe("/search?sort=changePct:desc&page=1");
   });
 });

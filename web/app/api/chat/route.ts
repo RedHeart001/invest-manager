@@ -19,6 +19,7 @@ import {
   saveDecisionContext,
 } from "@/lib/decision-context";
 import { buildSummaries, wantedSummaries } from "@/lib/chat-summary";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 统一 Agent 会话端点（PLAN M4）：SSE 流式输出 + function calling + 会话持久化
 // 事件：meta / status（工具状态，R5 透明化）/ delta（正文增量）/ error / done
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
   // R22 / A6：显式记忆指令由规则识别，直接写入 applied，不增加记忆提取 LLM 调用。
   // 失败只降级为"本轮没记住"，不能阻塞聊天。
   const remembered = await applyExplicitMemory(message, sessionId).catch((e) => {
-    console.error(`[chat] 显式档案写入失败：${e instanceof Error ? e.message : e}`);
+    logApiError("chat-profile", e);
     return { applied: [], reply: null };
   });
   const profile = await getInvestorProfile();
@@ -125,6 +126,8 @@ export async function POST(req: NextRequest) {
           PROFILE_TOOL,
           ...(mode !== "keyword" && loader.def ? [loader.def] : []),
         ];
+        // 只执行本轮真正提供给模型的工具；模型幻觉/注入出的未开放工具一律拒绝（不触达执行器/MCP/技能加载器）。
+        const offeredToolNames = new Set(tools.map((t) => t.function.name));
         send("meta", { sessionId: sid, skills: sys.activeSkills, toolCount: tools.length });
 
         // 组装 LLM 消息（系统提示 + 历史 + 本轮用户消息）
@@ -249,8 +252,9 @@ export async function POST(req: NextRequest) {
             }
             send("status", { name: tc.function.name, args });
             // load_skill 是每请求闭包（带"已加载数"状态），不进统一执行器
-            const result =
-              tc.function.name === "load_skill"
+            const result = !offeredToolNames.has(tc.function.name)
+              ? { ok: false, summary: "工具未开放" }
+              : tc.function.name === "load_skill"
                 ? loader.run(String((args as { name?: unknown }).name ?? ""))
                 : await executeAgentTool(tc.function.name, args, { sessionId: sid });
             send("tool_result", {
@@ -336,9 +340,7 @@ export async function POST(req: NextRequest) {
               }
             }
           } catch (e) {
-            console.error(
-              `[chat] summary card failed: ${e instanceof Error ? e.message : String(e)}`,
-            );
+            logApiError("chat-summary", e);
             send("summary", { ok: false, kind: "decision", reason: "摘要卡生成异常" });
           }
         }
@@ -352,10 +354,8 @@ export async function POST(req: NextRequest) {
           "code" in e.cause && typeof e.cause.code === "string"
             ? e.cause.code.slice(0, 80)
             : undefined;
-        console.error(
-          `[chat] route error: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}` +
-            (causeCode ? ` causeCode=${causeCode}` : ""),
-        );
+        logApiError("chat", e);
+        if (causeCode) console.error(`[chat] causeCode=${causeCode}`);
         if (e instanceof LlmNotConfiguredError) {
           send("error", {
             code: "llm_not_configured",
@@ -364,7 +364,8 @@ export async function POST(req: NextRequest) {
           });
         } else {
           send("error", {
-            message: e instanceof Error ? e.message : "chat failed",
+            code: "chat_failed",
+            message: "对话生成失败，请稍后重试",
             ...(causeCode ? { causeCode } : {}),
           });
         }

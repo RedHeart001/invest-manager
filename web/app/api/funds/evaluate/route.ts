@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { evaluateFund, getFundEvaluationById } from "@/lib/fund-evaluation";
 import { isFundCode } from "@/lib/fund-facts";
 import { checkRequestOrigin } from "@/lib/request-origin";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 export const dynamic = "force-dynamic";
 
@@ -22,9 +23,18 @@ export async function POST(req: NextRequest) {
     if (!view) return NextResponse.json({ error: "评估快照写入后无法读取" }, { status: 500 });
     return NextResponse.json({ ok: true, snapshotId, reused, outcome, view });
   } catch (e) {
-    const message = e instanceof Error ? e.message : "基金评估失败";
+    logApiError("funds-evaluate", e);
+    const message = e instanceof Error ? e.message : "";
     // 取数失败属于上游不可用，明确用 502，避免前端误认为参数错误。
     const status = message.startsWith("基金事实取数失败") ? 502 : 500;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      {
+        error:
+          status === 502
+            ? "基金评估取数失败，请稍后重试"
+            : "基金评估失败，请稍后重试",
+      },
+      { status },
+    );
   }
 }

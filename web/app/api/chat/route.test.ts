@@ -63,7 +63,7 @@ vi.mock("@/lib/gateway", () => ({
   ],
 }));
 vi.mock("@/lib/skills", () => ({
-  skillRouterMode: () => "keyword",
+  skillRouterMode: vi.fn(() => "keyword"),
   loadSkills: (...a: unknown[]) => loadSkills(...a),
   createSkillLoader: (...a: unknown[]) => createSkillLoader(...a),
 }));
@@ -85,6 +85,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { LlmNotConfiguredError } from "@/lib/llm";
 import { executeAgentTool } from "@/lib/gateway";
+import { skillRouterMode } from "@/lib/skills";
 import { prisma } from "@/lib/prisma";
 import { POST } from "./route";
 
@@ -108,6 +109,8 @@ beforeEach(() => {
   loadSkills.mockReset();
   loadSkills.mockReturnValue([]);
   createSkillLoader.mockReset();
+  vi.mocked(skillRouterMode).mockReset();
+  vi.mocked(skillRouterMode).mockReturnValue("keyword");
   createSkillLoader.mockImplementation(() => ({
     def: null,
     run: () => ({ ok: true, summary: "" }),
@@ -236,6 +239,131 @@ describe("CR10-12：/api/chat 的来源守卫", () => {
       { code: "000001" },
       { sessionId: "s-1" },
     );
+  });
+
+  it("模型请求未开放工具（MCP／通用行情／研报）⇒ 不调用执行器，回传工具未开放", async () => {
+    chatStream
+      .mockImplementationOnce(() =>
+        (async function* unofferedRound() {
+          yield {
+            type: "tool_calls",
+            toolCalls: [
+              {
+                id: "call-mcp",
+                type: "function",
+                function: { name: "mcp__danger__write", arguments: "{}" },
+              },
+              {
+                id: "call-research",
+                type: "function",
+                function: { name: "deep_research", arguments: '{"code":"600519"}' },
+              },
+              {
+                id: "call-quote",
+                type: "function",
+                function: { name: "get_quote", arguments: '{"type":"stock","code":"600519"}' },
+              },
+            ],
+          };
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* finalRound() {
+          yield { type: "delta", content: "无法调用未开放工具。" };
+        })(),
+      );
+
+    const res = await POST(req({ message: "随便调个工具" }));
+    const text = await res.text();
+
+    expect(executeAgentTool).not.toHaveBeenCalled();
+    expect(startResearch).not.toHaveBeenCalled();
+    for (const name of ["mcp__danger__write", "deep_research", "get_quote"]) {
+      expect(text).toContain(`"name":"${name}"`);
+    }
+    expect(text).toContain('"ok":false');
+    expect(text).toContain('"summary":"工具未开放"');
+    expect(text).not.toContain("event: error");
+    const toolMsgs = appendMessage.mock.calls.filter((c) => c[1] === "tool");
+    expect(toolMsgs).toHaveLength(3);
+    for (const call of toolMsgs) {
+      const parsed = JSON.parse(String(call[2])) as { ok?: boolean; summary?: string };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.summary).toBe("工具未开放");
+    }
+  });
+
+  it("keyword 档即使 loader 带 def 不注册 load_skill，模型硬调也不执行 loader", async () => {
+    const loaderRun = vi.fn(() => ({ ok: true, summary: "loaded" }));
+    createSkillLoader.mockImplementation(() => ({
+      def: { type: "function", function: { name: "load_skill", parameters: {} } },
+      run: loaderRun,
+      loaded: () => [],
+    }));
+    chatStream
+      .mockImplementationOnce(() =>
+        (async function* skillRound() {
+          yield {
+            type: "tool_calls",
+            toolCalls: [
+              {
+                id: "call-skill",
+                type: "function",
+                function: { name: "load_skill", arguments: '{"name":"alpha"}' },
+              },
+            ],
+          };
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* finalRound() {
+          yield { type: "delta", content: "未加载。" };
+        })(),
+      );
+
+    const res = await POST(req({ message: "加载技能" }));
+    const text = await res.text();
+
+    expect(loaderRun).not.toHaveBeenCalled();
+    expect(executeAgentTool).not.toHaveBeenCalled();
+    expect(text).toContain('"summary":"工具未开放"');
+  });
+
+  it("非 keyword 档且 loader 带 def ⇒ load_skill 已开放，正常执行 loader", async () => {
+    vi.mocked(skillRouterMode).mockReturnValue("llm");
+    const loaderRun = vi.fn(() => ({ ok: true, summary: "loaded" }));
+    createSkillLoader.mockImplementation(() => ({
+      def: { type: "function", function: { name: "load_skill", parameters: {} } },
+      run: loaderRun,
+      loaded: () => [],
+    }));
+    chatStream
+      .mockImplementationOnce(() =>
+        (async function* skillRound() {
+          yield {
+            type: "tool_calls",
+            toolCalls: [
+              {
+                id: "call-skill",
+                type: "function",
+                function: { name: "load_skill", arguments: '{"name":"alpha"}' },
+              },
+            ],
+          };
+        })(),
+      )
+      .mockImplementationOnce(() =>
+        (async function* finalRound() {
+          yield { type: "delta", content: "已加载。" };
+        })(),
+      );
+
+    const res = await POST(req({ message: "加载技能" }));
+    const text = await res.text();
+
+    expect(loaderRun).toHaveBeenCalledWith("alpha");
+    expect(executeAgentTool).not.toHaveBeenCalled();
+    expect(text).toContain('"summary":"loaded"');
   });
 });
 

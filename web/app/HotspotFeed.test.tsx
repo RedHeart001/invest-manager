@@ -414,6 +414,38 @@ describe("HotspotFeed 热点基金化展示口径", () => {
     expect(screen.queryByText(/财联社电报/)).toBeNull();
   });
 
+  it("折叠计数与可见来源一致：安全过滤后的 4 条来源全部渲染", () => {
+    const today = beijingToday();
+    const row = digest("r-src-4", "四条来源的热点", today, {
+      sourceUrls: [
+        { url: "https://a/1", title: "报道一", publishedAt: `${today}T02:00:00.000Z` },
+        { url: "javascript:alert(4)", title: "坏链接" },
+        { url: "https://a/2", title: "报道二" },
+        { url: "https://a/3", title: "", publishedAt: `${today}T03:00:00.000Z` },
+        { url: "https://a/4", title: "报道四" },
+      ],
+    });
+    const { container } = render(<HotspotFeed initialRows={[row]} />);
+    const details = container.querySelector("details") as HTMLDetailsElement;
+    expect(details).toBeTruthy();
+    expect(details.querySelector("summary")?.textContent).toBe("相关报道（4）");
+    const reportLinks = Array.from(details.querySelectorAll("a")).map((a) => ({
+      href: a.getAttribute("href"),
+      text: a.textContent,
+      target: a.getAttribute("target"),
+      rel: a.getAttribute("rel"),
+    }));
+    expect(reportLinks).toEqual([
+      { href: "https://a/1", text: "报道一", target: "_blank", rel: "noreferrer" },
+      { href: "https://a/2", text: "报道二", target: "_blank", rel: "noreferrer" },
+      { href: "https://a/3", text: "原文", target: "_blank", rel: "noreferrer" },
+      { href: "https://a/4", text: "报道四", target: "_blank", rel: "noreferrer" },
+    ]);
+    expect(details.textContent).toContain(`${today.slice(5)} 10:00`);
+    expect(details.textContent).toContain(`${today.slice(5)} 11:00`);
+    expect(container.textContent).not.toContain("坏链接");
+  });
+
   it("刷新按 7 天窗口合并：裁剪窗口外旧行，SSE 窗口外推送忽略、窗口内推送提示", async () => {
     const today = beijingToday();
     const yesterday = daysAgo(1);

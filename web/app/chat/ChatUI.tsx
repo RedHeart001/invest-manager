@@ -9,16 +9,22 @@ import remarkGfm from "remark-gfm";
 import { classifyStreamExit } from "@/lib/chat-stream-exit";
 import { parseStoredSummary, DECISION_CARD_KEYS, type StoredSummary } from "@/lib/chat-summary-view";
 
+// P2-6：warn／remember／research 是系统提示，不属于助手正文；用独立 notice 语义标记，
+// 不再靠 role==="assistant" 或内容前缀区分，后续 delta 也就不会拼进提示。
+type ChatNotice = "warn" | "remember" | "research" | "research-failed";
+
 type ChatItem = {
   id: number;
   // 批3：`card` 是纯前端形态（摘要卡），DB 的 role 仍只有 user|assistant|tool。
-  role: "user" | "assistant" | "tool" | "card";
+  // P2-6：`notice` 同为纯前端系统提示（告警／记忆提示／研报推送），不落库、历史回放不产生。
+  role: "user" | "assistant" | "tool" | "card" | "notice";
   content: string;
   chips?: string[];
   // 卡片项专用：成功时有 summary；失败时有 summaryError（正文照旧完整）。
   summary?: StoredSummary;
   summaryError?: string;
   pending?: boolean;
+  notice?: ChatNotice;
 };
 
 // B5：稳定 key——每条消息创建时分配递增 id，流式追加不再靠数组下标定位
@@ -465,8 +471,9 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
           setItems((prev) => [
             ...prev,
             mkMsg(
-              "assistant",
+              "notice",
               `⚠️ 深度研究未能完成（**${data.code}**）：${data.error ?? "未知原因"}\n\n可稍后在详情页「深度分析」区重试。`,
+              { notice: "research-failed" },
             ),
           ]);
           return;
@@ -481,10 +488,11 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         setItems((prev) => [
           ...prev,
           mkMsg(
-            "assistant",
+            "notice",
             `📄 深度研究报告已完成：**${data.code}** 评级「${data.rating ?? "中性"}」${
               data.asOf ? `（截至 ${data.asOf}）` : ""
             }\n\n${data.summary ?? ""}${extra ? `\n\n${extra}` : ""}\n\n[查看完整研报 →](/product/${data.type}/${data.code}?from=chat#research)`,
+            { notice: "research" },
           ),
         ]);
       } catch {
@@ -627,7 +635,8 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let assistantStarted = false;
+        // P2-6：本轮流式正文固定到一个气泡 id；后续 delta 只按 id 合并，不被插入的提示打断。
+        let streamBodyId: number | null = null;
         // CR7-5：done 事件到达时置位（此前 `terminated` 是只读不写的死守卫）。
         // 退出循环后按 (gotDone, sawError, expired) 判定四形态：完成 / 服务端已报错 / 超时中断 / 异常退出。
         let gotDone = false;
@@ -645,14 +654,17 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             setSessionId(data.sessionId as string);
           } else if (event === "delta") {
             const c = data.content as string;
-            setItems((prev) => {
-              const last = prev[prev.length - 1];
-              if (assistantStarted && last?.role === "assistant") {
-                return [...prev.slice(0, -1), { ...last, content: last.content + c }];
-              }
-              assistantStarted = true;
-              return [...prev, mkMsg("assistant", c)];
-            });
+            if (streamBodyId === null) {
+              // 在 state updater 外创建条目，StrictMode 重放 updater 也不会分配第二个 id。
+              const body = mkMsg("assistant", c);
+              streamBodyId = body.id;
+              setItems((prev) => [...prev, body]);
+            } else {
+              const bodyId = streamBodyId;
+              setItems((prev) =>
+                prev.map((it) => (it.id === bodyId ? { ...it, content: it.content + c } : it)),
+              );
+            }
           } else if (event === "status") {
             const name = String(data.name ?? "");
             setStatusText(`正在调用「${TOOL_LABEL[name] ?? name}」…`);
@@ -709,9 +721,9 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
               return [...prev, mkMsg("tool", "", { chips: [`📌 ${text}`] })];
             });
           } else if (event === "remember") {
-            // A6：档案写入的轻提示，不新增固定免责声明。
+            // A6：档案写入的轻提示，不新增固定免责声明；P2-6 独立 notice，不占正文气泡。
             const text = String(data.text ?? "");
-            if (text) setItems((prev) => [...prev, mkMsg("assistant", `🧠 ${text}`)]);
+            if (text) setItems((prev) => [...prev, mkMsg("notice", `🧠 ${text}`, { notice: "remember" })]);
           } else if (event === "summary_pending") {
             // 批3：卡片生成中必须有可见加载态（PLAN「加载反馈」约定：不允许空白等待）。
             setItems((prev) => [...prev, mkMsg("card", "", { pending: true })]);
@@ -754,7 +766,7 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
             // B3：服务端持久化失败等告警必须对用户可感知（此前该事件被丢弃）
             setItems((prev) => [
               ...prev,
-              mkMsg("assistant", `⚠️ ${String(data.message ?? "该条消息可能未保存")}`),
+              mkMsg("notice", `⚠️ ${String(data.message ?? "该条消息可能未保存")}`, { notice: "warn" }),
             ]);
           } else if (event === "error") {
             setStatusText(null);
@@ -892,12 +904,19 @@ export default function ChatUI({ initialInput }: { initialInput?: string }) {
       );
       continue;
     }
-    if (m.content.startsWith("⚠️ ")) {
+    if (m.role === "notice") {
+      // P2-6：渲染只看 notice 语义标记，不看内容前缀；告警用 role=alert，其余为中性提示。
+      const alert = m.notice === "warn" || m.notice === "research-failed";
       messageNodes.push(
         <div
           key={m.id}
-          role="alert"
-          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 [overflow-wrap:anywhere]"
+          data-notice={m.notice}
+          role={alert ? "alert" : undefined}
+          className={
+            alert
+              ? "rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-800 [overflow-wrap:anywhere]"
+              : "rounded-xl border border-line bg-page/60 px-3.5 py-2.5 text-xs leading-relaxed text-ink [overflow-wrap:anywhere]"
+          }
         >
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
             {m.content}

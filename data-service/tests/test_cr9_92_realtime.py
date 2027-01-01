@@ -269,7 +269,8 @@ def test_today_gate_and_empty_shell() -> None:
     r = rt.aggregate("stock", "600519")
     check("④上游返回上一交易日整段序列 ⇒ `hasTodayData:false`，而 note 必须说清归属日（R16）",
           r["hasTodayData"] is False and r["intradayDateIsToday"] is False
-          and "上一交易日" in (r["note"] or "") and TODAY_COMPACT[:4] in str(r["intraday"]["date"]),
+          and "上一交易日" in (r["note"] or "")
+          and str(r["intraday"]["date"]) == f"{YESTERDAY_COMPACT[:4]}-{YESTERDAY_COMPACT[4:6]}-{YESTERDAY_COMPACT[6:8]}",
           str(r["note"]))
     # 🔁 成对：把日期换回今日，同一份数据就翻回 True ⇒ 判别力住在日期上，不住在"有没有蜡烛"
     make_fake_get(minute_day=TODAY_COMPACT)
@@ -469,6 +470,335 @@ def test_ttl_cache_single_flight() -> None:
         make_fake_get()
 
 
+def _wait_until(pred, timeout: float = 5.0) -> bool:
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        if pred():
+            return True
+        _time.sleep(0.01)
+    return bool(pred())
+
+
+def test_single_flight_concurrent_misses() -> None:
+    """同键并发未命中只出一次上游；所有参与方在出口归还 `_INFLIGHT` 计数。"""
+    import threading
+
+    rt._clear_cache()
+    prev_ttl = os.environ.get("REALTIME_TTL_S")
+    os.environ["REALTIME_TTL_S"] = "60"
+    key = "price:stock:900001"
+    code = "900001"
+    payload = {"ok": True, "v": 1}
+    entered = threading.Event()
+    release = threading.Event()
+    calls = {"n": 0}
+    call_lock = threading.Lock()
+    outs: list[tuple] = []
+    errs: list[BaseException] = []
+    after = {"inflight": None, "flights": None, "peak": 0, "joined": 0}
+
+    def fetch():
+        with call_lock:
+            calls["n"] += 1
+        entered.set()
+        if not release.wait(5.0):
+            raise RuntimeError("test release timeout")
+        return payload
+
+    def worker():
+        try:
+            outs.append(rt._part_get("price", "stock", code, fetch))
+        except BaseException as exc:
+            errs.append(exc)
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(3)]
+    try:
+        threads[0].start()
+        entered_ok = entered.wait(5.0)
+        first_registered = _wait_until(lambda: rt._INFLIGHT.get(key, 0) == 1)
+        threads[1].start()
+        threads[2].start()
+        all_registered = _wait_until(lambda: rt._INFLIGHT.get(key, 0) == 3)
+        after["joined"] = rt._INFLIGHT.get(key, 0)
+        release.set()
+        for t in threads:
+            t.join(5.0)
+        after["inflight"] = dict(rt._INFLIGHT)
+        after["flights"] = dict(rt._FLIGHTS)
+        after["peak"] = rt._INFLIGHT_MAX_SEEN
+        all_dead = all(not t.is_alive() for t in threads)
+    finally:
+        release.set()
+        for t in threads:
+            if t.is_alive():
+                t.join(5.0)
+        if prev_ttl is None:
+            os.environ.pop("REALTIME_TTL_S", None)
+        else:
+            os.environ["REALTIME_TTL_S"] = prev_ttl
+        rt._clear_cache()
+    check("⑧单飞：同键 3 发并发未命中只出一次上游，其余两发等待并共享这一发结果",
+          entered_ok and first_registered and all_registered and all_dead
+          and calls["n"] == 1 and not errs and len(outs) == 3
+          and all(o[0] is payload and o[1] is False and o[2] == 0.0 for o in outs),
+          f"calls={calls['n']} errs={errs} outs={len(outs)} reg={first_registered}/{all_registered}")
+    check("⑧单飞：并发读数记到 3 个调用方重叠，全部出口归还后计数与在飞表归零",
+          after["joined"] == 3 and after["peak"] >= 3
+          and after["inflight"] == {} and after["flights"] == {},
+          f"after={after}")
+
+
+def test_stale_age_bound_and_wait() -> None:
+    """过期命中只在有腿且年龄 ≤ 腿数×LEG_TIMEOUT_S 时成立；超龄则等待在飞结果、不重复出网。"""
+    import threading
+    import time as _time
+
+    prev_ttl = os.environ.get("REALTIME_TTL_S")
+    rt._clear_cache()
+    try:
+        os.environ["REALTIME_TTL_S"] = "0.001"
+        # (a) 过期但年龄有界（1s ≤ 2 腿×3s）＋同键刷新在飞 ⇒ 直接交旧值，不阻塞、不出网
+        key = "price:stock:900002"
+        old_payload = {"which": "old-bounded"}
+        new_payload = {"which": "new-bounded"}
+        with rt._cache_lock:
+            rt._CACHE[key] = (_time.monotonic() - 1.0, old_payload)
+        entered = threading.Event()
+        release = threading.Event()
+        calls = {"n": 0}
+        leader_outs: list[tuple] = []
+
+        def leader_fetch():
+            calls["n"] += 1
+            entered.set()
+            if not release.wait(5.0):
+                raise RuntimeError("test release timeout")
+            return new_payload
+
+        t = threading.Thread(
+            target=lambda: leader_outs.append(
+                rt._part_get("price", "stock", "900002", leader_fetch)
+            ),
+            daemon=True,
+        )
+        bounded_out = None
+        entered_ok = False
+        try:
+            t.start()
+            entered_ok = entered.wait(5.0)
+            bounded_out = rt._part_get(
+                "price", "stock", "900002", lambda: {"which": "must-not-run"}
+            )
+        finally:
+            release.set()
+            t.join(5.0)
+        check("⑧年龄有界（≤ 腿数×LEG_TIMEOUT_S）＋同键刷新在飞 ⇒ 过期旧值直接命中、不阻塞也不出网",
+              entered_ok and bounded_out is not None and bounded_out[0] is old_payload
+              and bounded_out[1] is True and bounded_out[2] >= 0.0
+              and calls["n"] == 1 and len(leader_outs) == 1
+              and leader_outs[0][0] is new_payload and leader_outs[0][1] is False,
+              f"out={bounded_out} calls={calls['n']} leader={leader_outs}")
+
+        # (b) 超龄（7s > 6s）＋同键刷新在飞 ⇒ 不命中旧值，等待在飞结果且不重复出网
+        rt._clear_cache()
+        key2 = "price:stock:900003"
+        old2 = {"which": "old-over-age"}
+        new2 = {"which": "new-over-age"}
+        with rt._cache_lock:
+            rt._CACHE[key2] = (_time.monotonic() - (2 * rt.LEG_TIMEOUT_S + 1.0), old2)
+        entered2 = threading.Event()
+        release2 = threading.Event()
+        calls2 = {"n": 0}
+        outs2: list[tuple[str, tuple]] = []
+        errs2: list[BaseException] = []
+
+        def fetch2():
+            calls2["n"] += 1
+            entered2.set()
+            if not release2.wait(5.0):
+                raise RuntimeError("test release timeout")
+            return new2
+
+        def leader2():
+            try:
+                outs2.append(("leader", rt._part_get("price", "stock", "900003", fetch2)))
+            except BaseException as exc:
+                errs2.append(exc)
+
+        def waiter2():
+            try:
+                outs2.append(("waiter", rt._part_get("price", "stock", "900003", fetch2)))
+            except BaseException as exc:
+                errs2.append(exc)
+
+        tl = threading.Thread(target=leader2, daemon=True)
+        tw = threading.Thread(target=waiter2, daemon=True)
+        after2 = {"inflight": None, "flights": None}
+        try:
+            tl.start()
+            entered2_ok = entered2.wait(5.0)
+            tw.start()
+            registered2 = _wait_until(lambda: rt._INFLIGHT.get(key2, 0) == 2)
+            still_waiting = tw.is_alive()
+            release2.set()
+            tl.join(5.0)
+            tw.join(5.0)
+            all_dead2 = not tl.is_alive() and not tw.is_alive()
+            after2 = {"inflight": dict(rt._INFLIGHT), "flights": dict(rt._FLIGHTS)}
+        finally:
+            release2.set()
+            for th in (tl, tw):
+                if th.is_alive():
+                    th.join(5.0)
+        by_role = dict(outs2)
+        leader_r = by_role.get("leader")
+        waiter_r = by_role.get("waiter")
+        check("⑧超龄（> 腿数×LEG_TIMEOUT_S）＋同键在飞 ⇒ 不命中旧值，等待在飞结果且不重复出网",
+              entered2_ok and registered2 and still_waiting and all_dead2
+              and not errs2 and calls2["n"] == 1
+              and leader_r is not None and waiter_r is not None
+              and leader_r[0] is new2 and waiter_r[0] is new2
+              and leader_r[1] is False and waiter_r[1] is False
+              and after2["inflight"] == {} and after2["flights"] == {},
+              f"reg={registered2} waiting={still_waiting} calls={calls2['n']} errs={errs2} outs={outs2} after={after2}")
+    finally:
+        if prev_ttl is None:
+            os.environ.pop("REALTIME_TTL_S", None)
+        else:
+            os.environ["REALTIME_TTL_S"] = prev_ttl
+        rt._clear_cache()
+
+
+def test_no_leg_stale_value_never_returned() -> None:
+    """无腿类型（bond price）过期时不得回旧值；同键在飞则等待新结果。"""
+    import threading
+    import time as _time
+
+    rt._clear_cache()
+    prev_ttl = os.environ.get("REALTIME_TTL_S")
+    os.environ["REALTIME_TTL_S"] = "0.001"
+    key = "price:bond:900004"
+    old_payload = {"which": "old-no-leg"}
+    new_payload = {"which": "new-no-leg"}
+    with rt._cache_lock:
+        rt._CACHE[key] = (_time.monotonic() - 0.05, old_payload)
+    entered = threading.Event()
+    release = threading.Event()
+    calls = {"n": 0}
+    outs: list[tuple] = []
+    errs: list[BaseException] = []
+
+    def fetch():
+        calls["n"] += 1
+        entered.set()
+        if not release.wait(5.0):
+            raise RuntimeError("test release timeout")
+        return new_payload
+
+    def worker():
+        try:
+            outs.append(rt._part_get("price", "bond", "900004", fetch))
+        except BaseException as exc:
+            errs.append(exc)
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(2)]
+    try:
+        threads[0].start()
+        entered_ok = entered.wait(5.0)
+        threads[1].start()
+        registered = _wait_until(lambda: rt._INFLIGHT.get(key, 0) == 2)
+        waiting = threads[1].is_alive()
+        release.set()
+        for t in threads:
+            t.join(5.0)
+        all_dead = all(not t.is_alive() for t in threads)
+        after = {"inflight": dict(rt._INFLIGHT), "flights": dict(rt._FLIGHTS)}
+    finally:
+        release.set()
+        for t in threads:
+            if t.is_alive():
+                t.join(5.0)
+        if prev_ttl is None:
+            os.environ.pop("REALTIME_TTL_S", None)
+        else:
+            os.environ["REALTIME_TTL_S"] = prev_ttl
+        rt._clear_cache()
+    check("⑧无腿类型过期且同键在飞 ⇒ 不回旧值、等待新结果（仍只出一次上游）且计数归零",
+          entered_ok and registered and waiting and all_dead
+          and not errs and calls["n"] == 1 and len(outs) == 2
+          and all(o[0] is new_payload and o[1] is False for o in outs)
+          and all(o[0] is not old_payload for o in outs)
+          and after["inflight"] == {} and after["flights"] == {},
+          f"reg={registered} waiting={waiting} calls={calls['n']} errs={errs} outs={outs} after={after}")
+
+
+def test_single_flight_releases_counts_on_error() -> None:
+    """发起方 fetch 抛错时：等待方收到同一错误、不重复出网，计数与在飞表全部归还。"""
+    import threading
+
+    rt._clear_cache()
+    prev_ttl = os.environ.get("REALTIME_TTL_S")
+    os.environ["REALTIME_TTL_S"] = "60"
+    key = "price:stock:900005"
+    entered = threading.Event()
+    release = threading.Event()
+    calls = {"n": 0}
+    errs: list[BaseException] = []
+
+    def bad_fetch():
+        calls["n"] += 1
+        entered.set()
+        if not release.wait(5.0):
+            raise RuntimeError("test release timeout")
+        raise RuntimeError("boom from upstream")
+
+    def worker():
+        try:
+            rt._part_get("price", "stock", "900005", bad_fetch)
+        except BaseException as exc:
+            errs.append(exc)
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(2)]
+    try:
+        threads[0].start()
+        entered_ok = entered.wait(5.0)
+        threads[1].start()
+        registered = _wait_until(lambda: rt._INFLIGHT.get(key, 0) == 2)
+        release.set()
+        for t in threads:
+            t.join(5.0)
+        after = {
+            "inflight": dict(rt._INFLIGHT),
+            "flights": dict(rt._FLIGHTS),
+            "errs": [str(e) for e in errs],
+        }
+        follow_fetch_calls = {"n": 0}
+
+        def good_fetch():
+            follow_fetch_calls["n"] += 1
+            return {"ok": True}
+
+        follow = rt._part_get("price", "stock", "900005", good_fetch)
+    finally:
+        release.set()
+        for t in threads:
+            if t.is_alive():
+                t.join(5.0)
+        if prev_ttl is None:
+            os.environ.pop("REALTIME_TTL_S", None)
+        else:
+            os.environ["REALTIME_TTL_S"] = prev_ttl
+        rt._clear_cache()
+    check("⑧单飞发起方抛错：两方都收到错误、等待方不重复出网，计数与在飞表归零且后续调用可恢复",
+          entered_ok and registered and calls["n"] == 1 and len(errs) == 2
+          and all("boom from upstream" in str(e) for e in errs)
+          and after["inflight"] == {} and after["flights"] == {}
+          and follow_fetch_calls["n"] == 1 and follow[0] == {"ok": True} and follow[1] is False,
+          f"reg={registered} calls={calls['n']} after={after} follow={follow}")
+
+
 if __name__ == "__main__":
     try:
         test_red_lines()
@@ -479,6 +809,10 @@ if __name__ == "__main__":
         test_unwired_types_are_declared()
         test_http_mapping()
         test_ttl_cache_single_flight()
+        test_single_flight_concurrent_misses()
+        test_stale_age_bound_and_wait()
+        test_no_leg_stale_value_never_returned()
+        test_single_flight_releases_counts_on_error()
     finally:
         cleanup()
     ng = [n for n, ok, _ in results if not ok]

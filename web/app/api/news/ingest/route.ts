@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireIngestToken } from "@/lib/guard";
 import { MAX_SOURCE_FAILURES, normalizeSourceFailures } from "@/lib/news-collection";
 import { ingestNewsItems, type NewsIngestPayload } from "@/lib/news-ingest";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B4：data-service → Web 的内部事件回调。带 ingest token，Web 是唯一业务库写方。
 export const dynamic = "force-dynamic";
@@ -45,8 +46,9 @@ export async function POST(req: NextRequest) {
     const result = await ingestNewsItems(payload);
     return NextResponse.json({ ...result, trigger: payload.trigger ?? "manual" });
   } catch (e) {
+    logApiError("news-ingest", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "news ingest failed" },
+      { error: "资讯入库失败" },
       { status: 500 },
     );
   }

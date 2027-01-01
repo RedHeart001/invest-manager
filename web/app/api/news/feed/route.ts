@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getNewsFeed } from "@/lib/news-feed";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B6：当前窗口简报与运行状态读取。日期参数运行时校验。
 export const dynamic = "force-dynamic";
@@ -35,8 +36,9 @@ export async function GET(req: NextRequest) {
       await getNewsFeed({ windowEnd, date: rawDate ?? undefined }),
     );
   } catch (e) {
+    logApiError("news-feed", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "news feed failed" },
+      { error: "资讯加载失败，请稍后重试" },
       { status: 500 },
     );
   }

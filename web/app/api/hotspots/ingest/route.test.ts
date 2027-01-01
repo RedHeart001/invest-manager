@@ -59,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.INGEST_TOKEN;
+  vi.restoreAllMocks();
 });
 
 describe("POST /api/hotspots/ingest 落库后回填基金关联", () => {
@@ -127,6 +128,7 @@ describe("POST /api/hotspots/ingest 落库后回填基金关联", () => {
   });
 
   it("非法 JSON 或落库失败时回填不执行，错误显式返回 400", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const badJson = {
       headers: new Headers({ "x-ingest-token": TOKEN }),
       json: async () => {
@@ -144,12 +146,21 @@ describe("POST /api/hotspots/ingest 落库后回填基金关联", () => {
     expect(mocks.backfillHotspotFundRelations).not.toHaveBeenCalled();
   });
 
-  it("回填失败时显式返回 400，不误报为已落库成功", async () => {
-    mocks.backfillHotspotFundRelations.mockRejectedValue(new Error("backfill failed"));
+  it("回填失败时显式返回 400 与固定安全文案，不误报为已落库成功", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.backfillHotspotFundRelations.mockRejectedValue(
+      new Error("backfill failed sk-secret123456 http://user:pass@db.test/x"),
+    );
     const res = await POST(req({ date: "2026-12-30", items: [] }));
 
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "backfill failed" });
+    const body = await res.json();
+    expect(body).toEqual({ error: "热点入库失败" });
+    expect(JSON.stringify(body)).not.toContain("backfill failed");
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("[hotspots-ingest]");
+    expect(logged).not.toContain("sk-secret123456");
+    expect(logged).not.toContain("user:pass");
     expect(mocks.countDigests).not.toHaveBeenCalled();
   });
 });

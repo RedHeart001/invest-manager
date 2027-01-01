@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { requireIngestToken } from "@/lib/guard";
 import { runNewsBriefs } from "@/lib/news-brief";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // R23 / B5：共享简报生成入口。data-service 在事件投影回调后调用；
 // 手动更新继续走现有 POST /api/hotspots/run，不另造采集入口。
@@ -36,8 +37,9 @@ export async function POST(req: NextRequest) {
     const result = await runNewsBriefs({ windowEnd, trigger: body.trigger });
     return NextResponse.json(result, { status: result.status === "failed" ? 500 : 200 });
   } catch (e) {
+    logApiError("news-brief", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "news brief failed" },
+      { error: "资讯简报生成失败" },
       { status: 500 },
     );
   }

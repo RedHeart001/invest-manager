@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { DataServiceError } from "@/lib/data-service";
 import { getFreshKlineRange, getKlineRange, normalizeRange } from "@/lib/kline";
 import { CODE_SET, QUOTE_TYPES } from "@/lib/validate";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 日 K（增量缓存）/ 当日分钟线（透传）：
 // 浏览器 → /api/kline → KlineDaily（miss 回源 data-service → upsert）
@@ -45,13 +46,17 @@ export async function GET(req: NextRequest) {
       : await getKlineRange(type, code, start, end, interval);
     return NextResponse.json(result);
   } catch (e) {
+    logApiError("kline", e);
     if (e instanceof DataServiceError) {
       const status = e.status === 502 ? 502 : e.status === 501 ? 501 : 503;
       return NextResponse.json(
-        { error: e.message },
+        { error: "K 线数据暂不可用，请稍后重试" },
         { status },
       );
     }
-    return NextResponse.json({ error: "kline fetch failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: "K 线数据加载失败，请稍后重试" },
+      { status: 500 },
+    );
   }
 }

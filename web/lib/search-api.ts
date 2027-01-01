@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { browseProducts, normalizeBrowse } from "./browse";
 import { searchProducts } from "./search";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 共享搜索接口的请求处理；智能搜索入口以 lockedType 固定为 fund，
 // 旧 /api/search 不传 lockedType，继续保留全资产筛选能力。
@@ -38,8 +39,9 @@ export async function handleProductSearch(
       });
       return NextResponse.json({ browse: true, type: typeParam, ...data });
     } catch (e) {
+      logApiError("search-browse", e);
       return NextResponse.json(
-        { error: e instanceof Error ? e.message : "browse failed" },
+        { error: "搜索失败，请稍后重试" },
         { status: 500 },
       );
     }
@@ -69,8 +71,9 @@ export async function handleProductSearch(
       results,
     });
   } catch (e) {
+    logApiError("search", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "search failed" },
+      { error: "搜索失败，请稍后重试" },
       { status: 500 },
     );
   }

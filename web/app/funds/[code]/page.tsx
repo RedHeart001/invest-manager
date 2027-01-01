@@ -28,6 +28,7 @@ export default async function FundPage({ params, searchParams }: PageProps) {
 
   let view: FundEvaluationView | null = null;
   let latestSnapshotId: string | null = null;
+  let latestSnapshotState: "ok" | "missing" | "error" = "missing";
   let snapshotError: string | null = null;
   if (snapshotId) {
     try {
@@ -37,12 +38,19 @@ export default async function FundPage({ params, searchParams }: PageProps) {
         snapshotError = "指定的评估快照不存在或不属于这只基金，未展示该快照。你仍可点击“开始评估”重新取数。";
       } else {
         view = found;
-        // 仅用于提示“正在看历史记录”；读取最新记录失败不影响已加载的证据。
+        // 仅用于提示“正在看历史记录”；读取最新记录失败不影响已加载的证据，
+        // 但必须如实记为 error（无法确认是否最新），不能当成“没有最新记录”。
         try {
           const latest = await getLatestFundEvaluation(code);
-          latestSnapshotId = latest?.id ?? null;
+          if (latest) {
+            latestSnapshotId = latest.id;
+            latestSnapshotState = "ok";
+          } else {
+            latestSnapshotState = "missing";
+          }
         } catch {
           latestSnapshotId = null;
+          latestSnapshotState = "error";
         }
       }
     } catch (e) {
@@ -53,9 +61,11 @@ export default async function FundPage({ params, searchParams }: PageProps) {
       const row = await getLatestFundEvaluation(code);
       if (row) {
         latestSnapshotId = row.id;
+        latestSnapshotState = "ok";
         view = await viewSnapshot(row);
       }
     } catch (e) {
+      latestSnapshotState = "error";
       snapshotError = `最近评估快照读取或校验失败：${e instanceof Error ? e.message : "未知错误"}。未展示该快照；可重新取数生成。`;
     }
   }
@@ -86,6 +96,7 @@ export default async function FundPage({ params, searchParams }: PageProps) {
       initialWatched={initialWatched}
       initialView={view}
       latestSnapshotId={latestSnapshotId}
+      latestSnapshotState={latestSnapshotState}
       positions={positions}
       snapshotError={snapshotError}
       positionsError={positionsError}

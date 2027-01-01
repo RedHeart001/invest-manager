@@ -123,8 +123,25 @@ class FamilyLimiter:
         with self._lock:
             return self._delta_locked()
 
+    def snapshot_delta(self) -> dict:
+        """取增量快照与当时的累计读数，**不推进游标**；`commit_snapshot()` 写完盘才提交。"""
+        with self._lock:
+            return {
+                "delta": self._delta_locked(),
+                "granted": self._granted,
+                "denied": self._denied,
+                "seen": dict(self._seen),
+            }
+
+    def commit_snapshot(self, snapshot: dict) -> None:
+        """把已成功落盘的快照提交成游标；写盘期间新增的计数留给下一次 flush。"""
+        with self._lock:
+            self._flushed_granted = snapshot["granted"]
+            self._flushed_denied = snapshot["denied"]
+            self._flushed_seen = dict(snapshot["seen"])
+
     def take_delta(self) -> dict:
-        """取增量**并**推进游标（只有 `flush()` 走这条路，重复调用不会重复计数）。"""
+        """显式取增量并推进游标（历史接口；`flush()` 走快照＋成功后提交，不再用这一步）。"""
         with self._lock:
             d = self._delta_locked()
             self._flushed_granted = self._granted
@@ -272,27 +289,29 @@ def flush(force: bool = True) -> bool:
 
     `force=False` 时按 `FLUSH_MIN_INTERVAL_S` 节流——事件路径上走的都是这一支。
     **没有增量就一律不碰文件**：否则 mtime 会谎称"这个进程写过盘"。
+    落盘全程持有 `_flush_lock`：先对每个族取不推进游标的快照，写盘成功（`os.replace`）
+    后才提交快照游标；失败不推进，重试仍能带走同一份增量，写盘期间新增的留给下一发。
     """
     global _last_flush, _flush_failures
-    if not force and time.monotonic() - _last_flush < FLUSH_MIN_INTERVAL_S:
-        return False
-    with _REGISTRY_LOCK:
-        limits = list(_LIMITERS.values())
-    deltas = {}
-    for lim in limits:
-        d = lim.take_delta()
-        if d["granted"] or d["denied"] or d["seen"]:
-            deltas[lim.name] = d
-    if not deltas:
-        return False
-    tmp = ""
     with _flush_lock:
+        if not force and time.monotonic() - _last_flush < FLUSH_MIN_INTERVAL_S:
+            return False
+        with _REGISTRY_LOCK:
+            limits = list(_LIMITERS.values())
+        snapshots = {}
+        for lim in limits:
+            snap = lim.snapshot_delta()
+            d = snap["delta"]
+            if d["granted"] or d["denied"] or d["seen"]:
+                snapshots[lim.name] = (lim, snap, d)
+        if not snapshots:
+            return False
         _last_flush = time.monotonic()
         path = state_path()
         data = read_state() or {"days": {}}
         day = beijing_today()
         bucket = data["days"].setdefault(day, {})
-        for name, d in deltas.items():
+        for name, (_, _, d) in snapshots.items():
             _bump(bucket.setdefault(name, {"granted": 0, "denied": 0, "seenTotal": 0, "seen": {}}), d)
         # 轮换：只按日期字符串留最近 KEEP_DAYS 天（ISO 日期字典序＝时间序，不用解析）
         for old in sorted(data["days"].keys())[:-KEEP_DAYS]:
@@ -305,7 +324,6 @@ def flush(force: bool = True) -> bool:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, sort_keys=True)
             os.replace(tmp, path)
-            return True
         except (OSError, TypeError, ValueError) as e:
             _flush_failures += 1
             log.warning("limiter state could not be written: %s", e)
@@ -314,6 +332,9 @@ def flush(force: bool = True) -> bool:
             except OSError:
                 pass
             return False
+        for lim, snap, _ in snapshots.values():
+            lim.commit_snapshot(snap)
+        return True
 
 
 def _maybe_dump() -> None:

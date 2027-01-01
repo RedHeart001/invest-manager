@@ -23,6 +23,7 @@ type Props = {
   code: string;
   initialView: FundEvaluationView | null;
   latestSnapshotId?: string | null;
+  latestSnapshotState?: "ok" | "missing" | "error";
   positions: FundPositionView[];
   snapshotError?: string | null;
   positionsError?: string | null;
@@ -408,18 +409,27 @@ function DisclosureTabs({ disclosure }: { disclosure: FundDisclosure }) {
   );
 }
 
-export default function FundDecisionClient({ code, initialView, latestSnapshotId = null, positions, snapshotError = null, positionsError = null, initialWatched = null }: Props) {
+export default function FundDecisionClient({ code, initialView, latestSnapshotId = null, latestSnapshotState, positions, snapshotError = null, positionsError = null, initialWatched = null }: Props) {
   const router = useRouter();
   const [view, setView] = useState<FundEvaluationView | null>(initialView);
   const [pending, setPending] = useState<"evaluate" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedWindow, setSelectedWindow] = useState<string | null>(null);
+  // P3-3：最新快照标识三态。missing/error 不能与“已确认不是最新”混为一谈。
+  const [latest, setLatest] = useState<{ state: "ok" | "missing" | "error"; id: string | null }>(() => ({
+    state: latestSnapshotState ?? (latestSnapshotId ? "ok" : "missing"),
+    id: latestSnapshotId,
+  }));
 
   useEffect(() => {
     setView(initialView);
     setSelectedWindow(null);
-  }, [initialView]);
+    setLatest({
+      state: latestSnapshotState ?? (latestSnapshotId ? "ok" : "missing"),
+      id: latestSnapshotId,
+    });
+  }, [initialView, latestSnapshotId, latestSnapshotState]);
 
   async function runEvaluate(refresh: boolean) {
     setPending(refresh ? "refresh" : "evaluate"); setError(null); setNotice(null);
@@ -433,6 +443,8 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
       if (!res.ok || !data.ok || !data.view) throw new Error(data.error || "基金评估失败");
       setView(data.view as FundEvaluationView);
       setSelectedWindow(null);
+      // 本次取数/复用返回的就是该基金当前最新快照；同步本地最新态，避免服务端刷新前误报历史记录。
+      setLatest({ state: "ok", id: String(data.snapshotId ?? (data.view as FundEvaluationView).id) });
       const outcome = data.outcome ?? (data.reused ? "reused" : "created");
       setNotice(outcome === "reused"
         ? "近期已有可用评估，本次直接复用，没有重新取数。如需最新净值，请点“重新取数”。"
@@ -455,7 +467,7 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
   const windows = performance?.windows ?? [];
   const activeWindow = windows.find((w) => w.key === selectedWindow) ?? windows.find((w) => w.key === "1y") ?? windows[0] ?? null;
   const missing = view ? missingLabels(view) : [];
-  const isHistorical = Boolean(view && latestSnapshotId && view.id !== latestSnapshotId);
+  const isHistorical = Boolean(view && latest.state === "ok" && latest.id && view.id !== latest.id);
   const hasQualityItems = Boolean(view && (view.assessment.blockers.length > 0 || view.assessment.caveats.length > 0));
   const gapCount = view ? view.dossier.gaps.length + (performance?.dataGaps.length ?? 0) : 0;
   const navItems = view ? [
@@ -527,6 +539,19 @@ export default function FundDecisionClient({ code, initialView, latestSnapshotId
         <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-800">
           {snapshotError}
         </p>
+      )}
+
+      {view && latest.state === "error" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900"
+        >
+          <p>
+            <span className="mr-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">无法确认是否最新</span>
+            最新评估记录读取失败，无法确认这份评估（创建于 {dateTime(view.createdAt)}）是否最新；本页证据仍可参考，可刷新页面重试。
+          </p>
+          <a className="font-medium text-amber-900 underline hover:no-underline" href={"/funds/" + code}>查看最新评估 →</a>
+        </div>
       )}
 
       {view && isHistorical && (

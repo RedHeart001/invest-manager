@@ -8,6 +8,7 @@ import {
 } from "@/lib/refresh-progress";
 import { checkRequestOrigin } from "@/lib/request-origin";
 import { requireWriteToken } from "@/lib/guard";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // CR-07（本轮 code review）：全类型快照刷新走东财批量通道，单类型即数分钟。显式声明 maxDuration。
 // （C3-②/CR7-9 勘误 2026-09-25：原注释"stock 约 2.9 万只"把量级安错了类型——
@@ -105,8 +106,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (e) {
     finishRefreshProgress("failed", runId);
+    logApiError("market-refresh", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "snapshot refresh failed" },
+      { error: "行情快照刷新失败，请稍后重试" },
       { status: 500 },
     );
   }

@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 // C5（2026-09-25）：改用 lib/validate.ts 单一来源（原字面量硬写删除）
 import { CODE_SET, QUOTE_TYPES } from "@/lib/validate";
 import { checkRequestOrigin } from "@/lib/request-origin";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 const TYPES = QUOTE_TYPES;
 
@@ -22,8 +23,9 @@ export async function GET() {
       items: rows.map((r) => ({ type: r.type, code: r.code, name: r.name })),
     });
   } catch (e) {
+    logApiError("watchlist-get", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "watchlist read failed" },
+      { error: "自选列表读取失败，请稍后重试" },
       { status: 500 },
     );
   }
@@ -60,8 +62,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true });
   } catch (e) {
+    logApiError("watchlist-post", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "watchlist add failed" },
+      { error: "自选添加失败，请稍后重试" },
       { status: 500 },
     );
   }
@@ -82,8 +85,9 @@ export async function DELETE(req: NextRequest) {
     await prisma.watchlist.deleteMany({ where: { type, code } });
     return NextResponse.json({ ok: true });
   } catch (e) {
+    logApiError("watchlist-delete", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "watchlist delete failed" },
+      { error: "自选删除失败，请稍后重试" },
       { status: 500 },
     );
   }

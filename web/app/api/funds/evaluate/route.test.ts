@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
@@ -53,6 +53,10 @@ beforeEach(() => {
 afterAll(() => {
   if (ORIGINAL_ALLOWED_ORIGINS === undefined) delete process.env.ALLOWED_ORIGINS;
   else process.env.ALLOWED_ORIGINS = ORIGINAL_ALLOWED_ORIGINS;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("/api/funds/evaluate 的来源守卫", () => {
@@ -171,7 +175,8 @@ describe("/api/funds/evaluate 的成功响应", () => {
 });
 
 describe("/api/funds/evaluate 的错误映射", () => {
-  it("取数失败前缀 ⇒ 502 并保留错误消息", async () => {
+  it("取数失败前缀 ⇒ 502 并返回固定安全文案", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.evaluateFund.mockRejectedValueOnce(
       new Error("基金事实取数失败：data-service timeout after 180000ms"),
     );
@@ -179,12 +184,14 @@ describe("/api/funds/evaluate 的错误映射", () => {
     const res = await POST(req({ code: "110022" }));
 
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({
-      error: "基金事实取数失败：data-service timeout after 180000ms",
-    });
+    const body = await res.json();
+    expect(body).toEqual({ error: "基金评估取数失败，请稍后重试" });
+    expect(JSON.stringify(body)).not.toContain("timeout");
+    expect(log).toHaveBeenCalled();
   });
 
   it("前缀不在消息开头 ⇒ 不当作取数失败，返回 500", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.evaluateFund.mockRejectedValueOnce(
       new Error("包装错误：基金事实取数失败：上游异常"),
     );
@@ -192,10 +199,11 @@ describe("/api/funds/evaluate 的错误映射", () => {
     const res = await POST(req({ code: "110022" }));
 
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "包装错误：基金事实取数失败：上游异常" });
+    expect(await res.json()).toEqual({ error: "基金评估失败，请稍后重试" });
   });
 
-  it("其他 Error（如事实格式校验失败、数据库异常、回读异常）⇒ 500 并保留错误消息", async () => {
+  it("其他 Error（如事实格式校验失败、数据库异常、回读异常）⇒ 500 固定文案且不泄露", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const messages = [
       "基金事实响应状态无法识别",
       "数据库写入失败",
@@ -210,16 +218,20 @@ describe("/api/funds/evaluate 的错误映射", () => {
       }
       const res = await POST(req({ code: "110022" }));
       expect(res.status).toBe(500);
-      expect(await res.json()).toEqual({ error: message });
+      const body = await res.json();
+      expect(body).toEqual({ error: "基金评估失败，请稍后重试" });
+      expect(JSON.stringify(body)).not.toContain(message);
     }
+    expect(log).toHaveBeenCalled();
   });
 
   it("非 Error 异常 ⇒ 500 且使用兜底消息", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.evaluateFund.mockRejectedValueOnce("db down");
 
     const res = await POST(req({ code: "110022" }));
 
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "基金评估失败" });
+    expect(await res.json()).toEqual({ error: "基金评估失败，请稍后重试" });
   });
 });

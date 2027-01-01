@@ -4,6 +4,7 @@ import { broadcast } from "@/lib/sse";
 import { requireIngestToken } from "@/lib/guard";
 import { prisma } from "@/lib/prisma";
 import { ingestResearch, type IngestPayload } from "@/lib/research";
+import { logApiError } from "@/app/api/_lib/safe-error";
 
 // 研报完成回调（data-service → BFF，产出落库统一模式）+ SSE 广播
 export async function POST(req: NextRequest) {
@@ -57,8 +58,9 @@ export async function POST(req: NextRequest) {
     const row = await ingestResearch(payload);
     return NextResponse.json({ ok: true, status: row.status, rating: row.rating });
   } catch (e) {
+    logApiError("research-ingest", e);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "ingest failed" },
+      { error: "研报入库失败" },
       { status: 500 },
     );
   }

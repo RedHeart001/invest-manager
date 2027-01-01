@@ -111,6 +111,28 @@ describe("首页只展示今天的最新热点摘要", () => {
     expect(out).toContain("消息时间未知 / 汇总 17:06");
   });
 
+  it("跨日消息带日期展示，按北京时间而非 UTC 日期判定", async () => {
+    const today = beijingToday();
+    const yesterday = shiftIsoDate(today, -1);
+    mocks.listDigests.mockResolvedValue({
+      date: today,
+      rows: [
+        row("prev-day", {
+          createdAt: `${today}T00:30:00.000Z`,
+          publishedAt: `${yesterday}T14:00:00.000Z`,
+        }),
+        row("utc-boundary", {
+          createdAt: `${today}T00:30:00.000Z`,
+          publishedAt: `${yesterday}T17:30:00.000Z`,
+        }),
+      ],
+    });
+    const out = await html();
+    expect(out).toContain(`消息 ${yesterday.slice(5)} 22:00 / 汇总 08:30`);
+    expect(out).toContain("消息 01:30 / 汇总 08:30");
+    expect(out).not.toContain("消息 22:00 / 汇总 08:30");
+  });
+
   it("无匹配基金时明确显示暂未匹配", async () => {
     mocks.listDigests.mockResolvedValue({ date: beijingToday(), rows: [row("h1")] });
     const out = await html();

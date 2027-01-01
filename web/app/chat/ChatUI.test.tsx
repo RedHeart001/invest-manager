@@ -900,3 +900,129 @@ describe("智能助手展示层：基金向空态、建议卡与可访问语义"
     expect(screen.getAllByTitle("删除会话")).toHaveLength(2);
   });
 });
+
+describe("P2-6 流式正文与系统提示交错", () => {
+  function mountStreaming(history: unknown[] = []) {
+    let stream: StreamControl | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/chat/sessions") return Promise.resolve(response({ sessions }));
+      if (url === "/api/chat/sessions/s1") return Promise.resolve(response({ messages: history }));
+      stream = controlledStream(init);
+      return Promise.resolve(stream.response);
+    }));
+    return { get: () => stream! };
+  }
+
+  async function send() {
+    fireEvent.change(screen.getByPlaceholderText("输入问题…（Enter 发送）"), {
+      target: { value: "600519 怎么看" },
+    });
+    fireEvent.click(screen.getByText("发送"));
+    await act(async () => { await Promise.resolve(); });
+  }
+
+  async function openFirst() {
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    await screen.findByText("试试问我：");
+  }
+
+  it("safeAppend 告警夹在正文中间：后续 delta 仍拼回原正文，告警不被污染为正文", async () => {
+    const s = mountStreaming();
+    await openFirst();
+    await send();
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"先看行情。"}\n\n');
+      s.get().push('event: status\ndata: {"name":"get_quote","args":{"code":"600519"}}\n\n');
+      s.get().push('event: tool_result\ndata: {"name":"get_quote","ok":true,"summary":"现价 1500 元"}\n\n');
+      s.get().push('event: warn\ndata: {"message":"消息保存失败（本条可能不会在历史中出现）","role":"assistant"}\n\n');
+      s.get().push('event: delta\ndata: {"content":"结论：继续观察。"}\n\n');
+    });
+    expect(screen.getByText("先看行情。结论：继续观察。")).toBeTruthy();
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain("消息保存失败");
+    expect(alerts[0].textContent).not.toContain("结论：继续观察。");
+    expect(alerts[0].textContent).not.toContain("先看行情。");
+  });
+
+  it("remember 提示夹在正文中间不打断正文合并，且不是告警", async () => {
+    const s = mountStreaming();
+    await openFirst();
+    await send();
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"第一段。"}\n\n');
+      s.get().push('event: remember\ndata: {"text":"已记住：简洁回答","applied":["responseVerbosity"]}\n\n');
+      s.get().push('event: delta\ndata: {"content":"第二段。"}\n\n');
+    });
+    expect(screen.getByText("第一段。第二段。")).toBeTruthy();
+    const notice = document.querySelector('[data-notice="remember"]');
+    expect(notice?.textContent).toBe("🧠 已记住：简洁回答");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("研报推送夹在正文中间不打断正文合并，且不按告警渲染", async () => {
+    const s = mountStreaming();
+    await openFirst();
+    await send();
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"先给结论。"}\n\n');
+    });
+    await act(async () => {
+      EventSourceMock.instances[0].emit("research", {
+        type: "stock",
+        code: "600519",
+        rating: "中性",
+        summary: "研报摘要内容",
+        asOf: "2026-12-10",
+        bull: "主要多方依据",
+        bear: "主要空方依据",
+        risk: "关键风险",
+        sessionIds: ["s1"],
+      });
+    });
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"补充：注意回撤。"}\n\n');
+    });
+    expect(screen.getByText("先给结论。补充：注意回撤。")).toBeTruthy();
+    const notice = document.querySelector('[data-notice="research"]');
+    expect(notice?.textContent).toContain("深度研究报告已完成");
+    expect(notice?.textContent).toContain("主要多方依据");
+    expect(notice?.textContent).not.toContain("补充：注意回撤。");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("研报失败告警夹在正文中间不吞并后续正文，仍以告警呈现", async () => {
+    const s = mountStreaming();
+    await openFirst();
+    await send();
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"开始分析。"}\n\n');
+    });
+    await act(async () => {
+      EventSourceMock.instances[0].emit("research", {
+        failed: true,
+        code: "600519",
+        error: "上游超时",
+        sessionIds: ["s1"],
+      });
+    });
+    await act(async () => {
+      s.get().push('event: delta\ndata: {"content":"后续正文。"}\n\n');
+    });
+    expect(screen.getByText("开始分析。后续正文。")).toBeTruthy();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("深度研究未能完成");
+    expect(alert.textContent).toContain("上游超时");
+    expect(alert.textContent).not.toContain("后续正文。");
+  });
+
+  it("历史助手正文以告警符号开头仍按正文渲染，不凭前缀升级为系统告警", async () => {
+    mountStreaming([{ role: "assistant", content: "⚠️ 风险提示：模型正文" }]);
+    render(<ChatUI />);
+    fireEvent.click(await screen.findByTitle("会话一"));
+    expect(await screen.findByText("⚠️ 风险提示：模型正文")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector("[data-notice]")).toBeNull();
+  });
+});

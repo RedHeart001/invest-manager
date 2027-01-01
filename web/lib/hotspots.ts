@@ -157,6 +157,13 @@ export function toDigestRow(r: DigestDbRow): DigestRow {
   };
 }
 
+/** 严格校验 YYYY-MM-DD 是否为真实存在的日历日期（拒绝 2026-02-31 这类会被 Date 静默进位的值）。 */
+function isValidCalendarDateIso(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
 /** 查询：默认取全库最近 N 条（按 createdAt 倒序，跨日）；
  *  显式传 date=YYYY-MM-DD 时仍按当日过滤（历史查询兼容）。
  *  `date` 返回值为最新一行的日期（无数据 null），供 SSE 跨日判断与接口兼容。 */
@@ -168,8 +175,10 @@ export async function listDigests(opts: {
   order?: "created" | "message";
 }): Promise<{ date: string | null; rows: DigestRow[] }> {
   // 热点页一次读取滚动 7 天窗口；上限放宽到 200 以免窗口内较早日期被静默截断，其他调用默认仍为 30。
-  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 200);
-  const dateIso = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : null;
+  const limit = Number.isFinite(opts.limit)
+    ? Math.min(Math.max(Math.trunc(opts.limit as number), 1), 200)
+    : 30;
+  const dateIso = opts.date && isValidCalendarDateIso(opts.date) ? opts.date : null;
   const days =
     opts.days !== undefined && Number.isFinite(opts.days)
       ? Math.min(Math.max(Math.trunc(opts.days), 1), 30)

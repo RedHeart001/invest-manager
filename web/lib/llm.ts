@@ -43,6 +43,18 @@ export type LlmChunk =
 const CONNECT_TIMEOUT_MS = 60_000;
 const IDLE_TIMEOUT_MS = 60_000;
 
+/** 服务端诊断日志脱敏：不写入密钥、Bearer、sk- 凭据或 URL 用户信息，并截断上游响应体。 */
+function redactLlmLog(input: string, maxChars = 300): string {
+  let out = input;
+  const key = process.env.LLM_API_KEY;
+  if (key) out = out.split(key).join("[REDACTED]");
+  out = out
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/sk-[A-Za-z0-9_-]{4,}/g, "sk-[REDACTED]")
+    .replace(/\b(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@");
+  return out.length > maxChars ? `${out.slice(0, maxChars)}…` : out;
+}
+
 export function llmConfig(): { base: string; key: string; model: string } | null {
   const key = process.env.LLM_API_KEY;
   const model = process.env.LLM_MODEL;
@@ -239,13 +251,16 @@ export async function* chatStream(opts: {
   }
   // B3：默认静默；需要排查时设 LLM_DEBUG=1 再输出（此前每次请求无条件打印）
   if (process.env.LLM_DEBUG) {
-    console.log(`[llm] fetch status=${res.status} in ${Date.now() - t0}ms (base=${cfg.base})`);
+    console.log(`[llm] fetch status=${res.status} in ${Date.now() - t0}ms (base=${redactLlmLog(cfg.base)})`);
   }
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => "");
-    throw new Error(
-      `LLM 请求失败（${res.status}）：url=${cfg.base}/chat/completions model=${cfg.model} body=${detail.slice(0, 150)}`,
+    // 诊断细节只进服务端脱敏日志；抛出的错误仅含状态码，避免 SSE / 上层日志把上游响应、URL、模型名带出去。
+    console.error(
+      `[llm] chatStream upstream error status=${res.status} url=${redactLlmLog(`${cfg.base}/chat/completions`)} ` +
+        `model=${redactLlmLog(cfg.model)} body=${redactLlmLog(detail)}`,
     );
+    throw new Error(`LLM 请求失败（${res.status}）`);
   }
 
   const reader = res.body.getReader();
